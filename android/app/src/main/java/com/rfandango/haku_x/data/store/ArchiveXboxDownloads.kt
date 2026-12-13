@@ -528,7 +528,7 @@ object ArchiveXboxDownloads {
           error is java.net.SocketTimeoutException ||
           error is java.io.EOFException ||
           error is java.net.UnknownHostException ||
-          (error.message?.contains(Regex("HTTP (429|503|5\d{2})")) == true)
+          (error.message?.contains(Regex("HTTP (429|503|5\\d{2})")) == true)
         if (!retryable || attempt >= 3) {
           if (error.message?.contains(Regex("HTTP (429|503)")) == true) {
             error(
