@@ -486,7 +486,27 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}) {
   }
 
   } else {
-    detailsGame?.let { game -> ArchiveGameDetailsScreen(game = game, onBack = { detailsGame = null }) }
+    detailsGame?.let { game ->
+      val favoriteKey = game.archiveFileName?.let { "${game.identifier}:$it" } ?: game.identifier
+      ArchiveGameDetailsScreen(
+        game = game,
+        onBack = { detailsGame = null },
+        isFavorite = favoriteKey in favorites,
+        onToggleFavorite = { toggleFavorite(favoriteKey) },
+        onDownload = {
+          scope.launch {
+            checkingId = game.identifier
+            try {
+              val available = withContext(Dispatchers.IO) { ArchiveXboxDownloads.options(game.identifier, game.archiveFileName) }
+              if (available.isEmpty()) message = "Nenhum arquivo de jogo com licença aberta reconhecida foi encontrado para ${game.title}."
+              else { selectedGame = game; options = available; selectedOption = available.first() }
+            } catch (error: Exception) {
+              message = error.message ?: "Não foi possível verificar os arquivos deste item."
+            } finally { checkingId = null }
+          }
+        },
+      )
+    }
   }
 
   selectedGame?.let { game ->

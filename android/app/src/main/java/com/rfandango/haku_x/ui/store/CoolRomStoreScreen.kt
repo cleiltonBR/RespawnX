@@ -59,6 +59,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -885,45 +886,35 @@ internal fun CoolRomStoreScreen(onOpenDownloads: () -> Unit = {}, openFavorites:
   }
 
   detailsGame?.let { game ->
-    AlertDialog(
-      onDismissRequest = { detailsGame = null },
-      title = { Text(game.cleanTitle) },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text(
-            (game.region?.let { "Região: $it · " } ?: "") +
-              (fileInfo?.let { info ->
-                info.fileName + (info.sizeLabel?.let { " · $it" } ?: "")
-              } ?: "Arquivo .7z do CoolROM"),
-            style = MaterialTheme.typography.bodyMedium,
-          )
-          Text(
-            "O CoolROM libera o link após uma contagem de cerca de 20 segundos. " +
-              "Baixando no HakuX, o .7z é extraído automaticamente para a pasta de jogos.",
-            style = MaterialTheme.typography.bodySmall,
-          )
-          OutlinedButton(
-            onClick = { startPrep(game, CoolRomPrepTarget.EXTERNAL) },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            border = BorderStroke(1.dp, HakuXGreen),
-          ) { Text("Abrir no 1DM / navegador", color = Color.White) }
-          Text(
-            "Por fora não há extração automática nem entrada na biblioteca.",
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant,
-          )
-        }
-      },
-      confirmButton = {
-        TextButton(onClick = { requestDownload(game) }) {
-          Text("Baixar no HakuX", color = HakuXGreen)
-        }
-      },
-      dismissButton = {
-        TextButton(onClick = { detailsGame = null }) { Text("Cancelar") }
-      },
-    )
+    // Ficha completa compartilhada com a Loja archive.org: informações,
+    // capturas e gameplay somente da versão Xbox Clássico.
+    Surface(modifier = Modifier.fillMaxSize(), color = colors.background) {
+      GameDetailsScreen(
+        title = game.cleanTitle,
+        extraInfo = (game.region?.let { "Região: $it · " } ?: "") +
+          (fileInfo?.let { info -> info.fileName + (info.sizeLabel?.let { " · $it" } ?: "") }
+            ?: "Arquivo .7z do CoolROM") +
+          ". O CoolROM libera o link após uma contagem de cerca de 20 segundos; " +
+          "baixando no HakuX, o .7z é extraído automaticamente para a pasta de jogos.",
+        onBack = { detailsGame = null },
+        actions = {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              Button(onClick = { requestDownload(game) }, modifier = Modifier.weight(1f)) {
+                Text("↓  Baixar no HakuX")
+              }
+              OutlinedButton(onClick = { toggleFavorite(game) }, modifier = Modifier.weight(1f)) {
+                Text(if (CoolRomFavorites.key(game.id) in favorites) "♥  Favoritado" else "♡  Favoritos")
+              }
+            }
+            OutlinedButton(
+              onClick = { startPrep(game, CoolRomPrepTarget.EXTERNAL) },
+              modifier = Modifier.fillMaxWidth(),
+            ) { Text("Abrir no 1DM / navegador") }
+          }
+        },
+      )
+    }
   }
 
   // WebView invisível da preparação: abre a página do jogo sem mostrar o
