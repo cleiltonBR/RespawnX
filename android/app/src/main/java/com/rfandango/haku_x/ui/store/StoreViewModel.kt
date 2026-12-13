@@ -103,7 +103,7 @@ class StoreViewModel(private val saved: SavedStateHandle) : ViewModel() {
   var coolRomDownloadFolder: Uri? by mutableStateOf(null)
   // Preparação do download CoolROM (contagem): no ViewModel para a
   // rotação/troca de aba não cancelar a espera do link.
-  var coolRomPrep: CoolRomPrepState? by mutableStateOf(null)
+  internal var coolRomPrep: CoolRomPrepState? by mutableStateOf(null)
   var coolRomPrepPageReady: Boolean by mutableStateOf(false)
   var coolRomPrepFinished: Boolean by mutableStateOf(false)
   var coolRomPrepJob: Job? by mutableStateOf(null)
