@@ -89,7 +89,7 @@ private data class ArchiveGameInfo(
  * data ou plataformas da versão PC. RAWG/IGDB/TheGamesDB/MobyGames/
  * ScreenScraper exigem chave/conta, por isso não são usados.
  */
-internal object ArchiveGameInfoRepository {
+private object ArchiveGameInfoRepository {
   private val memoryCache = ConcurrentHashMap<String, ArchiveGameInfo>()
   private const val CACHE_PREFS = "hakux_game_details_cache"
   private const val CACHE_TTL_MS = 30L * 24 * 60 * 60 * 1000
