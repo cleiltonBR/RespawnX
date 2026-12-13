@@ -14,6 +14,9 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -27,6 +30,7 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 data class ArchiveDownloadOption(
   val name: String,
@@ -113,7 +117,12 @@ object ArchiveXboxDownloads {
           if (item.status != ArchiveDownload.Status.COMPLETED) {
             val folder = AppPrefs(context).downloadFolderUri?.let { DocumentFile.fromTreeUri(context, it) }
             val partial = folder?.findFile(".${fileName}.partial")
-            val actualBytes = partial?.length()?.coerceAtLeast(0L) ?: 0L
+            // Download em partes: o progresso mora nos arquivos .segN;
+            // o .partial só recebe o conteúdo na junção final.
+            val segmentBytes = folder?.listFiles()
+              ?.filter { it.name?.startsWith(".${fileName}.partial.seg") == true }
+              ?.sumOf { it.length().coerceAtLeast(0L) } ?: 0L
+            val actualBytes = maxOf(partial?.length()?.coerceAtLeast(0L) ?: 0L, segmentBytes)
             add(item.copy(done = actualBytes))
           } else add(item)
           requests[downloadKey(identifier, fileName)] = ArchiveDownloadOption(fileName, item.total, url)
@@ -215,6 +224,7 @@ object ArchiveXboxDownloads {
     offset: Long,
     requestHeaders: Map<String, String>,
     userAgent: String? = null,
+    rangeEnd: Long = -1L,
   ): HttpURLConnection {
     var current = URL(rawUrl)
     val originalHost = current.host.lowercase(Locale.ROOT)
@@ -226,7 +236,8 @@ object ArchiveXboxDownloads {
         instanceFollowRedirects = false
         setRequestProperty("User-Agent", userAgent?.takeIf { it.isNotBlank() } ?: "HakuX-Store/1.0")
         setRequestProperty("Accept-Encoding", "identity")
-        if (offset > 0L) setRequestProperty("Range", "bytes=$offset-")
+        if (rangeEnd >= 0L) setRequestProperty("Range", "bytes=$offset-$rangeEnd")
+        else if (offset > 0L) setRequestProperty("Range", "bytes=$offset-")
         if (current.host.equals(originalHost, true)) {
           requestHeaders.forEach { (name, value) ->
             if (name.equals("Cookie", true) || name.equals("Referer", true)) setRequestProperty(name, value)
@@ -257,6 +268,282 @@ object ArchiveXboxDownloads {
         (a == 172 && b in 16..31) || (a == 192 && b == 168) || a >= 224) return false
     }
     return true
+  }
+
+  // ------------------------------------------------------------------
+  // Download em partes (estilo 1DM): várias conexões em paralelo, cada
+  // uma baixando um intervalo (Range) do arquivo para um arquivo de
+  // parte próprio (".<nome>.partial.segN") na pasta de destino. Arquivos
+  // de parte separados em vez de escrita aleatória num único parcial
+  // porque a pasta é SAF (DocumentFile): append sequencial é garantido,
+  // seek/rw não. No fim as partes são juntadas em ordem no ".partial"
+  // e o fluxo existente (renomear/extrair) segue igual.
+  //
+  // O estado (total + nº de partes) fica nas SharedPreferences e o
+  // progresso de cada parte é o tamanho do arquivo dela: pausar, fechar
+  // o app ou o processo morrer retoma cada parte do ponto salvo.
+  // Sem suporte a Range, arquivo pequeno ou tamanho desconhecido que a
+  // sonda não resolve: volta para a conexão única de sempre.
+  // ------------------------------------------------------------------
+
+  private data class SegmentState(val total: Long, val count: Int)
+
+  @Synchronized
+  private fun loadSegmentState(key: String): SegmentState? {
+    val context = appContext ?: return null
+    val raw = context.getSharedPreferences("hakux_store_downloads", Context.MODE_PRIVATE)
+      .getString("segments", null) ?: return null
+    return runCatching {
+      val row = JSONObject(raw).optJSONObject(key) ?: return@runCatching null
+      SegmentState(row.optLong("total", 0L), row.optInt("count", 0))
+    }.getOrNull()?.takeIf { it.total > 0L && it.count in 2..16 }
+  }
+
+  @Synchronized
+  private fun saveSegmentState(key: String, state: SegmentState?) {
+    val context = appContext ?: return
+    val prefs = context.getSharedPreferences("hakux_store_downloads", Context.MODE_PRIVATE)
+    val root = runCatching { JSONObject(prefs.getString("segments", null) ?: "{}") }
+      .getOrDefault(JSONObject())
+    if (state == null) root.remove(key)
+    else root.put(key, JSONObject().apply {
+      put("total", state.total)
+      put("count", state.count)
+    })
+    prefs.edit().putString("segments", root.toString()).apply()
+  }
+
+  /**
+   * Tenta baixar em partes. Retorna o total de bytes quando conclui (o
+   * ".partial" já contém o arquivo inteiro), ou null para o chamador
+   * seguir pela conexão única. Erros duros (link expirado, limite do
+   * servidor após retentativas) lançam exceção com mensagem em PT-BR e
+   * as partes ficam preservadas para retomar.
+   */
+  private suspend fun trySegmentedDownload(
+    app: Context,
+    entry: ArchiveDownload,
+    option: ArchiveDownloadOption,
+    root: DocumentFile,
+    finalName: String,
+    partial: DocumentFile,
+  ): Long? {
+    val key = downloadKey(entry.identifier, entry.fileName)
+    val existing = loadSegmentState(key)
+    // Junção anterior terminou mas o processo morreu antes de limpar o
+    // estado: o parcial já está completo, nada a baixar de novo.
+    if (existing != null && partial.length() == existing.total) {
+      root.listFiles()
+        .filter { it.name?.startsWith(".$finalName.partial.seg") == true }
+        .forEach { it.delete() }
+      saveSegmentState(key, null)
+      return existing.total
+    }
+
+    val total: Long
+    val count: Int
+    if (existing != null) {
+      total = existing.total
+      count = existing.count
+    } else {
+      // Arquivo sabidamente pequeno: nem sonda, conexão única resolve.
+      if (option.bytes in 1 until SEGMENT_MIN_TOTAL) return null
+      // Sonda de 1 byte: confirma suporte a Range e o tamanho real.
+      val probe = openDownloadConnection(option.downloadUrl, 0L, option.requestHeaders, option.userAgent, rangeEnd = 0L)
+      try {
+        when (val status = probe.responseCode) {
+          HttpURLConnection.HTTP_PARTIAL -> {
+            total = probe.getHeaderField("Content-Range")
+              ?.substringAfterLast('/')?.toLongOrNull() ?: return null
+          }
+          403, 410 -> error(
+            "O link de download expirou ou foi recusado pelo servidor (HTTP $status). " +
+              "Gere um novo link na Loja e tente novamente."
+          )
+          429, 503 -> error(
+            "O servidor limitou as conexões de download (HTTP $status). " +
+              "Aguarde um pouco e toque em Continuar download."
+          )
+          // 200 = servidor ignorou o Range; demais status: a conexão
+          // única produz o erro/fluxo de sempre.
+          else -> return null
+        }
+      } finally {
+        probe.disconnect()
+      }
+      if (total < SEGMENT_MIN_TOTAL) return null
+      // 4 conexões até 512 MiB; 8 acima disso (jogos de vários GB).
+      count = if (total >= SEGMENT_LARGE_TOTAL) 8 else 4
+      saveSegmentState(key, SegmentState(total, count))
+    }
+
+    val segmentSize = (total + count - 1) / count
+    val ranges = (0 until count).map { index ->
+      val start = index * segmentSize
+      val end = minOf(total, start + segmentSize) - 1
+      start to end
+    }.filter { (start, end) -> end >= start }
+    val segmentFiles = ranges.indices.map { index ->
+      val name = ".$finalName.partial.seg$index"
+      root.findFile(name)
+        ?: root.createFile("application/octet-stream", name)
+        ?: error("Não foi possível criar o arquivo de parte do download na pasta de destino.")
+    }
+    val donePerSegment = ranges.mapIndexed { index, (start, end) ->
+      val segmentLength = end - start + 1
+      var saved = segmentFiles[index].length().coerceAtLeast(0L)
+      if (saved > segmentLength) {
+        // Parte maior que o intervalo: estado inconsistente, recomeça a parte.
+        runCatching { app.contentResolver.openOutputStream(segmentFiles[index].uri, "w")?.close() }
+        saved = 0L
+      }
+      AtomicLong(saved)
+    }
+
+    coroutineScope {
+      val updater = launch {
+        while (true) {
+          update(entry.copy(
+            done = donePerSegment.sumOf { it.get() },
+            total = total,
+            status = ArchiveDownload.Status.DOWNLOADING,
+          ))
+          delay(300)
+        }
+      }
+      try {
+        ranges.mapIndexed { index, (start, end) ->
+          async {
+            downloadSegment(app, option, segmentFiles[index], start, end, donePerSegment[index])
+          }
+        }.awaitAll()
+      } finally {
+        updater.cancel()
+      }
+    }
+
+    val downloaded = donePerSegment.sumOf { it.get() }
+    check(downloaded == total) {
+      "Download em partes incompleto: esperado $total bytes, recebido $downloaded. O progresso foi preservado."
+    }
+    update(entry.copy(done = total, total = total, status = ArchiveDownload.Status.DOWNLOADING))
+
+    // Junção das partes em ordem no ".partial". Se pausar/morrer aqui,
+    // as partes continuam completas e a junção recomeça do zero sem
+    // baixar nada de novo.
+    app.contentResolver.openOutputStream(partial.uri, "w")?.use { output ->
+      val buffer = ByteArray(256 * 1024)
+      segmentFiles.forEach { segment ->
+        app.contentResolver.openInputStream(segment.uri)?.use { input ->
+          while (true) {
+            currentCoroutineContext().ensureActive()
+            val read = input.read(buffer)
+            if (read < 0) break
+            output.write(buffer, 0, read)
+          }
+        } ?: error("Não foi possível ler uma parte do download para juntar o arquivo.")
+      }
+      output.flush()
+    } ?: error("Não foi possível gravar na pasta de destino.")
+    check(partial.length() == total) {
+      "A junção das partes ficou incompleta. O progresso foi preservado para continuar."
+    }
+    segmentFiles.forEach { it.delete() }
+    saveSegmentState(key, null)
+    return total
+  }
+
+  /** Baixa um intervalo [start, end] para o arquivo da parte, retomando do tamanho já salvo. */
+  private suspend fun downloadSegment(
+    app: Context,
+    option: ArchiveDownloadOption,
+    segmentFile: DocumentFile,
+    start: Long,
+    end: Long,
+    doneInSegment: AtomicLong,
+  ) {
+    val segmentLength = end - start + 1
+    var attempt = 0
+    while (true) {
+      val existing = doneInSegment.get()
+      if (existing >= segmentLength) return
+      var retryAfterSeconds = 0L
+      try {
+        val connection = openDownloadConnection(
+          option.downloadUrl, start + existing, option.requestHeaders, option.userAgent,
+          rangeEnd = end,
+        )
+        try {
+          val status = connection.responseCode
+          when {
+            status == HttpURLConnection.HTTP_PARTIAL -> {
+              val contentRange = connection.getHeaderField("Content-Range") ?: ""
+              check(Regex("""(?i)^bytes\s+${start + existing}-\d+/(?:\d+|\*)$""").matches(contentRange.trim())) {
+                "O servidor retornou um intervalo diferente do solicitado. O progresso foi preservado."
+              }
+            }
+            status == 403 || status == 410 -> error(
+              "O link de download expirou ou foi recusado pelo servidor (HTTP $status). " +
+                "Gere um novo link na Loja e tente novamente; o progresso foi preservado."
+            )
+            status == 429 || status == 503 -> {
+              retryAfterSeconds = connection.getHeaderField("Retry-After")
+                ?.toLongOrNull()?.coerceIn(0L, 30L) ?: 0L
+              throw java.io.IOException("HTTP $status")
+            }
+            status in 500..599 -> throw java.io.IOException("HTTP $status")
+            else -> error("Falha ao baixar uma parte do arquivo (HTTP $status). O progresso foi preservado.")
+          }
+          val contentType = connection.contentType.orEmpty().substringBefore(';').trim().lowercase(Locale.ROOT)
+          check(contentType != "text/html") {
+            "O servidor devolveu uma página HTML em vez do arquivo. O link pode ter expirado; gere um novo na Loja."
+          }
+          app.contentResolver.openOutputStream(segmentFile.uri, if (existing > 0L) "wa" else "w")?.use { output ->
+            connection.inputStream.use { input ->
+              val buffer = ByteArray(256 * 1024)
+              while (doneInSegment.get() < segmentLength) {
+                currentCoroutineContext().ensureActive()
+                // Nunca grava além do intervalo da parte, mesmo se o
+                // servidor mandar mais bytes que o Range pedido.
+                val limit = minOf(buffer.size.toLong(), segmentLength - doneInSegment.get()).toInt()
+                val read = input.read(buffer, 0, limit)
+                if (read < 0) break
+                output.write(buffer, 0, read)
+                doneInSegment.addAndGet(read.toLong())
+              }
+              output.flush()
+            }
+          } ?: error("Não foi possível gravar na pasta de destino.")
+          check(doneInSegment.get() >= segmentLength) {
+            throw java.io.EOFException("Parte do download terminou antes do esperado.")
+          }
+          return
+        } finally {
+          connection.disconnect()
+        }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (error: Exception) {
+        val retryable = error is java.net.SocketException ||
+          error is java.net.SocketTimeoutException ||
+          error is java.io.EOFException ||
+          error is java.net.UnknownHostException ||
+          (error.message?.contains(Regex("HTTP (429|503|5\d{2})")) == true)
+        if (!retryable || attempt >= 3) {
+          if (error.message?.contains(Regex("HTTP (429|503)")) == true) {
+            error(
+              "O servidor limitou as conexões de download. O progresso foi preservado; " +
+                "aguarde um pouco e toque em Continuar download."
+            )
+          }
+          throw error
+        }
+        attempt++
+        // Backoff exponencial (2s, 4s, 8s), respeitando Retry-After:
+        // servidor limitando não se resolve martelando mais conexões.
+        delay(maxOf(retryAfterSeconds * 1_000L, 1_000L shl attempt))
+      }
+    }
   }
 
   /**
@@ -379,6 +666,9 @@ object ArchiveXboxDownloads {
     update(entry.copy(status = ArchiveDownload.Status.DOWNLOADING))
     var partial: DocumentFile? = null
     var extractedFolder: DocumentFile? = null
+    // Bytes já salvos para pausa/cancelamento/falha: no download em
+    // partes o progresso mora nos arquivos .segN, não no ".partial".
+    var savedBytes: () -> Long = { entry.done }
     val stagingArchive = File(app.cacheDir, "hakux-${UUID.randomUUID()}." + entry.fileName.substringAfterLast(".", "archive"))
     val stagingDirectory = File(app.cacheDir, "hakux-extract-${UUID.randomUUID()}")
     try {
@@ -397,6 +687,12 @@ object ArchiveXboxDownloads {
       partial = root.findFile(partialName)
         ?: root.createFile("application/octet-stream", partialName)
         ?: error("Não foi possível criar o arquivo temporário na pasta de destino.")
+      savedBytes = {
+        val segmentBytes = root.listFiles()
+          .filter { it.name?.startsWith(".$finalName.partial.seg") == true }
+          .sumOf { it.length().coerceAtLeast(0L) }
+        maxOf(partial?.length()?.coerceAtLeast(0L) ?: 0L, segmentBytes)
+      }
       var offset = partial!!.length().coerceAtLeast(0L)
       check(option.bytes <= 0L || offset <= option.bytes) { "O arquivo parcial é maior que o tamanho informado pelo servidor." }
       var completedBytes = offset
@@ -408,6 +704,21 @@ object ArchiveXboxDownloads {
       // baixar — vai direto para renomear/extrair. Sem isso, o Range
       // bytes=N- devolve HTTP 416 e o download falha para sempre.
       var transferFinished = option.bytes > 0L && offset >= option.bytes
+      // Download em partes (estilo 1DM) para transferências novas ou com
+      // estado de partes salvo. Parcial antigo de conexão única (offset
+      // sem estado) continua pelo caminho de sempre, sem perder bytes.
+      // Retornando null (sem Range, arquivo pequeno), cai para o loop
+      // de conexão única abaixo, intacto.
+      if (!transferFinished &&
+        (offset == 0L || loadSegmentState(downloadKey(entry.identifier, entry.fileName)) != null)
+      ) {
+        val segmentedTotal = trySegmentedDownload(app, entry, option, root, finalName, partial!!)
+        if (segmentedTotal != null) {
+          completedBytes = segmentedTotal
+          expectedTotal = segmentedTotal
+          transferFinished = true
+        }
+      }
       var lastTransferError: Exception? = null
       while (!transferFinished && attempt < 4) {
         val connection = openDownloadConnection(activeOption.downloadUrl, offset, activeOption.requestHeaders, activeOption.userAgent)
@@ -552,7 +863,7 @@ object ArchiveXboxDownloads {
       }
     } catch (cancelled: CancellationException) {
       extractedFolder?.let { deleteTree(it) }
-      val saved = partial?.length()?.coerceAtLeast(0L) ?: entry.done
+      val saved = runCatching { savedBytes() }.getOrDefault(entry.done)
       // Pausa pede o cancelamento do transfer por baixo: o item continua na
       // lista como PAUSADO (parcial preservado), pronto para retomar.
       // Cancelar de verdade vira CANCELLED. A distinção é a regra do
@@ -566,7 +877,7 @@ object ArchiveXboxDownloads {
       }
     } catch (error: Exception) {
       extractedFolder?.let { deleteTree(it) }
-      val saved = partial?.length()?.coerceAtLeast(0L) ?: entry.done
+      val saved = runCatching { savedBytes() }.getOrDefault(entry.done)
       val reason = when (error) {
         is java.net.UnknownHostException -> "Sem resolução DNS para archive.org. Verifique a conexão e tente continuar."
         is java.net.SocketException -> "A conexão foi interrompida. O progresso foi preservado para continuar."
@@ -662,6 +973,7 @@ object ArchiveXboxDownloads {
       downloadKey(it.identifier, it.fileName) == key
     }
     requests.remove(key)
+    saveSegmentState(key, null)
     persist()
   }
 
@@ -714,6 +1026,8 @@ object ArchiveXboxDownloads {
   private fun encodePathSegment(value: String): String =
     URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
 
+  private const val SEGMENT_MIN_TOTAL = 32L * 1024 * 1024
+  private const val SEGMENT_LARGE_TOTAL = 512L * 1024 * 1024
   private val ARCHIVE_EXTENSIONS = setOf("zip", "rar", "7z")
   private val GAME_EXTENSIONS = setOf("iso", "xiso", "cso", "cci") + ARCHIVE_EXTENSIONS
 }
