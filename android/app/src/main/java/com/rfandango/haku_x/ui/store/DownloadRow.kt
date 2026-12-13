@@ -12,11 +12,22 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -160,23 +171,81 @@ fun DownloadRow(
           }
         }
         Text(statusText, fontSize = 11.sp, color = HakuXGreen)
-        if (active.status != ArchiveDownload.Status.EXTRACTING && active.total > 0L) {
-          LinearProgressIndicator(
-            progress = { fraction },
-            modifier = Modifier.fillMaxWidth().height(3.dp).padding(top = 4.dp),
-            color = HakuXGreen,
-            trackColor = Color(0xFF1E2A3A),
-          )
-        } else {
-          LinearProgressIndicator(
-            modifier = Modifier.fillMaxWidth().height(3.dp).padding(top = 4.dp),
-            color = HakuXGreen,
-            trackColor = Color(0xFF1E2A3A),
-          )
-        }
+        XboxDownloadProgressBar(
+          fraction = if (active.status != ArchiveDownload.Status.EXTRACTING && active.total > 0L) fraction else null,
+          fillColor = when (active.status) {
+            ArchiveDownload.Status.PAUSED -> Color(0xFF8FA98F)
+            ArchiveDownload.Status.FAILED -> Color(0xFFE05252)
+            else -> HakuXGreen
+          },
+          modifier = Modifier.fillMaxWidth().padding(top = 5.dp),
+        )
       }
       Spacer(Modifier.width(8.dp))
       Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Color(0xFF9AA5B1))
+    }
+  }
+}
+
+
+/**
+ * Barra de progresso estilo Xbox Series X (mockup aprovado pelo Cleilton):
+ * trilha arredondada escura translúcida, mais grossa e visível que a linha
+ * fina anterior, com preenchimento verde arredondado. [fraction] nula =
+ * indeterminada (extraindo / tamanho desconhecido): segmento verde desliza
+ * pela trilha. Usada na linha de download e na tela Downloads.
+ */
+@Composable
+fun XboxDownloadProgressBar(
+  fraction: Float?,
+  modifier: Modifier = Modifier,
+  fillColor: Color = HakuXGreen,
+) {
+  val trackShape = RoundedCornerShape(50)
+  Box(
+    modifier
+      .fillMaxWidth()
+      .height(8.dp)
+      .clip(trackShape)
+      .background(Color(0xFF2A3644).copy(alpha = 0.85f)),
+  ) {
+    if (fraction != null) {
+      val animated by animateFloatAsState(
+        targetValue = fraction.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 300, easing = LinearEasing),
+        label = "progressoDownload",
+      )
+      if (animated > 0f) {
+        Box(
+          Modifier
+            .fillMaxWidth(animated)
+            .fillMaxHeight()
+            .clip(trackShape)
+            .background(fillColor),
+        )
+      }
+    } else {
+      val transition = rememberInfiniteTransition(label = "progressoIndeterminado")
+      val slide by transition.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+          animation = tween(durationMillis = 1200, easing = LinearEasing),
+          repeatMode = RepeatMode.Restart,
+        ),
+        label = "segmentoIndeterminado",
+      )
+      BoxWithConstraints(Modifier.fillMaxWidth().fillMaxHeight()) {
+        val segmentWidth = maxWidth * 0.35f
+        Box(
+          Modifier
+            .offset(x = maxWidth * slide)
+            .width(segmentWidth)
+            .fillMaxHeight()
+            .clip(trackShape)
+            .background(fillColor),
+        )
+      }
     }
   }
 }

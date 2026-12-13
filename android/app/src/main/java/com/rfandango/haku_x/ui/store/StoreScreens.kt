@@ -582,8 +582,7 @@ fun DownloadsScreen() {
               }
               ArchiveDownload.Status.DOWNLOADING -> {
                 val fraction = if (item.total > 0) (item.done.toFloat() / item.total).coerceIn(0f, 1f) else 0f
-                if (item.total > 0L) LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-                else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                XboxDownloadProgressBar(fraction = if (item.total > 0L) fraction else null, modifier = Modifier.fillMaxWidth())
                 Text(if (item.total > 0L) "${formatBytes(item.done)} / ${formatBytes(item.total)} (${(fraction * 100).toInt()}%)" else "${formatBytes(item.done)} baixados", style = MaterialTheme.typography.labelSmall)
                 Row {
                   TextButton(onClick = { ArchiveXboxDownloads.pause(item.identifier, item.fileName) }) { Text("Pausar") }
@@ -591,7 +590,7 @@ fun DownloadsScreen() {
                 }
               }
               ArchiveDownload.Status.EXTRACTING -> {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                XboxDownloadProgressBar(fraction = null, modifier = Modifier.fillMaxWidth())
                 Text("Extraindo arquivos compactados…")
                 Row {
                   TextButton(onClick = { ArchiveXboxDownloads.pause(item.identifier, item.fileName) }) { Text("Pausar") }
@@ -600,8 +599,7 @@ fun DownloadsScreen() {
               }
               ArchiveDownload.Status.PAUSED -> {
                 val fraction = if (item.total > 0) (item.done.toFloat() / item.total).coerceIn(0f, 1f) else 0f
-                if (item.total > 0L) LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-                else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                XboxDownloadProgressBar(fraction = if (item.total > 0L) fraction else null, fillColor = Color(0xFF8FA98F), modifier = Modifier.fillMaxWidth())
                 Text(if (item.total > 0L) "Pausado · ${formatBytes(item.done)} / ${formatBytes(item.total)} (${(fraction * 100).toInt()}%)" else "Pausado", style = MaterialTheme.typography.labelSmall)
                 Row {
                   if (item.downloadUrl != null) {
