@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.viewModelScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -44,16 +45,18 @@ import java.net.URL
 private const val MINERVA_XBOX_URL = "https://minerva-archive.org/browse/Redump/Microsoft%20-%20Xbox/"
 
 @Composable
-internal fun MinervaArchiveStoreScreen(onOpenDownloads: () -> Unit) {
+internal fun MinervaArchiveStoreScreen(onOpenDownloads: () -> Unit, vm: StoreViewModel) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  var message by remember { mutableStateOf("Catálogo Redump · Microsoft Xbox") }
+  // Estado no StoreViewModel: página/rolagem da WebView, mensagem e
+  // seleção de jogos sobrevivem a troca de aba/Downloads/rotação.
+  var message by vm::minervaMessage
   var webView by remember { mutableStateOf<WebView?>(null) }
-  var availableFiles by remember { mutableStateOf<List<TorrentDownloadManager.TorrentFileEntry>>(emptyList()) }
-  var selectedIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
-  var pendingTorrent by remember { mutableStateOf<File?>(null) }
-  var selecting by remember { mutableStateOf(false) }
-  var busy by remember { mutableStateOf(false) }
+  var availableFiles by vm::minervaAvailableFiles
+  var selectedIndices by vm::minervaSelectedIndices
+  var pendingTorrent by vm::minervaPendingTorrent
+  var selecting by vm::minervaSelecting
+  var busy by vm::minervaBusy
 
   fun enqueueMagnet(magnet: String) {
     message = "Para evitar baixar a coleção Xbox inteira, use “Download Torrent”. O HakuX abrirá a seleção dos jogos."
@@ -61,7 +64,7 @@ internal fun MinervaArchiveStoreScreen(onOpenDownloads: () -> Unit) {
 
   fun enqueueTorrent(torrentUrl: String) {
     if (busy) return
-    scope.launch {
+    vm.viewModelScope.launch {
       busy = true
       message = "Obtendo catálogo torrent do MiNERVA…"
       try {
@@ -121,7 +124,7 @@ internal fun MinervaArchiveStoreScreen(onOpenDownloads: () -> Unit) {
             TextButton(onClick = { selectedIndices = availableFiles.map { it.index }.toSet() }) { Text("Todos") }
             TextButton(onClick = { selectedIndices = emptySet() }) { Text("Limpar") }
           }
-          LazyColumn(Modifier.heightIn(max = 420.dp)) {
+          LazyColumn(state = vm.minervaSelectionListState, modifier = Modifier.heightIn(max = 420.dp)) {
             items(availableFiles, key = { it.index }) { entry ->
               Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.Start) {
                 Checkbox(
@@ -142,7 +145,7 @@ internal fun MinervaArchiveStoreScreen(onOpenDownloads: () -> Unit) {
           onClick = {
             val torrent = pendingTorrent ?: return@Button
             val chosen = availableFiles.filter { it.index in selectedIndices }
-            scope.launch {
+            vm.viewModelScope.launch {
               busy = true
               try {
                 withContext(Dispatchers.IO) { TorrentDownloadManager.addTorrentFile(context, torrent, chosen) }
@@ -171,6 +174,8 @@ internal fun MinervaArchiveStoreScreen(onOpenDownloads: () -> Unit) {
       modifier = Modifier.fillMaxSize(),
       factory = { ctx ->
         WebView(ctx).apply {
+          // Restaura histórico/página ao voltar para o MiNERVA.
+          vm.minervaWebState?.let { restoreState(it) }
           settings.javaScriptEnabled = true
           settings.domStorageEnabled = true
           settings.loadsImagesAutomatically = true
@@ -187,6 +192,8 @@ internal fun MinervaArchiveStoreScreen(onOpenDownloads: () -> Unit) {
               message = "Navegando no catálogo MiNERVA…"
             }
             override fun onPageFinished(view: WebView, url: String?) {
+              if (!url.isNullOrBlank()) vm.minervaUrl = url
+              if (vm.minervaScrollY > 0) view.scrollTo(0, vm.minervaScrollY)
               message = "Abra um jogo e toque em Download Torrent para escolher os ZIPs."
               scope.launch {
                 val manifest = withContext(Dispatchers.IO) { CustomCoverSource.manifestJson(context) }
@@ -249,15 +256,20 @@ internal fun MinervaArchiveStoreScreen(onOpenDownloads: () -> Unit) {
             ) enqueueTorrent(url)
             else message = "Somente arquivos torrent do domínio MiNERVA são aceitos aqui."
           })
-          loadUrl(MINERVA_XBOX_URL)
+          if (url.isNullOrBlank() || url == "about:blank") loadUrl(vm.minervaUrl.ifBlank { MINERVA_XBOX_URL })
           webView = this
         }
       },
       update = { webView = it },
+      onRelease = { view ->
+        vm.minervaUrl = view.url ?: vm.minervaUrl
+        vm.minervaScrollY = view.scrollY
+        vm.minervaWebState = android.os.Bundle().also { view.saveState(it) }
+        view.stopLoading()
+        view.destroy()
+        if (webView === view) webView = null
+      },
     )
   }
 
-  DisposableEffect(Unit) {
-    onDispose { webView?.stopLoading(); webView?.destroy(); webView = null }
-  }
 }

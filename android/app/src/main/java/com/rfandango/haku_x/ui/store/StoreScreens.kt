@@ -66,6 +66,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.shadow
@@ -94,35 +97,38 @@ import kotlinx.coroutines.withContext
 
 /** Xbox Classic online library. The catalog loads automatically and is paginated. */
 @Composable
-fun StoreScreen(onOpenDownloads: () -> Unit = {}) {
+fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel()) {
   val context = LocalContext.current
   val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
   val scope = rememberCoroutineScope()
-  var query by remember { mutableStateOf("") }
-  var selectedStoreTab by remember { mutableStateOf("catalog") }
-  // Ponte para os favoritos do CoolROM: o filtro Favoritos daqui só
-  // lista jogos do catálogo archive.org; os do CoolROM (chaves
-  // "coolrom:<id>") aparecem na aba CoolROM, no chip Favoritos dela.
-  var coolRomOpenFavorites by remember { mutableStateOf(false) }
-  var customUrl by remember { mutableStateOf("") }
-  var activeCustomUrl by remember { mutableStateOf("") }
-  var customPageError by remember { mutableStateOf<String?>(null) }
-  var results by remember { mutableStateOf<List<ArchiveXboxItem>>(emptyList()) }
-  var message by remember { mutableStateOf("Carregando biblioteca online do Xbox Clássico…") }
-  var loading by remember { mutableStateOf(false) }
-  var checkingId by remember { mutableStateOf<String?>(null) }
-  var currentPage by remember { mutableStateOf(0) }
-  var hasMore by remember { mutableStateOf(true) }
-  var loadedQuery by remember { mutableStateOf("") }
-  var selectedGenre by remember { mutableStateOf("Todos") }
-  var favoritesOnly by remember { mutableStateOf(false) }
-  var alphabetical by remember { mutableStateOf(false) }
-  var favorites by remember { mutableStateOf(context.getSharedPreferences("hakux_store_favorites", android.content.Context.MODE_PRIVATE).getStringSet("ids", emptySet())?.toSet() ?: emptySet()) }
-  var selectedGame by remember { mutableStateOf<ArchiveXboxItem?>(null) }
-  var detailsGame by remember { mutableStateOf<ArchiveXboxItem?>(null) }
-  var options by remember { mutableStateOf<List<ArchiveDownloadOption>>(emptyList()) }
-  var selectedOption by remember { mutableStateOf<ArchiveDownloadOption?>(null) }
-  val gridState = rememberLazyGridState()
+  // Estado de navegação no StoreViewModel: trocar de aba, abrir ficha,
+  // baixar ou ir a Downloads e voltar NÃO recarrega a Loja do zero.
+  var query by vm::archiveQuery
+  var selectedStoreTab by vm::selectedStoreTab
+  var coolRomOpenFavorites by vm::coolRomOpenFavorites
+  var customUrl by vm::customUrl
+  var activeCustomUrl by vm::customActiveUrl
+  var customPageError by vm::customPageError
+  var results by vm::archiveResults
+  var message by vm::archiveMessage
+  var loading by vm::archiveLoading
+  var checkingId by vm::archiveCheckingId
+  var currentPage by vm::archiveCurrentPage
+  var hasMore by vm::archiveHasMore
+  var loadedQuery by vm::archiveLoadedQuery
+  var selectedGenre by vm::archiveGenre
+  var favoritesOnly by vm::archiveFavoritesOnly
+  var alphabetical by vm::archiveAlphabetical
+  var favorites by vm::archiveFavorites
+  if (!vm.archiveFavoritesLoaded) {
+    vm.archiveFavoritesLoaded = true
+    favorites = context.getSharedPreferences("hakux_store_favorites", android.content.Context.MODE_PRIVATE).getStringSet("ids", emptySet())?.toSet() ?: emptySet()
+  }
+  var selectedGame by vm::archiveSelectedGame
+  var detailsGame by vm::archiveDetailsGame
+  var options by vm::archiveOptions
+  var selectedOption by vm::archiveSelectedOption
+  val gridState = vm.archiveGridState
   // The redesign's shared look: the theme's near-black surfaces and green.
   val colors = MaterialTheme.colorScheme
 
@@ -133,7 +139,7 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}) {
 
   fun loadCatalog(reset: Boolean, term: String) {
     if (loading) return
-    scope.launch {
+    vm.viewModelScope.launch {
       loading = true
       message = if (reset) "Carregando catálogo do Xbox Clássico…" else "Carregando mais jogos…"
       try {
@@ -153,6 +159,7 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}) {
         currentPage = page.page
         hasMore = page.hasMore && page.items.isNotEmpty()
         loadedQuery = term
+        vm.archiveLoadedOnce = true
         message = "${page.total} registros encontrados · ${merged.size} carregados"
       } catch (error: Exception) {
         message = error.message ?: "Não foi possível carregar a biblioteca online."
@@ -174,7 +181,15 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}) {
     }
     if (alphabetical) filtered.sortedBy { it.title.lowercase(java.util.Locale.ROOT) } else filtered
   }
-  LaunchedEffect(Unit) { loadCatalog(reset = true, term = "") }
+  LaunchedEffect(Unit) {
+    // Só carrega na primeira entrada (ou após morte do processo, na
+    // mesma busca); voltar da ficha/Downloads/aba mantém os jogos.
+    if (!vm.archiveLoadedOnce && !loading) loadCatalog(reset = true, term = loadedQuery)
+  }
+  LaunchedEffect(gridState) {
+    snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+      .collect { (index, offset) -> vm.saveScrollPosition("archive_grid", index, offset) }
+  }
   // Favoritos podem mudar na aba CoolROM; relê ao voltar ao catálogo.
   LaunchedEffect(selectedStoreTab) {
     if (selectedStoreTab == "catalog") {
@@ -282,7 +297,7 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}) {
         },
       )
       val hasActiveFilter = selectedGenre != "Todos" || favoritesOnly || alphabetical || query.isNotBlank() || loadedQuery.isNotEmpty()
-      Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+      Row(modifier = Modifier.fillMaxWidth().horizontalScroll(vm.archiveChipScrollState), horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
         genres.forEach { genre ->
           val glyph = when (genre) { "Todos" -> "▦"; "FPS" -> "🎮"; "Luta" -> "★"; "Corrida" -> "🚘"; "Ação" -> "♟"; "Esportes" -> "⚽"; "RPG" -> "⚔"; "Plataforma" -> "◈"; else -> "•" }
           FilterChip(
@@ -435,7 +450,7 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}) {
         Text("MiNERVA Archive · Xbox", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = Color.White)
         TextButton(onClick = { selectedStoreTab = "catalog" }) { Text("Voltar", color = HakuXGreen) }
       }
-      MinervaArchiveStoreScreen(onOpenDownloads = { selectedStoreTab = "torrents" })
+      MinervaArchiveStoreScreen(onOpenDownloads = { selectedStoreTab = "torrents" }, vm = vm)
     } else if (selectedStoreTab == "coolrom") {
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(modifier = Modifier.weight(1f)) {
@@ -444,15 +459,16 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}) {
         }
         TextButton(onClick = { selectedStoreTab = "catalog" }) { Text("Voltar", color = HakuXGreen) }
       }
-      CoolRomStoreScreen(onOpenDownloads = onOpenDownloads, openFavorites = coolRomOpenFavorites)
+      CoolRomStoreScreen(onOpenDownloads = onOpenDownloads, openFavorites = coolRomOpenFavorites, vm = vm)
     } else if (selectedStoreTab == "torrents") {
-      TorrentDownloadsScreen(onBack = { selectedStoreTab = "catalog" })
+      TorrentDownloadsScreen(onBack = { selectedStoreTab = "catalog" }, vm = vm)
     } else {
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Importar por link", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = Color.White)
         TextButton(onClick = { selectedStoreTab = "catalog" }) { Text("Voltar ao catálogo", color = HakuXGreen) }
       }
       CustomLinkBrowser(
+        vm = vm,
         url = customUrl,
         onUrlChange = { customUrl = it },
         activeUrl = activeCustomUrl,
@@ -675,6 +691,7 @@ private fun formatBytes(bytes: Long): String {
 /** Optional in-app browser for user-supplied catalog pages. The original Xbox catalog remains untouched. */
 @Composable
 private fun CustomLinkBrowser(
+  vm: StoreViewModel,
   url: String,
   onUrlChange: (String) -> Unit,
   activeUrl: String,
@@ -705,6 +722,8 @@ private fun CustomLinkBrowser(
         modifier = Modifier.fillMaxWidth().weight(1f),
         factory = { context ->
           WebView(context).apply {
+            // Restaura página/rolagem ao voltar para Importar link.
+            vm.customWebState?.let { restoreState(it) }
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
@@ -719,14 +738,22 @@ private fun CustomLinkBrowser(
                 val scheme = request.url.scheme?.lowercase(java.util.Locale.ROOT)
                 return scheme != "https" && scheme != "http"
               }
+              override fun onPageFinished(view: WebView, pageUrl: String?) {
+                if (vm.customScrollY > 0) view.scrollTo(0, vm.customScrollY)
+              }
             }
           }
         },
         update = { view ->
           if (view.tag != activeUrl) {
+            val restored = view.url
             view.tag = activeUrl
-            view.loadUrl(activeUrl)
+            if (restored.isNullOrBlank() || restored == "about:blank") view.loadUrl(activeUrl)
           }
+        },
+        onRelease = { view ->
+          vm.customScrollY = view.scrollY
+          vm.customWebState = android.os.Bundle().also { view.saveState(it) }
         },
       )
     }

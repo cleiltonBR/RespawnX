@@ -70,6 +70,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.viewModelScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -104,15 +106,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-
-private enum class CoolRomPrepTarget { HAKUX, EXTERNAL }
-
-private data class CoolRomPrepState(
-  val game: CoolRomGame,
-  val target: CoolRomPrepTarget,
-  val secondsLeft: Int,
-  val session: Int,
-)
 
 // Clica no botão de download gratuito da página do jogo. O botão laranja
 // Premium/anúncio ("Download Premium", "Download rápido") não casa com
@@ -205,57 +198,56 @@ private fun coolRomFileName(url: String, suggested: String?, title: String): Str
  * que é o que o servidor exige (sem isso, HTTP 403).
  */
 @Composable
-internal fun CoolRomStoreScreen(onOpenDownloads: () -> Unit = {}, openFavorites: Boolean = false) {
+internal fun CoolRomStoreScreen(onOpenDownloads: () -> Unit = {}, openFavorites: Boolean = false, vm: StoreViewModel) {
   val context = LocalContext.current
   val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-  val scope = rememberCoroutineScope()
   val colors = MaterialTheme.colorScheme
 
-  var query by remember { mutableStateOf("") }
-  var letter by remember { mutableStateOf("a") }
-  var searchTerm by remember { mutableStateOf("") }
-  var games by remember { mutableStateOf<List<CoolRomGame>>(emptyList()) }
-  var message by remember { mutableStateOf("Carregando catálogo do CoolROM…") }
-  var error by remember { mutableStateOf<String?>(null) }
-  var loading by remember { mutableStateOf(false) }
-  var favorites by remember {
-    mutableStateOf(
-      context.getSharedPreferences("hakux_store_favorites", android.content.Context.MODE_PRIVATE)
-        .getStringSet("ids", emptySet())?.toSet() ?: emptySet()
-    )
+  // Estado de navegação no StoreViewModel: letra/busca/favoritos,
+  // jogos carregados e rolagem sobrevivem a ficha, download,
+  // Downloads, troca de aba e rotação — sem recarregar do zero.
+  var query by vm::coolRomQuery
+  var letter by vm::coolRomLetter
+  var searchTerm by vm::coolRomSearchTerm
+  var games by vm::coolRomGames
+  var message by vm::coolRomMessage
+  var error by vm::coolRomError
+  var loading by vm::coolRomLoading
+  var favorites by vm::coolRomFavorites
+  if (!vm.coolRomFavoritesLoaded) {
+    vm.coolRomFavoritesLoaded = true
+    favorites = context.getSharedPreferences("hakux_store_favorites", android.content.Context.MODE_PRIVATE)
+      .getStringSet("ids", emptySet())?.toSet() ?: emptySet()
   }
-  // Favoritos: lista própria, independente de letra/busca. Metadados
-  // persistidos (CoolRomFavorites) fazem a lista funcionar sem rede;
-  // favoritos antigos só com id são resolvidos e gravados na entrada.
-  var favoritesOnly by remember { mutableStateOf(openFavorites) }
-  var favoriteGames by remember { mutableStateOf<List<CoolRomGame>>(emptyList()) }
-  var unresolvedFavoriteIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-  var favoritesLoading by remember { mutableStateOf(false) }
-  val favoriteResolveAttempted = remember { mutableSetOf<String>() }
-  var favoritesJob by remember { mutableStateOf<Job?>(null) }
-  var detailsGame by remember { mutableStateOf<CoolRomGame?>(null) }
-  var fileInfo by remember { mutableStateOf<CoolRomFileInfo?>(null) }
-  var loadJob by remember { mutableStateOf<Job?>(null) }
-  // Cache de "tem capa" por id do jogo, para reentrar numa letra ser rápido.
-  val coverCache = remember { mutableMapOf<String, Boolean>() }
+  var favoritesOnly by vm::coolRomFavoritesOnly
+  var favoriteGames by vm::coolRomFavoriteGames
+  var unresolvedFavoriteIds by vm::coolRomUnresolvedFavoriteIds
+  var favoritesLoading by vm::coolRomFavoritesLoading
+  val favoriteResolveAttempted = vm.coolRomFavoriteResolveAttempted
+  var favoritesJob by vm::coolRomFavoritesJob
+  var detailsGame by vm::coolRomDetailsGame
+  var fileInfo by vm::coolRomFileInfo
+  var loadJob by vm::coolRomLoadJob
+  val coverCache = vm.coolRomCoverCache
 
   // Estado da preparação do download (WebView invisível + contagem).
-  var prep by remember { mutableStateOf<CoolRomPrepState?>(null) }
+  var prep by vm::coolRomPrep
   var prepWebView by remember { mutableStateOf<WebView?>(null) }
-  var prepPageReady by remember { mutableStateOf(false) }
-  var prepFinished by remember { mutableStateOf(false) }
-  var prepJob by remember { mutableStateOf<Job?>(null) }
-  var prepSession by remember { mutableStateOf(0) }
+  var prepPageReady by vm::coolRomPrepPageReady
+  var prepFinished by vm::coolRomPrepFinished
+  var prepJob by vm::coolRomPrepJob
+  var prepSession by vm::coolRomPrepSession
   // Destino do download: mesma pasta/pref da Loja archive.org
   // (Configurações → Jogos). Antes de preparar o link, o usuário vê a
   // pasta e pode escolher/trocar — igual à estrutura da outra loja.
   val prefs = remember { AppPrefs(context) }
-  var downloadFolder by remember { mutableStateOf(prefs.downloadFolderUri) }
-  var pendingGame by remember { mutableStateOf<CoolRomGame?>(null) }
-  var folderError by remember { mutableStateOf<String?>(null) }
+  var downloadFolder by vm::coolRomDownloadFolder
+  if (downloadFolder == null) downloadFolder = prefs.downloadFolderUri
+  var pendingGame by vm::coolRomPendingGame
+  var folderError by vm::coolRomFolderError
   // Falha de preparação/enfileiramento em diálogo, não só na linha de
   // status pequena (fácil de não ver — foi o relato do usuário).
-  var prepError by remember { mutableStateOf<String?>(null) }
+  var prepError by vm::coolRomPrepError
   val notificationPermission = rememberLauncherForActivityResult(
     ActivityResultContracts.RequestPermission(),
   ) { }
@@ -312,7 +304,7 @@ internal fun CoolRomStoreScreen(onOpenDownloads: () -> Unit = {}, openFavorites:
   fun loadFavorites(retryUnresolved: Boolean = false) {
     if (retryUnresolved) favoriteResolveAttempted.clear()
     favoritesJob?.cancel()
-    favoritesJob = scope.launch {
+    favoritesJob = vm.viewModelScope.launch {
       favoritesLoading = true
       error = null
       try {
@@ -356,6 +348,7 @@ internal fun CoolRomStoreScreen(onOpenDownloads: () -> Unit = {}, openFavorites:
         } else {
           message = "Favoritos do CoolROM · ${favoriteGames.size} jogo(s)"
         }
+        vm.coolRomFavoritesLoadedOnce = true
       } finally {
         favoritesLoading = false
       }
@@ -380,7 +373,7 @@ internal fun CoolRomStoreScreen(onOpenDownloads: () -> Unit = {}, openFavorites:
 
   fun loadGames(statusPrefix: String, fetch: () -> List<CoolRomGame>) {
     loadJob?.cancel()
-    loadJob = scope.launch {
+    loadJob = vm.viewModelScope.launch {
       loading = true
       error = null
       message = "Carregando $statusPrefix…"
@@ -394,6 +387,7 @@ internal fun CoolRomStoreScreen(onOpenDownloads: () -> Unit = {}, openFavorites:
         }.forEach { CoolRomFavorites.saveMetadata(context, it) }
         val (visible, coversUnavailable) = withContext(Dispatchers.IO) { filterWithCover(fetched) }
         games = visible
+        vm.coolRomLoadedOnce = true
         message = when {
           fetched.isEmpty() -> "Nenhum jogo encontrado em $statusPrefix."
           coversUnavailable ->
@@ -427,7 +421,30 @@ internal fun CoolRomStoreScreen(onOpenDownloads: () -> Unit = {}, openFavorites:
   }
 
   LaunchedEffect(Unit) {
-    if (openFavorites) loadFavorites() else loadLetter("a")
+    // Primeira entrada carrega; voltar de ficha/download/Downloads/aba
+    // mantém letra, busca, jogos e rolagem sem nova requisição. Após
+    // morte do processo, recarrega a mesma letra/busca/favoritos.
+    when {
+      openFavorites -> { favoritesOnly = true; vm.coolRomOpenFavorites = false; loadFavorites() }
+      favoritesOnly -> if (!vm.coolRomFavoritesLoadedOnce) loadFavorites()
+      !vm.coolRomLoadedOnce && !loading ->
+        if (searchTerm.isNotEmpty()) loadSearch(searchTerm) else loadLetter(letter)
+    }
+  }
+  LaunchedEffect(openFavorites) {
+    if (openFavorites && !favoritesOnly) {
+      favoritesOnly = true
+      vm.coolRomOpenFavorites = false
+      loadFavorites()
+    }
+  }
+  LaunchedEffect(vm.coolRomGridState) {
+    snapshotFlow { vm.coolRomGridState.firstVisibleItemIndex to vm.coolRomGridState.firstVisibleItemScrollOffset }
+      .collect { (index, offset) -> vm.saveScrollPosition("coolrom_grid", index, offset) }
+  }
+  LaunchedEffect(vm.coolRomFavoritesGridState) {
+    snapshotFlow { vm.coolRomFavoritesGridState.firstVisibleItemIndex to vm.coolRomFavoritesGridState.firstVisibleItemScrollOffset }
+      .collect { (index, offset) -> vm.saveScrollPosition("coolrom_fav_grid", index, offset) }
   }
 
   LaunchedEffect(detailsGame?.id) {
@@ -546,7 +563,7 @@ internal fun CoolRomStoreScreen(onOpenDownloads: () -> Unit = {}, openFavorites:
     prepPageReady = false
     prepSession += 1
     prep = CoolRomPrepState(game = game, target = target, secondsLeft = 20, session = prepSession)
-    prepJob = scope.launch {
+    prepJob = vm.viewModelScope.launch {
       val startedAt = System.currentTimeMillis()
       var clicked = false
       var clickAttempts = 0
@@ -608,7 +625,7 @@ internal fun CoolRomStoreScreen(onOpenDownloads: () -> Unit = {}, openFavorites:
       },
     )
     Row(
-      modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+      modifier = Modifier.fillMaxWidth().horizontalScroll(vm.coolRomChipScrollState),
       horizontalArrangement = Arrangement.spacedBy(7.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -703,6 +720,7 @@ internal fun CoolRomStoreScreen(onOpenDownloads: () -> Unit = {}, openFavorites:
       }
     } else {
       LazyVerticalGrid(
+        state = if (favoritesOnly) vm.coolRomFavoritesGridState else vm.coolRomGridState,
         columns = GridCells.Fixed(if (landscape) 5 else 3),
         modifier = Modifier.fillMaxWidth().weight(1f),
         horizontalArrangement = Arrangement.spacedBy(8.dp),

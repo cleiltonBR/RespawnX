@@ -40,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -170,22 +171,41 @@ fun HakuXApp(
   // Which library view the sidebar / bottom bar asked for, and which tab is
   // selected (Início and Meus Jogos both show the library, so the route
   // alone cannot tell them apart).
-  var libraryFilter by remember { mutableStateOf(LibraryFilter.ALL) }
-  var mainTab by remember { mutableStateOf("inicio") }
+  var libraryFilterName by rememberSaveable { mutableStateOf(LibraryFilter.ALL.name) }
+  val libraryFilter = runCatching { LibraryFilter.valueOf(libraryFilterName) }.getOrDefault(LibraryFilter.ALL)
+  var mainTab by rememberSaveable { mutableStateOf("inicio") }
   var aboutDialog by remember { mutableStateOf(false) }
   // The game whose settings are open, so "Salvar e jogar" can launch it.
   var pendingGame by remember { mutableStateOf<Game?>(null) }
   val showMainTabs = currentRoute in setOf(Routes.LIBRARY, Routes.STORE, Routes.DOWNLOADS, Routes.SETTINGS)
 
+  // Troca de aba principal salva o estado da aba que sai (saveState) e
+  // restaura o da que entra (restoreState): voltar para a Loja retoma
+  // aba interna, letra/busca, filtros e rolagem de onde parou.
   fun goLibrary(filter: LibraryFilter, tab: String) {
-    libraryFilter = filter
+    libraryFilterName = filter.name
     mainTab = tab
-    nav.navigate(Routes.LIBRARY) { launchSingleTop = true; restoreState = true }
+    nav.navigate(Routes.LIBRARY) {
+      launchSingleTop = true
+      restoreState = true
+      popUpTo(Routes.LIBRARY) { saveState = true }
+    }
   }
 
   fun go(route: String, tab: String) {
     mainTab = tab
-    nav.navigate(route) { launchSingleTop = true; restoreState = true }
+    nav.navigate(route) {
+      launchSingleTop = true
+      restoreState = true
+      popUpTo(Routes.LIBRARY) { saveState = true }
+    }
+  }
+
+  // Downloads abre POR CIMA da Loja (sem salvar/desmontar a aba): o
+  // voltar retorna exatamente ao lugar onde o usuário estava.
+  fun openDownloads() {
+    mainTab = "downloads"
+    nav.navigate(Routes.DOWNLOADS) { launchSingleTop = true }
   }
 
   Scaffold(
@@ -195,7 +215,7 @@ fun HakuXApp(
           // A linha de download, quando há um em andamento, fica logo acima
           // da navegação inferior; na própria tela Downloads ela é redundante.
           if (currentRoute != Routes.DOWNLOADS) {
-            DownloadRow(onOpenDownloads = { go(Routes.DOWNLOADS, "downloads") })
+            DownloadRow(onOpenDownloads = { openDownloads() })
           }
           BluishBottomBar(
           items = listOf(
@@ -271,7 +291,7 @@ fun HakuXApp(
         },
       )
     }
-    composable(Routes.STORE) { StoreScreen(onOpenDownloads = { go(Routes.DOWNLOADS, "downloads") }) }
+    composable(Routes.STORE) { StoreScreen(onOpenDownloads = { openDownloads() }) }
     composable(Routes.DOWNLOADS) { DownloadsScreen() }
     composable(
       Routes.MODS,
@@ -345,7 +365,7 @@ fun HakuXApp(
     // navegação do sistema; na própria tela Downloads ela é redundante.
     if (showMainTabs && landscape && currentRoute != Routes.DOWNLOADS) {
       DownloadRow(
-        onOpenDownloads = { go(Routes.DOWNLOADS, "downloads") },
+        onOpenDownloads = { openDownloads() },
         modifier = Modifier.navigationBarsPadding(),
       )
     }

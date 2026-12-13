@@ -28,6 +28,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.viewModelScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -41,16 +43,15 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
-internal fun TorrentDownloadsScreen(onBack: () -> Unit) {
+internal fun TorrentDownloadsScreen(onBack: () -> Unit, vm: StoreViewModel) {
   val context = LocalContext.current
-  val scope = rememberCoroutineScope()
   val downloads by TorrentDownloadManager.downloads.collectAsState()
-  var magnet by remember { mutableStateOf("") }
-  var message by remember { mutableStateOf("Adicione um magnet ou selecione um arquivo .torrent.") }
-  var busy by remember { mutableStateOf(false) }
+  var magnet by vm::torrentMagnet
+  var message by vm::torrentMessage
+  var busy by vm::torrentBusy
 
   val torrentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-    if (uri != null) scope.launch {
+    if (uri != null) vm.viewModelScope.launch {
       busy = true
       message = "Importando arquivo torrent…"
       try {
@@ -70,6 +71,10 @@ internal fun TorrentDownloadsScreen(onBack: () -> Unit) {
   }
 
   LaunchedEffect(Unit) { TorrentDownloadManager.restore(context) }
+  LaunchedEffect(vm.torrentListState) {
+    snapshotFlow { vm.torrentListState.firstVisibleItemIndex to vm.torrentListState.firstVisibleItemScrollOffset }
+      .collect { (index, offset) -> vm.saveScrollPosition("torrent_list", index, offset) }
+  }
 
   Column(
     modifier = Modifier.fillMaxSize().background(Color(0xFF020503)).padding(12.dp),
@@ -89,7 +94,7 @@ internal fun TorrentDownloadsScreen(onBack: () -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       Button(
         onClick = {
-          scope.launch {
+          vm.viewModelScope.launch {
             busy = true
             try {
               withContext(Dispatchers.IO) { TorrentDownloadManager.addMagnet(context, magnet) }
@@ -113,7 +118,7 @@ internal fun TorrentDownloadsScreen(onBack: () -> Unit) {
       style = MaterialTheme.typography.labelSmall,
     )
     if (downloads.isEmpty()) Text("Nenhum torrent na fila.", color = Color(0xFFB9C5BC))
-    else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    else LazyColumn(state = vm.torrentListState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
       items(downloads, key = { it.id }) { item ->
         TorrentDownloadCard(
           item,
