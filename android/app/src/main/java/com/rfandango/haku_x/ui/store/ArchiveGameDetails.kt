@@ -58,9 +58,9 @@ import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
-private data class GameMediaVideo(val title: String, val thumbnail: String, val url: String)
+internal data class GameMediaVideo(val title: String, val thumbnail: String, val url: String)
 
-private data class ArchiveGameInfo(
+internal data class ArchiveGameInfo(
   val description: String,
   val cover: String?,
   val background: String?,
@@ -89,7 +89,7 @@ private data class ArchiveGameInfo(
  * data ou plataformas da versão PC. RAWG/IGDB/TheGamesDB/MobyGames/
  * ScreenScraper exigem chave/conta, por isso não são usados.
  */
-private object ArchiveGameInfoRepository {
+internal object ArchiveGameInfoRepository {
   private val memoryCache = ConcurrentHashMap<String, ArchiveGameInfo>()
   private const val CACHE_PREFS = "hakux_game_details_cache"
   private const val CACHE_TTL_MS = 30L * 24 * 60 * 60 * 1000
