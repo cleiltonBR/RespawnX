@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.SystemClock
+import android.provider.DocumentsContract
 import android.util.Log
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -65,6 +66,8 @@ data class LibraryState(
   val coverDownloadRunning: Boolean = false,
   /** A conversion to XISO: asked, under way, or its outcome. */
   val conversion: Conversion? = null,
+  /** Deleting a game from local storage: asked, under way, or failed. */
+  val deletion: GameDeletion? = null,
   /** The dashboard is on the hard disk's C: (Dashboard): its button starts it, else installs it. */
   val dashboard: Boolean = false,
   /** The dashboard's install from its zip: under way (done of total), or its outcome. */
@@ -126,6 +129,20 @@ data class Conversion(
   val error: String? = null,
 ) {
   enum class Phase { CONFIRM, RUNNING, DONE, FAILED }
+}
+
+/** One file of a game being deleted (its image, and a raw/converted pair beside it). */
+data class DeletionFile(val uri: Uri, val name: String, val sizeBytes: Long)
+
+/** Deleting a game: the confirmation (name, total size), the deletion, or why it failed. */
+data class GameDeletion(
+  val game: Game,
+  val files: List<DeletionFile>,
+  val phase: Phase,
+  val error: String? = null,
+) {
+  val totalBytes: Long get() = files.sumOf { it.sizeBytes }
+  enum class Phase { CONFIRM, RUNNING, FAILED }
 }
 
 class LibraryViewModel(app: Application) : AndroidViewModel(app) {
@@ -361,6 +378,101 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         is XisoConverter.Result.Failed ->
           _state.update { it.copy(conversion = c.copy(phase = Conversion.Phase.FAILED, error = result.message)) }
         XisoConverter.Result.Cancelled -> _state.update { it.copy(conversion = null) }
+      }
+    }
+  }
+
+  /**
+   * Asks to delete a game from local storage (the long press menu). Only the
+   * game's own image file goes — plus its raw/converted pair beside it
+   * (a ".xiso.iso" hides the raw ".iso" in the library, so deleting one
+   * alone would just reveal the other). Saves, savestates, custom textures
+   * and dumps are the user's data and are never touched here.
+   */
+  fun askDelete(game: Game) {
+    if (_state.value.deletion?.phase == GameDeletion.Phase.RUNNING) return
+    val app = getApplication<Application>()
+    viewModelScope.launch {
+      val files = withContext(Dispatchers.IO) {
+        val own = DeletionFile(game.uri, game.relativePath.substringAfterLast('/'), game.sizeBytes)
+        val pair = pairBeside(app, game)
+        if (pair == null) listOf(own) else listOf(own, pair)
+      }
+      _state.update { it.copy(deletion = GameDeletion(game, files, GameDeletion.Phase.CONFIRM)) }
+    }
+  }
+
+  /** The raw ".iso" beside a ".xiso.iso" (or the reverse), in the same folder, if there is one. */
+  private fun pairBeside(app: Application, game: Game): DeletionFile? {
+    val name = game.relativePath.substringAfterLast('/')
+    val lower = name.lowercase(Locale.ROOT)
+    val pairName = when {
+      lower.endsWith(".xiso.iso") -> name.dropLast(".xiso.iso".length) + ".iso"
+      lower.endsWith(".iso") -> name.dropLast(".iso".length) + ".xiso.iso"
+      else -> return null
+    }
+    return runCatching {
+      var dir = androidx.documentfile.provider.DocumentFile.fromTreeUri(app, game.folder) ?: return null
+      for (segment in game.relativePath.split('/').dropLast(1)) {
+        dir = dir.findFile(segment)?.takeIf { it.isDirectory } ?: return null
+      }
+      val pair = dir.findFile(pairName)?.takeIf { it.isFile } ?: return null
+      if (pair.uri == game.uri) null else DeletionFile(pair.uri, pairName, pair.length())
+    }.getOrNull()
+  }
+
+  fun dismissDeletion() = _state.update {
+    if (it.deletion?.phase == GameDeletion.Phase.RUNNING) it else it.copy(deletion = null)
+  }
+
+  /**
+   * Deletes the asked game's files through SAF. The card leaves the library
+   * at once (no rescan, the scroll stays); favorites/history/per-game
+   * settings for its key go only when no other copy of the same disc
+   * remains. A refusal (permission, card out) is a clear PT-BR error,
+   * never a crash, and nothing outside the game's own files is touched.
+   */
+  fun confirmDelete() {
+    val d = _state.value.deletion?.takeIf { it.phase == GameDeletion.Phase.CONFIRM } ?: return
+    val app = getApplication<Application>()
+    val info = _state.value.info[d.game.uri]
+    val key = GameOverrides.gameKey(info?.titleId ?: 0L, info?.version ?: 0L, d.game.relativePath)
+    val deletedUris = d.files.mapTo(HashSet()) { it.uri }
+    val otherCopyRemains = _state.value.games.any { g ->
+      g.uri !in deletedUris && g.uri != d.game.uri &&
+        GameOverrides.gameKey(_state.value.info[g.uri]?.titleId ?: 0L, _state.value.info[g.uri]?.version ?: 0L, g.relativePath) == key
+    }
+    _state.update { it.copy(deletion = d.copy(phase = GameDeletion.Phase.RUNNING)) }
+    viewModelScope.launch {
+      val failed = withContext(Dispatchers.IO) {
+        d.files.filter { f ->
+          !runCatching { DocumentsContract.deleteDocument(app.contentResolver, f.uri) }.getOrDefault(false)
+        }
+      }
+      val gone = deletedUris - failed.mapTo(HashSet()) { it.uri }
+      if (gone.isNotEmpty()) {
+        _state.update { s ->
+          s.copy(
+            games = s.games.filter { it.uri !in gone },
+            info = s.info - gone,
+            icons = s.icons - gone,
+            covers = s.covers - gone,
+          )
+        }
+        if (!otherCopyRemains && d.game.uri in gone) {
+          prefs.favoriteGameKeys = prefs.favoriteGameKeys - key
+          prefs.recentGameKeys = prefs.recentGameKeys.filter { it != key }
+          runCatching { GameOverrides(app, key).clear() }
+        }
+      }
+      _state.update {
+        it.copy(
+          deletion = if (failed.isEmpty()) null else d.copy(
+            phase = GameDeletion.Phase.FAILED,
+            error = "Não foi possível excluir ${failed.joinToString(", ") { f -> f.name }}. " +
+              "Verifique se o armazenamento está acessível e se o aplicativo tem permissão de escrita na pasta de jogos.",
+          ),
+        )
       }
     }
   }

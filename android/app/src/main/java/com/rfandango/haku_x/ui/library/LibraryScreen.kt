@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -41,6 +42,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -156,7 +158,7 @@ fun LibraryScreen(
   fun gameKeyFor(game: Game) =
     GameOverrides.gameKey(info[game.uri]?.titleId ?: 0L, info[game.uri]?.version ?: 0L, game.relativePath)
   var favoritesTick by remember { mutableStateOf(0) }
-  val favoriteKeys = remember(favoritesTick) { prefs.favoriteGameKeys }
+  val favoriteKeys = remember(favoritesTick, state.games.size) { prefs.favoriteGameKeys }
   val games = when (filter) {
     LibraryFilter.ALL -> state.visibleGames
     LibraryFilter.FAVORITES -> state.visibleGames.filter { gameKeyFor(it) in favoriteKeys }
@@ -232,6 +234,7 @@ fun LibraryScreen(
             onLoadState = onLoadState,
             onMods = onMods,
             onConvert = vm::askConvert,
+            onDelete = vm::askDelete,
             onSetCustomCover = vm::setCustomCover,
           )
         }
@@ -239,6 +242,7 @@ fun LibraryScreen(
     }
   }
 
+  state.deletion?.let { DeletionDialog(it, vm) }
   val conversion = state.conversion
   when {
     conversion != null -> ConversionDialog(conversion, vm)
@@ -288,6 +292,7 @@ private fun HomeLibrary(
   onLoadState: (Game, SaveStateStore, Int) -> Unit,
   onMods: (Game, DiscInfo) -> Unit,
   onConvert: (Game) -> Unit,
+  onDelete: (Game) -> Unit,
   onSetCustomCover: (Game, DiscInfo?, Uri) -> Unit,
 ) {
   var menuFor by remember { mutableStateOf<Uri?>(null) }
@@ -361,6 +366,7 @@ private fun HomeLibrary(
       onLoadState = { store -> statesFor = game to store },
       onMods = { if (disc != null) onMods(game, disc) },
       onConvert = { onConvert(game) },
+      onDelete = { onDelete(game) },
     )
   }
   statesFor?.let { (game, store) ->
@@ -453,6 +459,7 @@ private fun GameMenu(
   onLoadState: (SaveStateStore) -> Unit,
   onMods: () -> Unit,
   onConvert: () -> Unit,
+  onDelete: () -> Unit,
 ) {
   val key = remember(game.uri, disc) { GameOverrides.gameKey(disc?.titleId ?: 0L, disc?.version ?: 0L, game.relativePath) }
   val store = remember(key) { SaveStateStore(context, key, game.uri.toString()) }
@@ -488,6 +495,55 @@ private fun GameMenu(
       text = { Text(stringResource(R.string.library_menu_convert)) },
       leadingIcon = { Icon(Icons.Filled.Build, contentDescription = null) },
       onClick = { onDismiss(); onConvert() },
+    )
+    // Destructive, last and in red: deletes the game's files from storage.
+    DropdownMenuItem(
+      text = { Text("Excluir jogo") },
+      leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+      colors = MenuDefaults.itemColors(
+        textColor = Color(0xFFFF6B6B),
+        leadingIconColor = Color(0xFFFF6B6B),
+      ),
+      onClick = { onDismiss(); onDelete() },
+    )
+  }
+}
+
+/** Deleting a game: the confirmation (name, space freed), the deletion, or why it failed. */
+@Composable
+private fun DeletionDialog(d: GameDeletion, vm: LibraryViewModel) {
+  val context = LocalContext.current
+  when (d.phase) {
+    GameDeletion.Phase.CONFIRM -> AlertDialog(
+      onDismissRequest = vm::dismissDeletion,
+      title = { Text("Excluir jogo") },
+      text = {
+        Text(
+          "Excluir "${d.game.title}" do armazenamento local?\n\n" +
+            "Serão liberados ${Formatter.formatFileSize(context, d.totalBytes)}. " +
+            "Os arquivos do jogo serão apagados de forma permanente. " +
+            "Saves, estados salvos e texturas personalizadas não serão apagados.",
+        )
+      },
+      confirmButton = {
+        TextButton(onClick = vm::confirmDelete) { Text("Excluir", color = Color(0xFFFF6B6B)) }
+      },
+      dismissButton = {
+        TextButton(onClick = vm::dismissDeletion) { Text("Cancelar") }
+      },
+    )
+    GameDeletion.Phase.RUNNING -> AlertDialog(
+      onDismissRequest = {},
+      properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+      title = { Text("Excluindo jogo") },
+      text = { ProgressBlock(null, d.game.title) },
+      confirmButton = {},
+    )
+    GameDeletion.Phase.FAILED -> AlertDialog(
+      onDismissRequest = vm::dismissDeletion,
+      title = { Text("Não foi possível excluir") },
+      text = { Text(d.error.orEmpty()) },
+      confirmButton = { TextButton(onClick = vm::dismissDeletion) { Text(stringResource(android.R.string.ok)) } },
     )
   }
 }
