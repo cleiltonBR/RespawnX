@@ -519,7 +519,7 @@ private fun DeletionDialog(d: GameDeletion, vm: LibraryViewModel) {
       title = { Text("Excluir jogo") },
       text = {
         Text(
-          "Excluir "${d.game.title}" do armazenamento local?\n\n" +
+          "Excluir \"${d.game.title}\" do armazenamento local?\n\n" +
             "Serão liberados ${Formatter.formatFileSize(context, d.totalBytes)}. " +
             "Os arquivos do jogo serão apagados de forma permanente. " +
             "Saves, estados salvos e texturas personalizadas não serão apagados.",
