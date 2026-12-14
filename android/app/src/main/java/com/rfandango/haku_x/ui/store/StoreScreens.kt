@@ -623,14 +623,17 @@ fun DownloadsScreen() {
                 Row {
                   TextButton(onClick = { ArchiveXboxDownloads.pause(item.identifier, item.fileName) }) { Text("Pausar") }
                   TextButton(onClick = { ArchiveXboxDownloads.cancel(item.identifier, item.fileName) }) { Text("Cancelar download") }
+                  TextButton(onClick = { ArchiveXboxDownloads.remove(item.identifier, item.fileName) }) { Text("Remover") }
                 }
               }
               ArchiveDownload.Status.EXTRACTING -> {
-                XboxDownloadProgressBar(fraction = null, modifier = Modifier.fillMaxWidth())
-                Text("Extraindo arquivos compactados…")
+                val fraction = if (item.total > 0) (item.done.toFloat() / item.total).coerceIn(0f, 1f) else 0f
+                XboxDownloadProgressBar(fraction = if (item.total > 0L) fraction else null, modifier = Modifier.fillMaxWidth())
+                Text(if (item.total > 0L) "Extraindo arquivos compactados… ${(fraction * 100).toInt()}%" else "Extraindo arquivos compactados…")
                 Row {
                   TextButton(onClick = { ArchiveXboxDownloads.pause(item.identifier, item.fileName) }) { Text("Pausar") }
                   TextButton(onClick = { ArchiveXboxDownloads.cancel(item.identifier, item.fileName) }) { Text("Cancelar extração") }
+                  TextButton(onClick = { ArchiveXboxDownloads.remove(item.identifier, item.fileName) }) { Text("Remover") }
                 }
               }
               ArchiveDownload.Status.PAUSED -> {

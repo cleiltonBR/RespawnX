@@ -172,7 +172,7 @@ fun DownloadRow(
         }
         Text(statusText, fontSize = 11.sp, color = HakuXGreen)
         XboxDownloadProgressBar(
-          fraction = if (active.status != ArchiveDownload.Status.EXTRACTING && active.total > 0L) fraction else null,
+          fraction = if (active.total > 0L) fraction else null,
           fillColor = when (active.status) {
             ArchiveDownload.Status.PAUSED -> Color(0xFF8FA98F)
             ArchiveDownload.Status.FAILED -> Color(0xFFE05252)

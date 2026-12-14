@@ -76,6 +76,9 @@ object ArchiveXboxDownloads {
   // CancellationException em downloadOne usa isto para distinguir pausa
   // (item fica PAUSADO, pronto para retomar) de cancelamento (CANCELLED).
   private val pausingKeys = mutableSetOf<String>()
+  // Cancelamento pedido pelo usuário: a extração cooperativa consulta
+  // este conjunto a cada bloco gravado e aborta de verdade.
+  private val cancelRequestedKeys = mutableSetOf<String>()
   private var appContext: Context? = null
 
   /** Restore interrupted transfers after process recreation; partial files stay in the selected SAF folder. */
@@ -682,7 +685,15 @@ object ArchiveXboxDownloads {
         ?: error("Não foi possível abrir a pasta de destino.")
       check(root.canWrite()) { "A pasta de destino não permite gravação." }
 
-      val finalName = uniqueName(root, option.name)
+      // Retomada após extração cancelada/com falha: o arquivo compactado
+      // já baixado continua na pasta — reaproveita e vai direto extrair,
+      // sem baixar o jogo inteiro de novo.
+      val existingArchive = root.findFile(option.name)?.takeIf { file ->
+        !file.isDirectory && file.length() > 0L &&
+          (option.bytes <= 0L || file.length() == option.bytes) &&
+          option.name.substringAfterLast('.', "").lowercase(Locale.ROOT) in ARCHIVE_EXTENSIONS
+      }
+      val finalName = if (existingArchive != null) option.name else uniqueName(root, option.name)
       val partialName = ".$finalName.partial"
       partial = root.findFile(partialName)
         ?: root.createFile("application/octet-stream", partialName)
@@ -703,7 +714,11 @@ object ArchiveXboxDownloads {
       // anterior gravou tudo mas não chegou a renomear): não há nada a
       // baixar — vai direto para renomear/extrair. Sem isso, o Range
       // bytes=N- devolve HTTP 416 e o download falha para sempre.
-      var transferFinished = option.bytes > 0L && offset >= option.bytes
+      var transferFinished = existingArchive != null || (option.bytes > 0L && offset >= option.bytes)
+      if (existingArchive != null) {
+        completedBytes = existingArchive.length()
+        expectedTotal = completedBytes
+      }
       // Download em partes (estilo 1DM) para transferências novas ou com
       // estado de partes salvo. Parcial antigo de conexão única (offset
       // sem estado) continua pelo caminho de sempre, sem perder bytes.
@@ -829,19 +844,89 @@ object ArchiveXboxDownloads {
       if (!transferFinished) throw lastTransferError ?: java.io.IOException("Não foi possível concluir o download.")
 
 
-      check(partial!!.renameTo(finalName)) { "O download terminou, mas não foi possível finalizar o arquivo." }
+      if (existingArchive == null) {
+        check(partial!!.renameTo(finalName)) { "O download terminou, mas não foi possível finalizar o arquivo." }
+      }
       val downloaded = root.findFile(finalName)
         ?: error("O arquivo baixado não foi localizado após a gravação.")
       partial = null
 
       val extension = finalName.substringAfterLast('.', "").lowercase(Locale.ROOT)
       if (extension in ARCHIVE_EXTENSIONS) {
-        update(entry.copy(done = completedBytes, total = completedBytes, status = ArchiveDownload.Status.EXTRACTING))
+        val key = downloadKey(entry.identifier, entry.fileName)
+        update(entry.copy(done = 0L, total = completedBytes, status = ArchiveDownload.Status.EXTRACTING))
+        // Progresso real da extração + watchdog: se nenhum byte avançar
+        // por 3 minutos, falha com mensagem clara em vez de "extraindo"
+        // para sempre. Cancelar/pausar aborta a extração de verdade
+        // (checagem cooperativa a cada bloco) e o arquivo compactado
+        // fica preservado para retomar sem baixar de novo.
+        val lastProgressAt = AtomicLong(System.currentTimeMillis())
+        var lastUiUpdate = 0L
+        fun reportExtraction(extracted: Long, total: Long) {
+          lastProgressAt.set(System.currentTimeMillis())
+          val now = System.currentTimeMillis()
+          if (now - lastUiUpdate >= 300) {
+            lastUiUpdate = now
+            update(entry.copy(
+              done = extracted,
+              total = if (total > 0L) total else completedBytes,
+              status = ArchiveDownload.Status.EXTRACTING,
+            ))
+          }
+        }
         app.contentResolver.openInputStream(downloaded.uri)?.use { input ->
-          FileOutputStream(stagingArchive).use { output -> input.copyTo(output, 128 * 1024) }
+          FileOutputStream(stagingArchive).use { output ->
+            val buffer = ByteArray(128 * 1024)
+            var copied = 0L
+            while (true) {
+              currentCoroutineContext().ensureActive()
+              val count = input.read(buffer)
+              if (count < 0) break
+              if (count == 0) continue
+              output.write(buffer, 0, count)
+              copied += count
+              reportExtraction(copied, completedBytes)
+            }
+          }
         } ?: error("Não foi possível abrir o arquivo compactado para extração.")
 
-        GameArchiveExtractor.extract(stagingArchive, stagingDirectory)
+        coroutineScope {
+          val extraction = async(Dispatchers.IO) {
+            GameArchiveExtractor.extract(
+              stagingArchive,
+              stagingDirectory,
+              shouldContinue = { synchronized(this@ArchiveXboxDownloads) { key !in cancelRequestedKeys && key !in pausingKeys } },
+              onProgress = { extracted, total -> reportExtraction(extracted, total) },
+            )
+          }
+          try {
+            while (!extraction.isCompleted) {
+              currentCoroutineContext().ensureActive()
+              if (System.currentTimeMillis() - lastProgressAt.get() > 180_000L) {
+                synchronized(this@ArchiveXboxDownloads) { cancelRequestedKeys.add(key) }
+                extraction.cancel()
+                throw java.io.IOException(
+                  "A extração parou de avançar e foi interrompida. " +
+                    "O arquivo baixado foi preservado; toque em Continuar download para tentar extrair de novo."
+                )
+              }
+              delay(500)
+            }
+            extraction.await()
+          } catch (cancelled: CancellationException) {
+            synchronized(this@ArchiveXboxDownloads) { cancelRequestedKeys.add(key) }
+            extraction.cancel()
+            throw cancelled
+          } catch (error: Exception) {
+            // ExtractionCancelledException vira cancelamento/pausa conforme
+            // o que o usuário pediu; o restante é falha de extração.
+            val userStopped = synchronized(this@ArchiveXboxDownloads) {
+              key in cancelRequestedKeys || key in pausingKeys
+            }
+            if (error is ExtractionCancelledException && userStopped) throw CancellationException()
+            throw error
+          }
+        }
         currentCoroutineContext().ensureActive()
         val folderName = uniqueName(root, safeFolderName(entry.title))
         extractedFolder = root.createDirectory(folderName)
@@ -885,7 +970,10 @@ object ArchiveXboxDownloads {
       }
       update(entry.copy(done = saved, status = ArchiveDownload.Status.FAILED, error = reason))
     } finally {
-      synchronized(this) { pausingKeys.remove(downloadKey(entry.identifier, entry.fileName)) }
+      synchronized(this) {
+        pausingKeys.remove(downloadKey(entry.identifier, entry.fileName))
+        cancelRequestedKeys.remove(downloadKey(entry.identifier, entry.fileName))
+      }
       stagingArchive.delete()
       stagingDirectory.deleteRecursively()
     }
@@ -941,6 +1029,9 @@ object ArchiveXboxDownloads {
     if (activeKey == key && activeTransfer?.isActive == true) {
       pausingKeys.add(key)
       activeTransfer?.cancel()
+      // Feedback imediato: o botão responde na hora mesmo durante a
+      // extração; o catch confirma o mesmo estado ao abortar.
+      update(item.copy(status = ArchiveDownload.Status.PAUSED, error = "Download pausado. Toque em Continuar download para retomar."))
     } else if (item.status == ArchiveDownload.Status.QUEUED) {
       update(item.copy(status = ArchiveDownload.Status.PAUSED, error = "Download pausado. Toque em Continuar download para retomar."))
     }
@@ -950,25 +1041,32 @@ object ArchiveXboxDownloads {
   fun cancel(identifier: String, fileName: String) {
     val key = downloadKey(identifier, fileName)
     val item = mutableDownloads.value.firstOrNull { downloadKey(it.identifier, it.fileName) == key } ?: return
-    if (activeKey == key) activeTransfer?.cancel()
-    else if (item.status == ArchiveDownload.Status.QUEUED) {
+    if (activeKey == key && activeTransfer?.isActive == true) {
+      cancelRequestedKeys.add(key)
+      activeTransfer?.cancel()
+      // Estado muda na hora (inclusive extraindo): cancelar nunca fica
+      // preso esperando a extração terminar.
+      update(item.copy(status = ArchiveDownload.Status.CANCELLED, error = "Download cancelado. É possível continuar do ponto salvo."))
+    } else if (item.status == ArchiveDownload.Status.QUEUED) {
       update(item.copy(status = ArchiveDownload.Status.CANCELLED, error = "Download cancelado antes de iniciar."))
     } else if (item.status == ArchiveDownload.Status.PAUSED) {
       update(item.copy(status = ArchiveDownload.Status.CANCELLED, error = "Download cancelado."))
     }
   }
 
-  /** Remove a terminal queue item without touching downloaded or extracted game files. */
+  /**
+   * Remove o item da lista em qualquer estado. Se estiver baixando ou
+   * extraindo, cancela antes (a extração cooperativa aborta e limpa os
+   * resíduos temporários); arquivos já baixados/extraídos não são tocados.
+   */
   @Synchronized
   fun remove(identifier: String, fileName: String) {
     val key = downloadKey(identifier, fileName)
     val item = mutableDownloads.value.firstOrNull { downloadKey(it.identifier, it.fileName) == key } ?: return
-    require(item.status in setOf(
-      ArchiveDownload.Status.PAUSED,
-      ArchiveDownload.Status.COMPLETED,
-      ArchiveDownload.Status.CANCELLED,
-      ArchiveDownload.Status.FAILED,
-    )) { "Só é possível remover downloads pausados, concluídos, cancelados ou com falha." }
+    if (activeKey == key && activeTransfer?.isActive == true) {
+      cancelRequestedKeys.add(key)
+      activeTransfer?.cancel()
+    }
     mutableDownloads.value = mutableDownloads.value.filterNot {
       downloadKey(it.identifier, it.fileName) == key
     }
