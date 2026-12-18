@@ -6,9 +6,16 @@
   <string name="setup_finish">Concluir</string>
 
   <string name="setup_disc_title">Pasta de jogos</string>
-  <string name="setup_disc_body">Escolha sua pasta de jogos usando o SAF. O hakuX vai examiná-la em busca de imagens jogáveis.</string>
+  <string name="setup_disc_body">Escolha sua pasta de jogos usando o SAF. A biblioteca encontra nela imagens ISO e XISO e pastas de jogo com default.xbe.</string>
   <string name="setup_pick_disc">Escolher pasta de jogos</string>
   <string name="setup_disc_value">Pasta de jogos: %1$s</string>
+
+  <string name="folder_error_title">Não foi possível abrir o jogo em pasta</string>
+  <string name="folder_error_no_folder">A pasta do jogo não foi encontrada. Atualize a biblioteca e tente de novo.</string>
+  <string name="folder_error_invalid_xbe">O default.xbe desta pasta não é um executável válido do Xbox, então o jogo não pode ser aberto. Verifique se a pasta do jogo está completa.</string>
+  <string name="folder_error_manifest">Não foi possível preparar o jogo em pasta. Verifique se o armazenamento está acessível e se o aplicativo ainda tem permissão na pasta de jogos.</string>
+  <string name="folder_external_unsupported">Este lançamento aponta para uma pasta ou um default.xbe solto, sem acesso aos arquivos do jogo. Adicione a pasta que contém o jogo em Configurações → Jogos e abra o jogo pela biblioteca.</string>
+  <string name="library_delete_calculating">Calculando o tamanho da pasta do jogo…</string>
 
   <string name="library_search_hint">Buscar jogos</string>
   <string name="library_refresh">Atualizar</string>
@@ -154,7 +161,7 @@
   <!-- System Files -->
   <string name="settings_games_folder_title">Pasta de jogos</string>
   <string name="settings_games_folder_add">Adicionar uma pasta de jogos</string>
-  <string name="settings_games_folder_add_desc">A biblioteca lista os jogos de todas as pastas aqui. Toque em uma pasta para alterá-la.</string>
+  <string name="settings_games_folder_add_desc">A biblioteca lista os jogos de todas as pastas aqui: imagens ISO e XISO e pastas de jogo com default.xbe. Toque em uma pasta para alterá-la.</string>
   <string name="settings_games_folder_remove">Remover da biblioteca</string>
   <string name="settings_games_folder_remove_text">%1$s sai da biblioteca. Os jogos dela continuam onde estão.</string>
   <string name="settings_games_folder_remove_confirm">Remover</string>

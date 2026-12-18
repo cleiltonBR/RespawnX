@@ -532,6 +532,9 @@ void nc_intr_isr_line_set(uint8_t line);
 /* io.c: before a save, paused: the disc reads in flight complete (NULL), or
  * why the state can't be taken now. */
 const char *nc_io_state_drain(NcKernel *k, uint64_t timeout_ns);
+/* io.c: the booted disc, so a savestate's disc handles revalidate by path
+ * against it on load (nc_kernel_title_loaded). */
+void nc_io_set_disc(const struct NcDisc *disc);
 /* io.c: the cache partitions (3-5, bit n) the title uses: its utility
  * drive's and any it has a file open on. */
 unsigned nc_io_cache_partitions(void);

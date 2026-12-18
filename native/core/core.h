@@ -27,6 +27,11 @@ typedef struct NcCore {
 /* Sets up guest memory and the kernel, loads default.xbe from the disc and
  * prepares the title's main thread. Takes ownership of disc_fd. */
 bool nc_core_boot(NcCore *c, int disc_fd);
+/* The next boot's disc is a game in a folder: the manifest at path
+ * (nc_disc_open_folder_manifest), booted with disc_fd -1. The folder's
+ * entries go in first, the mods over them, a title update as with a disc.
+ * NULL or "" clears it. */
+void nc_core_set_disc_folder(const char *manifest_path);
 /* The next boot goes into the savestate at path (native/state): the XBE it
  * was running boots, then the state replaces what the boot made. */
 void nc_core_set_loadstate(const char *path);

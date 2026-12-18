@@ -1,7 +1,10 @@
 /*
  * hakuX native core, app front end — SDL_main for NativeCoreActivity.
  *
- *   argv[1]  the disc image: a path, or "fd:<n>" for a descriptor the activity opened
+ *   argv[1]  the disc image: a path, "fd:<n>" for a descriptor the activity
+ *            opened, "folder:<manifest path>" for a game in a folder (its
+ *            files open through FolderDiscBridge, nativeRegisterFolderDiscBridge),
+ *            or "none"
  *   argv[2]  the hard disk folder (Partition0-5 and the raw sector files)
  *   argv[3+] options: the core's (native/core/options.h: "uncap",
  *            "loadstate=", "scale2=", "video=", "asyncpipe=", "mods=", ...),
@@ -53,6 +56,107 @@
 static NcCore g_core;
 static int g_disc_fd = -1;
 static SDL_AtomicInt g_core_state; /* 0 booting, 1 running, -1 failed */
+
+/* A folder game's files: the activity's FolderDiscBridge opens a document
+ * URI to a detached fd (native/core/xdvdfs.h). Registered before the core
+ * runs; the opener attaches the calling thread (the guest's, the disc
+ * reader's) to the JVM when it isn't attached already. */
+static JavaVM *g_jvm;
+static jobject g_folder_bridge;         /* global ref, or NULL */
+static jmethodID g_folder_open;         /* openDocument(String): Int */
+static pthread_mutex_t g_folder_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int folder_doc_opener(const char *uri)
+{
+    /* The lock is held across the call: unregistering must not delete the
+     * global ref under an open in flight. Opens are cached by the disc
+     * layer, so this serializes only first opens. */
+    pthread_mutex_lock(&g_folder_lock);
+    JavaVM *vm = g_jvm;
+    jobject bridge = g_folder_bridge;
+    jmethodID open = g_folder_open;
+    int fd = -1;
+    if (!vm || !bridge || !open) {
+        static int logged;
+        if (!__atomic_exchange_n(&logged, 1, __ATOMIC_ACQ_REL)) {
+            nc_log("hakuX-app", "folder game: no FolderDiscBridge registered, its files can't open");
+        }
+        goto out;
+    }
+    JNIEnv *env = NULL;
+    bool attached = false;
+    const jint st = (*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6);
+    if (st == JNI_EDETACHED) {
+        JavaVMAttachArgs args = {JNI_VERSION_1_6, "hakuX-folder-disc", NULL};
+        if ((*vm)->AttachCurrentThread(vm, &env, &args) != JNI_OK) {
+            nc_log("hakuX-app", "folder game: can't attach to the JVM to open a file");
+            goto out;
+        }
+        attached = true;
+    } else if (st != JNI_OK || !env) {
+        goto out;
+    }
+    jstring s = (*env)->NewStringUTF(env, uri);
+    if (s) {
+        fd = (*env)->CallIntMethod(env, bridge, open, s);
+        (*env)->DeleteLocalRef(env, s);
+    }
+    if ((*env)->ExceptionCheck(env)) {
+        static int described;
+        if (__atomic_fetch_add(&described, 1, __ATOMIC_ACQ_REL) < 4) {
+            (*env)->ExceptionDescribe(env);
+        }
+        (*env)->ExceptionClear(env);
+        if (fd >= 0) {
+            close(fd);
+        }
+        fd = -1;
+    }
+    if (attached) {
+        (*vm)->DetachCurrentThread(vm);
+    }
+out:
+    pthread_mutex_unlock(&g_folder_lock);
+    return fd;
+}
+
+/* NativeCoreActivity.nativeRegisterFolderDiscBridge: the bridge object
+ * (FolderDiscBridge), or null to unregister. Called before the core runs. */
+EXPORT JNIEXPORT void JNICALL Java_com_rfandango_haku_1x_NativeCoreActivity_nativeRegisterFolderDiscBridge(
+    JNIEnv *env, jclass cls, jobject bridge)
+{
+    (void)cls;
+    pthread_mutex_lock(&g_folder_lock);
+    if (g_folder_bridge) {
+        (*env)->DeleteGlobalRef(env, g_folder_bridge);
+        g_folder_bridge = NULL;
+        g_folder_open = NULL;
+    }
+    (*env)->GetJavaVM(env, &g_jvm);
+    if (bridge) {
+        g_folder_bridge = (*env)->NewGlobalRef(env, bridge);
+        jclass c = (*env)->GetObjectClass(env, bridge);
+        if (c) {
+            g_folder_open = (*env)->GetMethodID(env, c, "openDocument", "(Ljava/lang/String;)I");
+            (*env)->DeleteLocalRef(env, c);
+        }
+        if (!g_folder_bridge || !g_folder_open) {
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+            }
+            nc_log("hakuX-app", "folder game: FolderDiscBridge has no openDocument(String): Int");
+            if (g_folder_bridge) {
+                (*env)->DeleteGlobalRef(env, g_folder_bridge);
+                g_folder_bridge = NULL;
+            }
+            g_folder_open = NULL;
+        } else {
+            nc_log("hakuX-app", "folder game: FolderDiscBridge registered");
+        }
+    }
+    pthread_mutex_unlock(&g_folder_lock);
+    nc_disc_set_document_opener(folder_doc_opener);
+}
 
 /* The on-screen controller's state (NativeCoreActivity.nativeSetOverlayPad). */
 static pthread_mutex_t g_overlay_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -599,15 +703,22 @@ static void make_hdd(const char *root)
 EXPORT int SDL_main(int argc, char *argv[])
 {
     if (argc < 3) {
-        nc_log("hakuX-app", "usage: <disc path | fd:N> <hdd folder>");
+        nc_log("hakuX-app", "usage: <disc path | fd:N | folder:manifest> <hdd folder>");
         return 1;
     }
     const char *disc = argv[1];
-    /* "none": no disc (the dashboard, option dash) */
-    g_disc_fd = !strcmp(disc, "none")       ? -1
-                : !strncmp(disc, "fd:", 3) ? atoi(disc + 3)
-                                           : open(disc, O_RDONLY | O_CLOEXEC);
-    if (g_disc_fd < 0 && strcmp(disc, "none")) {
+    /* "none": no disc (the dashboard, option dash); "folder:<manifest>": a
+     * game in a folder, its files through FolderDiscBridge */
+    const bool folder = !strncmp(disc, "folder:", 7);
+    if (folder) {
+        nc_core_set_disc_folder(disc + 7);
+        nc_disc_set_document_opener(folder_doc_opener);
+        nc_log("hakuX-app", "disc: folder game (manifest %s)", disc + 7);
+    }
+    g_disc_fd = folder || !strcmp(disc, "none") ? -1
+                : !strncmp(disc, "fd:", 3)      ? atoi(disc + 3)
+                                                : open(disc, O_RDONLY | O_CLOEXEC);
+    if (g_disc_fd < 0 && strcmp(disc, "none") && !folder) {
         /* the boot says so (NC_FATAL_BOOT), and the activity goes back */
         nc_log("hakuX-app", "can't open the disc %s", disc);
     }

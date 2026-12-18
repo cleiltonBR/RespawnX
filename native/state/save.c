@@ -119,12 +119,21 @@ static void identity(NcStateInfo *in)
     memset(in->xbe_sha1, 0, sizeof(in->xbe_sha1));
     memcpy(in->xbe_sha1, &crc, 4);
     memcpy(in->xbe_sha1 + 4, &xf.size, 4);
-    struct stat st;
-    in->disc_size = fstat(c->disc.fd, &st) == 0 ? (uint64_t)st.st_size : 0;
-    uint8_t sec[2048];
-    in->disc_hash = pread(c->disc.fd, sec, sizeof(sec), (off_t)(c->disc.part_off + 32 * 2048)) == (ssize_t)sizeof(sec)
-                        ? (uint32_t)crc32(0, sec, sizeof(sec))
-                        : 0;
+    if (c->disc.folder) {
+        /* A folder game: its files' total and a hash of their paths and
+         * sizes (xdvdfs.c), the top bit marking it a folder, never an
+         * image's size: its states neither collide with another folder
+         * game's nor load over an image, or the other way. */
+        in->disc_size = c->disc.folder_bytes | (1ull << 63);
+        in->disc_hash = c->disc.folder_hash;
+    } else {
+        struct stat st;
+        in->disc_size = fstat(c->disc.fd, &st) == 0 ? (uint64_t)st.st_size : 0;
+        uint8_t sec[2048];
+        in->disc_hash = pread(c->disc.fd, sec, sizeof(sec), (off_t)(c->disc.part_off + 32 * 2048)) == (ssize_t)sizeof(sec)
+                            ? (uint32_t)crc32(0, sec, sizeof(sec))
+                            : 0;
+    }
     in->ram_size = c->vm.ram_size;
 }
 

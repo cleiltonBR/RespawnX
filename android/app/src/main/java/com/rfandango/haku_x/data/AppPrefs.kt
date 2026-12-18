@@ -392,15 +392,37 @@ class AppPrefs(context: Context) {
     get() = if (sp.contains(KEY_CLOCK_OFFSET)) sp.getLong(KEY_CLOCK_OFFSET, 0L) else null
     set(value) = sp.edit { if (value == null) remove(KEY_CLOCK_OFFSET) else putLong(KEY_CLOCK_OFFSET, value) }
 
-  /** The game about to run: NativeCoreActivity falls back to dvdUri. */
-  fun rememberLaunch(uri: Uri, relativePath: String?, title: String?) {
+  /**
+   * The game about to run: NativeCoreActivity falls back to dvdUri. The
+   * formato (imagem ou pasta) and a folder game's default.xbe go with it,
+   * so a relaunch without extras still knows how to open the game.
+   */
+  fun rememberLaunch(
+    uri: Uri,
+    relativePath: String?,
+    title: String?,
+    formato: FormatoJogo = FormatoJogo.IMAGEM,
+    xbeUri: Uri? = null,
+  ) {
     sp.edit(commit = true) {
       putString(KEY_DVD_URI, uri.toString())
       remove(KEY_DVD_PATH)
       putString("current_game_relative_path", relativePath)
       putString("current_game_title", title)
+      putString(KEY_CURRENT_FORMATO, formato.name)
+      putString(KEY_CURRENT_XBE_URI, xbeUri?.toString())
     }
   }
+
+  /** O formato do jogo lembrado (rememberLaunch); imagem quando nada foi lembrado. */
+  val currentGameFormato: FormatoJogo
+    get() = sp.getString(KEY_CURRENT_FORMATO, null)
+      ?.let { runCatching { FormatoJogo.valueOf(it) }.getOrNull() }
+      ?: FormatoJogo.IMAGEM
+
+  /** O default.xbe do jogo em pasta lembrado, se houver. */
+  val currentGameXbeUri: Uri?
+    get() = sp.getString(KEY_CURRENT_XBE_URI, null)?.let(Uri::parse)
 
   /**
    * Startup housekeeping: the old core's BIOS, flash and disk image keys
@@ -421,6 +443,8 @@ class AppPrefs(context: Context) {
       if (!lastGameUsable) {
         remove(KEY_DVD_URI)
         remove(KEY_DVD_PATH)
+        remove(KEY_CURRENT_FORMATO)
+        remove(KEY_CURRENT_XBE_URI)
       }
       if (usableFolders.isEmpty() && folders.isNotEmpty()) {
         remove(KEY_GAMES_FOLDER)
@@ -472,6 +496,8 @@ class AppPrefs(context: Context) {
     const val THEME_DARK = "dark"
     private const val KEY_DVD_URI = "dvdUri"
     private const val KEY_DVD_PATH = "dvdPath"
+    private const val KEY_CURRENT_FORMATO = "current_game_formato"
+    private const val KEY_CURRENT_XBE_URI = "current_game_xbe_uri"
     private const val KEY_SCREEN_FORMAT = "video_screen_format"
     private const val KEY_480P = "video_480p"
     private const val KEY_720P = "video_720p"

@@ -3,7 +3,10 @@
  * (adb shell, /data/local/tmp), without the app: no window, no sound, on
  * the HLE GPU as the app runs it (HAKUX_HLE_MODE=replace unless set).
  *
- *   xboxrun <disc image> [option...]
+ *   xboxrun <disc image | folder:<manifest>> [option...]
+ *
+ * A folder game's manifest is the app's (native/core/xdvdfs.h); here its
+ * H lines (host paths) open, F lines (document URIs) have no bridge.
  *
  * Options: the app's for the core (native/core/options.h: loadstate=,
  * scale=, asyncpipe=, mods=, video=, clock=, ...), and
@@ -272,11 +275,13 @@ static void *watchdog(void *arg)
 int main(int argc, char **argv)
 {
     if (argc < 2) {
-        fprintf(stderr, "usage: xboxrun <disc image> [option...]\n");
+        fprintf(stderr, "usage: xboxrun <disc image | folder:manifest> [option...]\n");
         return 2;
     }
-    int fd = open(argv[1], O_RDONLY | O_CLOEXEC);
-    if (fd < 0) {
+    int fd = -1;
+    if (!strncmp(argv[1], "folder:", 7)) {
+        nc_core_set_disc_folder(argv[1] + 7);
+    } else if ((fd = open(argv[1], O_RDONLY | O_CLOEXEC)) < 0) {
         perror(argv[1]);
         return 2;
     }

@@ -22,7 +22,22 @@ static NcThread *g_boot;
 static bool g_relaunch;
 static bool g_dashboard;        /* boot the dashboard (nc_core_set_dashboard) */
 static char g_loadstate[512];   /* boot into this savestate (nc_core_set_loadstate) */
+static char g_disc_folder[1024]; /* a folder game's manifest (nc_core_set_disc_folder) */
 static bool g_loaded;
+
+void nc_core_set_disc_folder(const char *manifest_path)
+{
+    if (!manifest_path || !*manifest_path) {
+        g_disc_folder[0] = 0;
+        return;
+    }
+    if (strlen(manifest_path) >= sizeof(g_disc_folder)) {
+        nc_log("hakuX-native", "disc: folder manifest path too long, not used");
+        g_disc_folder[0] = 0;
+        return;
+    }
+    snprintf(g_disc_folder, sizeof(g_disc_folder), "%s", manifest_path);
+}
 
 void nc_core_set_relaunch(bool on)
 {
@@ -124,13 +139,20 @@ bool nc_core_boot(NcCore *c, int disc_fd)
     nc_dev_nvnet_init(&c->vm);
     nc_dev_misc_init();
     /* The dashboard boots with no disc (the tray empty); a title from the
-     * disc, or the dashboard relaunched from one, has it. */
+     * disc, or the dashboard relaunched from one, has it. A folder game's
+     * disc is its manifest's entries, the mods over them as over an image. */
+    const bool have_disc = disc_fd >= 0 || g_disc_folder[0];
     if (disc_fd >= 0) {
         if (!nc_disc_open(&c->disc, disc_fd)) {
             close(disc_fd);
             return boot_failed("The game's file isn't an Xbox disc image.");
         }
         nc_mods_install(&c->disc);      /* the mods' files and XBE patches, the cheats */
+    } else if (g_disc_folder[0]) {
+        if (!nc_disc_open_folder_manifest(&c->disc, g_disc_folder)) {
+            return boot_failed("The game's folder can't be opened: default.xbe must be at its root.");
+        }
+        nc_mods_install(&c->disc);
     } else if (!g_dashboard && !g_loadstate[0]) {
         return boot_failed("The game's file can't be opened.");
     }
@@ -182,7 +204,7 @@ bool nc_core_boot(NcCore *c, int disc_fd)
     /* a disc XBE with a title update installed: the update (a savestate's
      * memory is the XBE it ran, booted as it was) */
     static char update[NC_LAUNCH_PAGE];
-    if (!g_loadstate[0] && disc_fd >= 0 && title_update(&c->disc, xbe_path, update, sizeof(update))) {
+    if (!g_loadstate[0] && have_disc && title_update(&c->disc, xbe_path, update, sizeof(update))) {
         snprintf(xbe_path, sizeof(xbe_path), "%s", update);
         snprintf(c->kernel.image_path, sizeof(c->kernel.image_path), "%s", update);
     }

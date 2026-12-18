@@ -934,7 +934,7 @@ static uint64_t HalReadSMBusValue(NcKernel *k, NcFrame *f, const uint32_t *a)
     if ((a[0] & 0xFE) == 0x20) {
         switch (a[1]) {
         case 0x01: v = (uint8_t)version[version_idx++ % 3]; break;
-        case 0x03: v = k->disc && k->disc->fd >= 0 ? 0x60 : 0x40; break; /* tray closed, media present or not */
+        case 0x03: v = k->disc && (k->disc->fd >= 0 || k->disc->folder) ? 0x60 : 0x40; break; /* tray closed, media present or not (a folder game's too) */
         case 0x04: v = av_pack_smc(); break; /* the AV pack, as the TV encoder reports it */
         default: break;
         }
@@ -949,7 +949,7 @@ static uint64_t HalReadSMBusValue(NcKernel *k, NcFrame *f, const uint32_t *a)
  * disc in it or none (the dashboard booted alone); it never moves. */
 static uint64_t HalReadSMCTrayState(NcKernel *k, NcFrame *f, const uint32_t *a)
 {
-    nc_vm_wr32(k->vm, a[0], k->disc && k->disc->fd >= 0 ? 0x60 : 0x40);
+    nc_vm_wr32(k->vm, a[0], k->disc && (k->disc->fd >= 0 || k->disc->folder) ? 0x60 : 0x40);
     if (a[1]) {
         nc_vm_wr32(k->vm, a[1], 0);
     }
@@ -1006,6 +1006,7 @@ void nc_kernel_title_loaded(NcKernel *k, const NcDisc *disc, const NcDiscFile *x
                             uint32_t image_size)
 {
     k->disc = disc;
+    nc_io_set_disc(disc);
     k->xbe_file = xbe;
     k->xbe_fd = xbe_fd;
     k->xbe_base = xbe_base;

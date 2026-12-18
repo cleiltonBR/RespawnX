@@ -100,7 +100,11 @@ object LibraryKeys {
     val (own, others) = games.partition { g -> cache.cached(g)?.titleId?.let { it in wanted } == true }
     for (g in own + others) {
       if (wanted.all { it in out }) break
-      val keys = XboxDisc.open(context, g.uri) { it.saveKeys } ?: continue
+      val keys = (if (g.emPasta) {
+        g.xbeUri?.let { XboxDisc.openXbe(context, it) { d -> d.saveKeys } }
+      } else {
+        XboxDisc.open(context, g.uri) { it.saveKeys }
+      }) ?: continue
       keys.entries.firstOrNull()?.let { (id, key) -> if (id in wanted) out.putIfAbsent(id, key) }
       for ((id, key) in keys.entries.drop(1)) if (id in wanted) alternates.putIfAbsent(id, key)
     }

@@ -53,12 +53,15 @@ import androidx.documentfile.provider.DocumentFile
 import com.rfandango.haku_x.data.AppPrefs
 import com.rfandango.haku_x.data.CheatInfo
 import com.rfandango.haku_x.data.Controllers
+import com.rfandango.haku_x.data.FolderManifest
+import com.rfandango.haku_x.data.FormatoJogo
 import com.rfandango.haku_x.data.GameOverrides
 import com.rfandango.haku_x.data.Logs
 import com.rfandango.haku_x.data.ModCatalog
 import com.rfandango.haku_x.data.ModChoices
 import com.rfandango.haku_x.data.ModRun
 import com.rfandango.haku_x.data.Network
+import com.rfandango.haku_x.data.PastaJogoException
 import com.rfandango.haku_x.data.PlayerSlot
 import com.rfandango.haku_x.data.RunSettings
 import com.rfandango.haku_x.data.SaveStateStore
@@ -223,6 +226,19 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   private var fatalShown = false
   private val fatalRunnable = object : Runnable {
     override fun run() {
+      /* Um jogo em pasta que não pôde ser preparado (manifesto/permissão/XBE):
+       * o erro em português, pelo mesmo diálogo, sem lançamento parcial. */
+      val folderError = folderLaunchError
+      if (folderError != null && !fatalShown) {
+        fatalShown = true
+        AlertDialog.Builder(this@NativeCoreActivity)
+          .setTitle(R.string.folder_error_title)
+          .setMessage(folderError)
+          .setCancelable(false)
+          .setPositiveButton(android.R.string.ok) { _, _ -> exitGame() }
+          .show()
+        return
+      }
       val why = nativeGetFatal()
       if (why != null && !fatalShown) {
         fatalShown = true
@@ -320,6 +336,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     startActivity(
       Intent(this, RelaunchActivity::class.java)
         .putExtra(EXTRA_DVD_URI, discUri?.toString() ?: intent.getStringExtra(EXTRA_DVD_URI))
+        .putExtra(EXTRA_FORMATO, formato.name)
+        .putExtra(EXTRA_XBE_URI, xbeUri?.toString())
         .putExtra(EXTRA_RESTART, true)
         .putExtra(
           LauncherActivity.EXTRA_LAUNCHED_EXTERNALLY,
@@ -336,7 +354,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   override fun getLibraries(): Array<String> = arrayOf("SDL3", "hakuxcore")
 
   override fun getArguments(): Array<String> {
-    val args = mutableListOf(discArg, hddDir().absolutePath)
+    val args = mutableListOf(argumentoDisco(), hddDir().absolutePath)
     /* the dashboard: C:\xboxdash.xbe with no disc (discArg "none") */
     if (dashboard) args += "dash"
     val state = intent.getStringExtra(EXTRA_LOADSTATE)
@@ -542,6 +560,10 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       else -> "started"
     })
     super.onCreate(savedInstanceState)
+    /* As bibliotecas já carregaram (SDLActivity.onCreate) e o núcleo ainda
+     * não rodou: a ponte do jogo em pasta entra agora (e de novo, por
+     * garantia, em argumentoDisco, logo antes do nativeRunMain). */
+    registrarPontePasta()
     if (AppPrefs(this).networkMode == AppPrefs.NET_LAN) {
       multicastLock = Network.multicastLock(this)
     }
@@ -678,6 +700,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     startActivity(
       Intent(this, RelaunchActivity::class.java)
         .putExtra(EXTRA_DVD_URI, uri)
+        .putExtra(EXTRA_FORMATO, formato.name)
+        .putExtra(EXTRA_XBE_URI, xbeUri?.toString())
         .putExtra(EXTRA_LOADSTATE, path)
         .putExtra(
           LauncherActivity.EXTRA_LAUNCHED_EXTERNALLY,
@@ -961,7 +985,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   @Volatile private var runCheats: List<CheatInfo> = emptyList()
   @Volatile private var runKey = ""
 
-  /** "mods=<manifest>" when the disc's title has mods or cheats (SDL's thread: may extract a mod's files). */
+  /**
+   * "mods=<manifest>" when the disc's title has mods or cheats (SDL's
+   * thread: may extract a mod's files). A folder game counts: discUri is
+   * its folder and gameKey reads its default.xbe, so its mods/cheats and
+   * per-game settings resolve by the same key; the core applies the mods
+   * after the folder.
+   */
   private fun modsArg(): String? {
     if (discUri == null) return null
     val key = gameKey()
@@ -1380,7 +1410,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   private fun gameKey(): String {
     if (dashboard) return GameOverrides.gameKey(DASHBOARD_TITLE_ID, 0L, null)
     gameKeyMemo?.let { (uri, key) -> if (uri == discUri) return key }
-    val (titleId, version) = discUri?.let { uri -> XboxDisc.open(this, uri) { it.titleId to it.version } } ?: (0L to 0L)
+    val (titleId, version) = if (formato == FormatoJogo.PASTA) {
+      val xbe = xbeUri ?: discUri?.let { FolderManifest.defaultXbe(this, it) }?.also { xbeUri = it }
+      xbe?.let { uri -> XboxDisc.openXbe(this, uri) { it.titleId to it.version } } ?: (0L to 0L)
+    } else {
+      discUri?.let { uri -> XboxDisc.open(this, uri) { it.titleId to it.version } } ?: (0L to 0L)
+    }
     val path = getSharedPreferences(AppPrefs.NAME, Context.MODE_PRIVATE).getString("current_game_relative_path", null)
     val key = GameOverrides.gameKey(titleId, version, path)
     gameKeyMemo = discUri to key
@@ -1391,17 +1426,32 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
 
   private var discUri: Uri? = null
 
+  /** Como o jogo atual está guardado: imagem (fd:N) ou pasta (folder:<manifesto>). */
+  private var formato = FormatoJogo.IMAGEM
+
+  /** O default.xbe do jogo em pasta, quando conhecido (extra/prefs); senão é achado na pasta. */
+  private var xbeUri: Uri? = null
+
+  /** Por que o jogo em pasta não pôde ser preparado, em português; o diálogo fatal mostra. */
+  @Volatile private var folderLaunchError: String? = null
+
   /** The dashboard runs (EXTRA_DVD_URI Dashboard.URI, kept by every relaunch): no disc. */
   private var dashboard = false
 
   /** The disc image's name without its extension (the game's log is named by it). */
   private fun gameName(): String =
     if (dashboard) "Dashboard"
-    else discUri?.let { DocumentFile.fromSingleUri(this, it)?.name }
+    else if (formato == FormatoJogo.PASTA) {
+      getSharedPreferences(AppPrefs.NAME, Context.MODE_PRIVATE)
+        .getString("current_game_title", null)?.takeIf { it.isNotBlank() }
+        ?: discUri?.let { DocumentFile.fromSingleUri(this, it)?.name }
+        ?: "game"
+    } else discUri?.let { DocumentFile.fromSingleUri(this, it)?.name }
       ?.replace(Regex("(\\.xiso)?\\.iso$", RegexOption.IGNORE_CASE), "") ?: "game"
 
   private fun openDisc(): String {
-    val uri = intent.getStringExtra(EXTRA_DVD_URI)
+    val extraUri = intent.getStringExtra(EXTRA_DVD_URI)
+    val uri = extraUri
       ?: getSharedPreferences("x1box_prefs", Context.MODE_PRIVATE).getString("dvdUri", null)
     if (uri == Dashboard.URI) {
       dashboard = true
@@ -1412,13 +1462,67 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       Log.e(TAG, "no game to run")
       return ""
     }
+    /* O formato vem do extra; sem extra mas com URI (dashboard/setup de
+     * outro caminho), é imagem — o formato lembrado só vale no fallback
+     * sem extra nenhum, junto do dvdUri lembrado. */
+    val prefs = AppPrefs(this)
+    formato = intent.getStringExtra(EXTRA_FORMATO)
+      ?.let { runCatching { FormatoJogo.valueOf(it) }.getOrNull() }
+      ?: if (extraUri == null) prefs.currentGameFormato else FormatoJogo.IMAGEM
+    xbeUri = intent.getStringExtra(EXTRA_XBE_URI)?.let(Uri::parse)
+      ?: if (extraUri == null) prefs.currentGameXbeUri else null
+    if (formato == FormatoJogo.PASTA) {
+      // O manifesto é gerado em argumentoDisco, na thread do SDL: varrer a
+      // pasta pelo SAF na thread de UI travaria a tela num jogo grande.
+      Log.i(TAG, "disc: jogo em pasta")
+      return ""
+    }
     return try {
       val pfd = contentResolver.openFileDescriptor(Uri.parse(uri), "r")
       "fd:${pfd!!.detachFd()}"
     } catch (e: Exception) {
-      Log.e(TAG, "can't open $uri: ${e.message}")
+      Log.e(TAG, "can't open the disc image: ${e.message}")
       ""
     }
+  }
+
+  /**
+   * O argv[1] do núcleo: "fd:N" (imagem), "none" (dashboard) ou
+   * "folder:<manifesto>" (jogo em pasta, manifesto gerado aqui, na thread
+   * do SDL, logo antes do nativeRunMain). Falha ao gerar/validar: erro em
+   * português no diálogo fatal e nenhum disco, nunca lançamento parcial.
+   */
+  private fun argumentoDisco(): String {
+    if (dashboard || formato != FormatoJogo.PASTA) return discArg
+    val pasta = discUri ?: run {
+      folderLaunchError = getString(R.string.folder_error_no_folder)
+      return ""
+    }
+    return try {
+      val manifesto = FolderManifest.gerar(this, pasta)
+      xbeUri = manifesto.xbeUri
+      if (!XboxDisc.temMagicXbe(this, manifesto.xbeUri)) {
+        throw PastaJogoException(getString(R.string.folder_error_invalid_xbe))
+      }
+      registrarPontePasta()
+      Log.i(TAG, "disc: folder game, ${manifesto.arquivos} arquivo(s), ${manifesto.bytes} byte(s)")
+      "folder:${manifesto.arquivo.absolutePath}"
+    } catch (e: PastaJogoException) {
+      Log.e(TAG, "jogo em pasta não preparado: ${e.message}")
+      folderLaunchError = e.message
+      ""
+    } catch (e: Exception) {
+      Log.e(TAG, "jogo em pasta não preparado (${e.javaClass.simpleName})")
+      folderLaunchError = getString(R.string.folder_error_manifest)
+      ""
+    }
+  }
+
+  /** Inicializa e registra a ponte que abre os arquivos do jogo em pasta para o núcleo. */
+  private fun registrarPontePasta() {
+    FolderDiscBridge.init(this)
+    runCatching { nativeRegisterFolderDiscBridge(FolderDiscBridge) }
+      .onFailure { Log.e(TAG, "ponte da pasta não registrada (${it.javaClass.simpleName})") }
   }
 
   private fun setupOnScreenController() {
@@ -3278,6 +3382,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     startActivity(
       Intent(this, RelaunchActivity::class.java)
         .putExtra(EXTRA_DVD_URI, uri)
+        .putExtra(EXTRA_FORMATO, formato.name)
+        .putExtra(EXTRA_XBE_URI, xbeUri?.toString())
         .putExtra(
           LauncherActivity.EXTRA_LAUNCHED_EXTERNALLY,
           intent.getBooleanExtra(LauncherActivity.EXTRA_LAUNCHED_EXTERNALLY, false),
@@ -3470,6 +3576,10 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   companion object {
     private const val TAG = "hakuX-native"
     const val EXTRA_DVD_URI = "dvdUri"
+    /** O formato do jogo (FormatoJogo): imagem ou pasta. */
+    const val EXTRA_FORMATO = "formatoJogo"
+    /** O default.xbe do jogo em pasta, quando conhecido. */
+    const val EXTRA_XBE_URI = "xbeUri"
     /** Boot the XBE of the saved launch data page (a title's XLaunchNewImage). */
     const val EXTRA_RELAUNCH = "relaunch"
     /** Boot into the savestate at this path (SaveStates' Load state). */
@@ -3529,6 +3639,14 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     const val UPSCALE_BILINEAR = "bilinear"
     const val UPSCALE_SGSR = "sgsr"
     const val UPSCALE_FSR = "fsr"
+
+    /**
+     * Registra a ponte do jogo em pasta (FolderDiscBridge.openDocument)
+     * antes de o núcleo rodar; o núcleo abre cada arquivo do manifesto
+     * por ela.
+     */
+    @JvmStatic
+    external fun nativeRegisterFolderDiscBridge(bridge: FolderDiscBridge)
 
     /** fps, average frame time (ms), last frame time (ms), 1 if push-buffer decoding renders. */
     @JvmStatic

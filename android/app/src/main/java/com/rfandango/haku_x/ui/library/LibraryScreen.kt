@@ -514,6 +514,15 @@ private fun GameMenu(
 private fun DeletionDialog(d: GameDeletion, vm: LibraryViewModel) {
   val context = LocalContext.current
   when (d.phase) {
+    GameDeletion.Phase.CALCULANDO -> AlertDialog(
+      onDismissRequest = vm::dismissDeletion,
+      title = { Text("Excluir jogo") },
+      text = { ProgressBlock(null, stringResource(R.string.library_delete_calculating)) },
+      confirmButton = {},
+      dismissButton = {
+        TextButton(onClick = vm::dismissDeletion) { Text("Cancelar") }
+      },
+    )
     GameDeletion.Phase.CONFIRM -> AlertDialog(
       onDismissRequest = vm::dismissDeletion,
       title = { Text("Excluir jogo") },
@@ -521,7 +530,11 @@ private fun DeletionDialog(d: GameDeletion, vm: LibraryViewModel) {
         Text(
           "Excluir \"${d.game.title}\" do armazenamento local?\n\n" +
             "Serão liberados ${Formatter.formatFileSize(context, d.totalBytes)}. " +
-            "Os arquivos do jogo serão apagados de forma permanente. " +
+            (if (d.game.emPasta) {
+              "A pasta inteira do jogo será apagada de forma permanente. "
+            } else {
+              "Os arquivos do jogo serão apagados de forma permanente. "
+            }) +
             "Saves, estados salvos e texturas personalizadas não serão apagados.",
         )
       },

@@ -13,8 +13,12 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.SideEffect
+import android.provider.DocumentsContract
+import android.widget.Toast
 import com.rfandango.haku_x.data.AppPrefs
+import com.rfandango.haku_x.data.FormatoJogo
 import com.rfandango.haku_x.data.Game
+import com.rfandango.haku_x.data.GameScanner
 import com.rfandango.haku_x.data.PreviousVersion
 import com.rfandango.haku_x.data.SaveStateStore
 import com.rfandango.haku_x.data.Storage
@@ -70,18 +74,17 @@ class LauncherActivity : ComponentActivity() {
           needsMigration = needsMigration,
           needsSetup = !folderReady,
           onLaunchGame = { game: Game ->
-            Log.i(TAG, "launch: path=${game.relativePath} uri=${game.uri} size=${game.sizeBytes}")
+            Log.i(TAG, "launch: path=${game.relativePath} formato=${game.formato} size=${game.sizeBytes}")
             Storage.persistPermission(this, game.uri)
-            startCore(game.uri, game.relativePath, game.title, launchedExternally = false)
+            startCore(game, launchedExternally = false)
           },
           onLaunchState = { game: Game, store: SaveStateStore, slot: Int ->
-            Log.i(TAG, "launch: path=${game.relativePath} into savestate slot $slot")
+            Log.i(TAG, "launch: path=${game.relativePath} formato=${game.formato} into savestate slot $slot")
             Storage.persistPermission(this, game.uri)
             /* the state's frame on screen while the core starts (NativeCoreActivity holds it) */
             val held = RelaunchActivity.heldFrame(this)
             runCatching { store.thumb(slot).copyTo(held, overwrite = true) }.onFailure { held.delete() }
-            startCore(game.uri, game.relativePath, game.title, launchedExternally = false,
-                      state = store.state(slot).absolutePath)
+            startCore(game, launchedExternally = false, state = store.state(slot).absolutePath)
           },
           onLaunchDashboard = {
             Log.i(TAG, "launch: the dashboard")
@@ -111,16 +114,23 @@ class LauncherActivity : ComponentActivity() {
   }
 
   /** The core runs in its own process; this one is done until the next launch. */
+  private fun startCore(game: Game, launchedExternally: Boolean, state: String? = null) =
+    startCore(game.uri, game.relativePath, game.title, launchedExternally, state, game.formato, game.xbeUri)
+
   private fun startCore(
     uri: Uri,
     relativePath: String?,
     title: String?,
     launchedExternally: Boolean,
     state: String? = null,
+    formato: FormatoJogo = FormatoJogo.IMAGEM,
+    xbeUri: Uri? = null,
   ) {
-    AppPrefs(this).rememberLaunch(uri, relativePath, title)
+    AppPrefs(this).rememberLaunch(uri, relativePath, title, formato, xbeUri)
     startActivity(Intent(this, NativeCoreActivity::class.java).apply {
       putExtra(NativeCoreActivity.EXTRA_DVD_URI, uri.toString())
+      putExtra(NativeCoreActivity.EXTRA_FORMATO, formato.name)
+      if (xbeUri != null) putExtra(NativeCoreActivity.EXTRA_XBE_URI, xbeUri.toString())
       putExtra(EXTRA_LAUNCHED_EXTERNALLY, launchedExternally)
       if (state != null) putExtra(NativeCoreActivity.EXTRA_LOADSTATE, state)
       /* a frontend's: the game alone in the app's task (a library left in it
@@ -139,19 +149,48 @@ class LauncherActivity : ComponentActivity() {
     }
   }
 
-  /** The game a frontend asked for, straight to the core; false: none asked. */
+  /**
+   * The game a frontend asked for, straight to the core; false: none asked
+   * (or one that can't run from here, said in Portuguese, library shown).
+   * An image runs as before; a folder URI runs as a folder game when its
+   * files are reachable through it (the manifest says so clearly when
+   * they aren't); a loose default.xbe or a plain folder path has no
+   * reachable siblings, so it is refused instead of crashing.
+   */
   private fun launchExternal(): Boolean {
     val external = externalGame() ?: return false
+    val formato = formatoExterno(external)
+    if (formato == null) {
+      Toast.makeText(this, R.string.folder_external_unsupported, Toast.LENGTH_LONG).show()
+      return false
+    }
     Storage.persistPermission(this, external, write = false)
-    startCore(external, null, null, launchedExternally = true)
+    startCore(external, null, null, launchedExternally = true, formato = formato)
     return true
+  }
+
+  /** O formato de um lançamento externo; null: pasta solta/default.xbe sem irmãos acessíveis. */
+  private fun formatoExterno(uri: Uri): FormatoJogo? {
+    if (uri.scheme == "file") {
+      val file = uri.path?.let(::File) ?: return null
+      return if (file.isFile && !GameScanner.ehDefaultXbe(file.name, null)) FormatoJogo.IMAGEM else null
+    }
+    val mime = runCatching { contentResolver.getType(uri) }.getOrNull()
+    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) return FormatoJogo.PASTA
+    val nome = runCatching {
+      contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    }.getOrNull()
+    if (nome != null && GameScanner.ehDefaultXbe(nome, mime)) return null
+    return FormatoJogo.IMAGEM
   }
 
   private fun externalGame(): Uri? {
     intent?.data?.let { return it }
     val path = intent?.getStringExtra("rom_path") ?: return null
     val file = File(path)
-    return if (file.isFile) Uri.fromFile(file) else null
+    // Uma pasta (ou o default.xbe solto) também chega aqui: formatoExterno recusa com aviso.
+    return if (file.exists()) Uri.fromFile(file) else null
   }
 
   /* Controllers' events to the controller settings first (InputCapture). */

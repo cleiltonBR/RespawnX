@@ -2949,6 +2949,15 @@ typedef struct NcFileState {
 #include "native/state/def.h"
 #include "native/state/sections.h"
 
+/* The booted disc (nc_kernel_title_loaded), for revalidating a state's
+ * disc handles: the load itself is handed no kernel. */
+static const NcDisc *g_state_disc;
+
+void nc_io_set_disc(const NcDisc *disc)
+{
+    g_state_disc = disc;
+}
+
 const char *nc_io_state_drain(NcKernel *k, uint64_t timeout_ns)
 {
     /* the game's own save on E: half written: not a state to come back to */
@@ -3069,6 +3078,28 @@ bool nc_file_state_load(NcRd *r, unsigned v)
                 }
                 ok = false;
                 break;
+            }
+        }
+        if (nf->kind == F_DISC && g_state_disc) {
+            /* Revalidated by path against the disc as booted, not by the
+             * saved directory entry: an overlay index means another file
+             * when the folder or the mods changed since the save. */
+            const char *rel;
+            NcDiscFile df;
+            if (device_of(nf->path, &rel) == -1 && *rel) {
+                if (!nc_disc_find(g_state_disc, rel, &df)) {
+                    nc_log("hakuX-native-state", "%s is not on this disc", nf->path);
+                    nc_state_fail("a disc file the game had open, %s, is not on this copy of the game",
+                                  nf->path);
+                    ok = false;
+                    break;
+                }
+                if (df.sector != nf->disc.sector || df.size != nf->disc.size || df.attr != nf->disc.attr) {
+                    nc_log("hakuX-native-state", "%s: the disc's entry now (sector %08x, %u bytes), "
+                           "the state's was %08x, %u", nf->path, df.sector, df.size,
+                           nf->disc.sector, nf->disc.size);
+                    nf->disc = df;
+                }
             }
         }
         if (nf->old_path[0]) {

@@ -9,19 +9,34 @@ import java.nio.ByteOrder
 import java.nio.channels.FileChannel
 import java.util.Locale
 
+/** O certificado de um XBE: título, Title ID, versão e regiões. */
+data class CertificadoXbe(
+  val titulo: String?,
+  val titleId: Long,
+  val versao: Long,
+  val regioes: Int,
+)
+
 /**
  * An Xbox disc image, read as far as the library needs: default.xbe's
  * certificate and the title image the dashboard shows. The game partition starts at
  * 0 in an XISO, or after the video partition in a full dump (the offsets
- * the core's xdvdfs.c probes).
+ * the core's xdvdfs.c probes). A folder game's loose default.xbe is read the
+ * same way (openXbe): the XBE starts at 0 and there is no partition.
  */
-class XboxDisc private constructor(private val ch: FileChannel, private val partition: Long) {
+class XboxDisc private constructor(
+  private val ch: FileChannel,
+  private val partition: Long,
+  /** Onde o XBE começa quando ele é um arquivo solto (0); null: procurar na partição. */
+  private val xbeSolto: Long? = null,
+) {
 
   /** Where the game partition starts: 0 in an XISO, past the video partition in a full dump. */
   val partitionOffset: Long get() = partition
 
   /** default.xbe's first byte in the image, or null. */
   private val xbeOffset: Long? by lazy {
+    xbeSolto?.let { return@lazy it }
     // Volume descriptor at sector 32: magic, root directory sector and size.
     val vd = readAt(ch, partition + VOLUME + MAGIC.length, 8) ?: return@lazy null
     val rootSector = vd.int.toLong() and MASK
@@ -43,15 +58,16 @@ class XboxDisc private constructor(private val ch: FileChannel, private val part
     Xbe(at, h.getInt(0x104).toLong() and MASK, readAt(ch, at, size.toInt()) ?: return@lazy null)
   }
 
-  /**
-   * The certificate (its address at 0x118): title ID at +8, title name (40
-   * UTF-16 characters) at +0x0C, game region flags (XBE_REGION_*) at +0xA0,
-   * version at +0xAC.
-   */
-  private val cert: Int? by lazy { xbe?.let { headerOffset(it, it.headers.getInt(0x118), 0xB0) } }
+  /** O certificado do XBE (parseCertificado), da imagem ou do arquivo solto. */
+  private val certificado: CertificadoXbe? by lazy {
+    xbe?.let { parseCertificado(it.headers, it.base) }
+  }
+
+  /** O XBE foi lido e é válido (magic e cabeçalhos)? */
+  val temXbeValido: Boolean get() = xbe != null
 
   val titleId: Long
-    get() = cert?.let { xbe!!.headers.getInt(it + 8).toLong() and MASK } ?: 0L
+    get() = certificado?.titleId ?: 0L
 
   /**
    * The certificate's version: it tells one title's releases apart, its
@@ -59,18 +75,14 @@ class XboxDisc private constructor(private val ch: FileChannel, private val part
    * versions 5 and 6).
    */
   val version: Long
-    get() = cert?.let { xbe!!.headers.getInt(it + 0xAC).toLong() and MASK } ?: 0L
+    get() = certificado?.versao ?: 0L
 
   val titleName: String?
-    get() {
-      val c = cert ?: return null
-      val chars = CharArray(40) { xbe!!.headers.getChar(c + 0x0C + it * 2) }
-      return String(chars).substringBefore('\u0000').trim().ifEmpty { null }
-    }
+    get() = certificado?.titulo
 
   /** XBE_REGION_NA (1), _JAPAN (2), _RESTOFWORLD (4); the manufacturing bit dropped. */
   val regions: Int
-    get() = cert?.let { xbe!!.headers.getInt(it + 0xA0) and 0x7 } ?: 0
+    get() = certificado?.regioes ?: 0
 
   /**
    * The keys saves are signed with, by title ID (raw: the kernel derives each with the BIOS's
@@ -151,6 +163,73 @@ class XboxDisc private constructor(private val ch: FileChannel, private val part
       }
     } catch (_: Exception) {
       null
+    }
+
+    /**
+     * Abre um default.xbe solto (o jogo em pasta) e roda use nele, com o
+     * mesmo certificado/seções da imagem; null quando não é um XBE válido
+     * (magic/cabeçalhos) ou não pôde ser lido.
+     */
+    fun <T> openXbe(context: Context, uri: Uri, use: (XboxDisc) -> T): T? = try {
+      context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+        FileInputStream(pfd.fileDescriptor).use { fis ->
+          val disc = XboxDisc(fis.channel, 0L, xbeSolto = 0L)
+          if (disc.temXbeValido) use(disc) else null
+        }
+      }
+    } catch (_: Exception) {
+      null
+    }
+
+    /** O arquivo começa com o magic do XBE ("XBEH")? Só os 4 bytes, para o lançamento. */
+    fun temMagicXbe(context: Context, uri: Uri): Boolean = try {
+      context.contentResolver.openInputStream(uri)?.use { input ->
+        val magic = ByteArray(4)
+        var lidos = 0
+        while (lidos < 4) {
+          val n = input.read(magic, lidos, 4 - lidos)
+          if (n <= 0) break
+          lidos += n
+        }
+        lidos == 4 && String(magic, Charsets.US_ASCII) == "XBEH"
+      } ?: false
+    } catch (_: Exception) {
+      false
+    }
+
+    /**
+     * O certificado a partir dos cabeçalhos do XBE (base em 0x104, endereço
+     * do certificado em 0x118): Title ID em +8, título (40 caracteres
+     * UTF-16) em +0x0C, regiões em +0xA0, versão em +0xAC. Null sem
+     * certificado dentro dos cabeçalhos. Puro: testável sobre bytes.
+     */
+    internal fun parseCertificado(headers: ByteBuffer, base: Long): CertificadoXbe? {
+      if (headers.limit() < 0x178) return null
+      val off = (headers.getInt(0x118).toLong() and MASK) - base
+      if (off < 0 || off + 0xB0 > headers.limit()) return null
+      val c = off.toInt()
+      val chars = CharArray(40) { headers.getChar(c + 0x0C + it * 2) }
+      return CertificadoXbe(
+        titulo = String(chars).substringBefore('\u0000').trim().ifEmpty { null },
+        titleId = headers.getInt(c + 8).toLong() and MASK,
+        versao = headers.getInt(c + 0xAC).toLong() and MASK,
+        regioes = headers.getInt(c + 0xA0) and 0x7,
+      )
+    }
+
+    /**
+     * O certificado a partir dos bytes iniciais de um XBE solto (magic e
+     * tamanho dos cabeçalhos conferidos), ou null se não for um XBE. Puro.
+     */
+    internal fun parseXbeSolto(bytes: ByteArray): CertificadoXbe? {
+      if (bytes.size < 0x178) return null
+      val headers = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+      if (headers.getInt(0) != XBE_MAGIC) return null
+      val size = headers.getInt(0x108).toLong() and MASK
+      if (size < 0x178 || size > bytes.size) return null
+      val base = headers.getInt(0x104).toLong() and MASK
+      val recortado = ByteBuffer.wrap(bytes, 0, size.toInt()).order(ByteOrder.LITTLE_ENDIAN)
+      return parseCertificado(recortado, base)
     }
 
     /** The game partition's offset in an image (null: not an Xbox disc). */

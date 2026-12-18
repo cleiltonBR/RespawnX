@@ -12,13 +12,17 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rfandango.haku_x.data.AppPrefs
+import com.rfandango.haku_x.data.CandidatoCard
 import com.rfandango.haku_x.data.DiscInfo
 import com.rfandango.haku_x.data.DiscInfoCache
+import com.rfandango.haku_x.data.FolderManifest
 import com.rfandango.haku_x.data.Game
-import com.rfandango.haku_x.data.GameScanner
 import com.rfandango.haku_x.data.GameOverrides
+import com.rfandango.haku_x.data.GameScanner
 import com.rfandango.haku_x.data.GameSetting
+import com.rfandango.haku_x.data.PastaJogoException
 import com.rfandango.haku_x.data.Storage
+import com.rfandango.haku_x.data.escolherUmCardPorDisco
 import com.rfandango.haku_x.data.XisoConverter
 import com.rfandango.haku_x.data.XboxCoverCache
 import com.rfandango.haku_x.data.store.ArchiveXboxDownloads
@@ -82,19 +86,23 @@ data class LibraryState(
   /**
    * One card per disc (its title ID and certificate version: one title's
    * discs, like Dead or Alive Ultimate's, share the ID): an XISO over a full
-   * dump of the same disc, and among several, the first by file name. Images
-   * not read yet (or without an ID) all show.
+   * dump of the same disc, and among several, the first by file name. A
+   * folder copy and an image of the same disc are different cards (the
+   * format is part of the grouping); games not read yet (or without an ID)
+   * all show.
    */
   private fun onePerDisc(): List<Game> {
-    val chosen = games
-      .filter { (info[it.uri]?.titleId ?: 0L) != 0L }
-      .groupBy { info.getValue(it.uri).release }
-      .values
-      .mapTo(HashSet()) { same ->
-        val xisos = same.filter { !info.getValue(it.uri).isFullDump }
-        xisos.ifEmpty { same }.minBy { it.relativePath.substringAfterLast('/').lowercase(Locale.ROOT) }.uri
-      }
-    return games.filter { (info[it.uri]?.titleId ?: 0L) == 0L || it.uri in chosen }
+    val chosen = escolherUmCardPorDisco(games.map { game ->
+      val disc = info[game.uri]
+      CandidatoCard(
+        chave = game.uri.toString(),
+        formato = game.formato,
+        release = disc?.takeIf { it.titleId != 0L }?.release,
+        fullDump = disc?.isFullDump == true,
+        nome = game.relativePath.substringAfterLast('/'),
+      )
+    })
+    return games.filter { it.uri.toString() in chosen }
   }
 
   /**
@@ -109,7 +117,9 @@ data class LibraryState(
       val same = out.groupingBy { it.title.lowercase(Locale.ROOT) }.eachCount().filterValues { it > 1 }.keys
       if (same.isEmpty()) break
       out = out.map {
-        if (it.title.lowercase(Locale.ROOT) in same) it.copy(title = GameScanner.fileTitle(it.relativePath, brackets)) else it
+        if (it.title.lowercase(Locale.ROOT) in same) {
+          it.copy(title = GameScanner.tituloDoCaminho(it.relativePath, it.formato, brackets))
+        } else it
       }
     }
     return if (out === shown) shown else out.sortedBy { it.title.lowercase(Locale.ROOT) }
@@ -142,7 +152,7 @@ data class GameDeletion(
   val error: String? = null,
 ) {
   val totalBytes: Long get() = files.sumOf { it.sizeBytes }
-  enum class Phase { CONFIRM, RUNNING, FAILED }
+  enum class Phase { CALCULANDO, CONFIRM, RUNNING, FAILED }
 }
 
 class LibraryViewModel(app: Application) : AndroidViewModel(app) {
@@ -319,10 +329,13 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
   @Volatile private var cancelConversion = false
 
-  /** Asks to convert a full dump to an XISO (the long press menu). */
-  fun askConvert(game: Game) = _state.update {
-    val name = XisoConverter.outputName(game.relativePath.substringAfterLast('/'))
-    it.copy(conversion = Conversion(game, Conversion.Phase.CONFIRM, name))
+  /** Asks to convert a full dump to an XISO (the long press menu). Folder games never convert. */
+  fun askConvert(game: Game) {
+    if (game.emPasta) return
+    _state.update {
+      val name = XisoConverter.outputName(game.relativePath.substringAfterLast('/'))
+      it.copy(conversion = Conversion(game, Conversion.Phase.CONFIRM, name))
+    }
   }
 
   /** Closes the conversion dialog (not while one runs: that's cancelConversion). */
@@ -392,6 +405,41 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
   fun askDelete(game: Game) {
     if (_state.value.deletion?.phase == GameDeletion.Phase.RUNNING) return
     val app = getApplication<Application>()
+    if (game.emPasta) {
+      // O espaço liberado é o tamanho real da pasta: contado fora da UI,
+      // com o estado de cálculo enquanto a varredura pelo SAF não volta.
+      _state.update {
+        it.copy(deletion = GameDeletion(game, emptyList(), GameDeletion.Phase.CALCULANDO))
+      }
+      viewModelScope.launch {
+        val resultado = withContext(Dispatchers.IO) {
+          runCatching { FolderManifest.tamanho(app, game.uri) }
+        }
+        _state.update { s ->
+          val atual = s.deletion?.takeIf { it.game.uri == game.uri && it.phase == GameDeletion.Phase.CALCULANDO }
+            ?: return@update s
+          s.copy(
+            deletion = resultado.fold(
+              onSuccess = { total ->
+                atual.copy(
+                  files = listOf(DeletionFile(game.uri, game.relativePath.substringAfterLast('/'), total)),
+                  phase = GameDeletion.Phase.CONFIRM,
+                )
+              },
+              onFailure = { e ->
+                atual.copy(
+                  phase = GameDeletion.Phase.FAILED,
+                  error = (e as? PastaJogoException)?.message
+                    ?: "Não foi possível calcular o tamanho da pasta do jogo. " +
+                      "Verifique se o armazenamento está acessível e se o aplicativo tem permissão na pasta de jogos.",
+                )
+              },
+            )
+          )
+        }
+      }
+      return
+    }
     viewModelScope.launch {
       val files = withContext(Dispatchers.IO) {
         val own = DeletionFile(game.uri, game.relativePath.substringAfterLast('/'), game.sizeBytes)
@@ -444,9 +492,18 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
     _state.update { it.copy(deletion = d.copy(phase = GameDeletion.Phase.RUNNING)) }
     viewModelScope.launch {
+      // Jogo em pasta: a pasta inteira, recursivamente, só dentro dela.
+      // Imagem: o arquivo e o par ao lado, como sempre.
+      var folderFailed: List<String> = emptyList()
       val failed = withContext(Dispatchers.IO) {
-        d.files.filter { f ->
-          !runCatching { DocumentsContract.deleteDocument(app.contentResolver, f.uri) }.getOrDefault(false)
+        if (d.game.emPasta) {
+          val (raizApagou, falhas) = FolderManifest.excluir(app, d.game.uri)
+          folderFailed = falhas
+          if (raizApagou) emptyList() else d.files
+        } else {
+          d.files.filter { f ->
+            !runCatching { DocumentsContract.deleteDocument(app.contentResolver, f.uri) }.getOrDefault(false)
+          }
         }
       }
       val gone = deletedUris - failed.mapTo(HashSet()) { it.uri }
@@ -467,11 +524,20 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
       }
       _state.update {
         it.copy(
-          deletion = if (failed.isEmpty()) null else d.copy(
-            phase = GameDeletion.Phase.FAILED,
-            error = "Não foi possível excluir ${failed.joinToString(", ") { f -> f.name }}. " +
-              "Verifique se o armazenamento está acessível e se o aplicativo tem permissão de escrita na pasta de jogos.",
-          ),
+          deletion = when {
+            failed.isEmpty() && folderFailed.isEmpty() -> null
+            d.game.emPasta -> d.copy(
+              phase = GameDeletion.Phase.FAILED,
+              error = "Não foi possível excluir " +
+                (folderFailed.ifEmpty { listOf(d.game.title) }.joinToString(", ")) +
+                ". Verifique se o armazenamento está acessível e se o aplicativo tem permissão de escrita na pasta de jogos.",
+            )
+            else -> d.copy(
+              phase = GameDeletion.Phase.FAILED,
+              error = "Não foi possível excluir ${failed.joinToString(", ") { f -> f.name }}. " +
+                "Verifique se o armazenamento está acessível e se o aplicativo tem permissão de escrita na pasta de jogos.",
+            )
+          },
         )
       }
     }

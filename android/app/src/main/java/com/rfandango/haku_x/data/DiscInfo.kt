@@ -2,6 +2,7 @@ package com.rfandango.haku_x.data
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.util.Log
 import java.io.File
 import java.security.MessageDigest
 import java.util.Properties
@@ -67,10 +68,27 @@ class DiscInfoCache(context: Context) {
     )
   }
 
-  /** Reads the disc and keeps what it says. Null when it can't be read now (it's tried again next time). Blocking. */
+  /**
+   * Reads the disc and keeps what it says. Null when it can't be read now
+   * (it's tried again next time). Blocking. A folder game reads its loose
+   * default.xbe the same way; an invalid XBE is like an invalid image: no
+   * info, the folder's name stays on the card, and opening it says why.
+   */
   fun read(game: Game): DiscInfo? {
-    val read = XboxDisc.open(app, game.uri) {
+    val ler: (XboxDisc) -> Pair<DiscInfo, Bitmap?> = {
       DiscInfo(it.titleName, it.titleId, it.version, it.regions, it.partitionOffset, null) to it.titleImage()
+    }
+    val read = if (game.emPasta) {
+      val xbeUri = game.xbeUri ?: return null
+      XboxDisc.openXbe(app, xbeUri, ler).also { lido ->
+        if (lido != null) {
+          Log.i(TAG, "jogo em pasta: \"${lido.first.title ?: game.title}\" ID ${lido.first.titleIdText}")
+        } else {
+          Log.w(TAG, "jogo em pasta: default.xbe inválido ou ilegível em \"${game.title}\"")
+        }
+      }
+    } else {
+      XboxDisc.open(app, game.uri, ler)
     } ?: return null
     val (info, bitmap) = read
     val key = key(game)
@@ -120,9 +138,18 @@ class DiscInfoCache(context: Context) {
     for (ext in listOf("info", "png", "tmp")) File(dir, "$key.$ext").delete()
   }
 
-  /** The image file and its size name the cache entry: a replaced image is read again. */
+  /**
+   * The image file and its size name the cache entry: a replaced image is
+   * read again. A folder game: its folder's URI and its default.xbe's size
+   * (sizeBytes), prefixed so it never collides with an image's entry.
+   */
   private fun key(game: Game): String {
-    val digest = MessageDigest.getInstance("SHA-1").digest("${game.uri}|${game.sizeBytes}".toByteArray())
+    val base = if (game.emPasta) "pasta|${game.uri}|${game.sizeBytes}" else "${game.uri}|${game.sizeBytes}"
+    val digest = MessageDigest.getInstance("SHA-1").digest(base.toByteArray())
     return digest.take(10).joinToString("") { "%02x".format(it) }
+  }
+
+  private companion object {
+    const val TAG = "hakuX-library"
   }
 }
