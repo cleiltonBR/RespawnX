@@ -1504,7 +1504,9 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       if (!XboxDisc.temMagicXbe(this, manifesto.xbeUri)) {
         throw PastaJogoException(getString(R.string.folder_error_invalid_xbe))
       }
-      registrarPontePasta()
+      if (!registrarPontePasta()) {
+        throw PastaJogoException(getString(R.string.folder_error_bridge))
+      }
       Log.i(TAG, "disc: folder game, ${manifesto.arquivos} arquivo(s), ${manifesto.bytes} byte(s)")
       "folder:${manifesto.arquivo.absolutePath}"
     } catch (e: PastaJogoException) {
@@ -1518,11 +1520,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     }
   }
 
-  /** Inicializa e registra a ponte que abre os arquivos do jogo em pasta para o núcleo. */
-  private fun registrarPontePasta() {
+  /**
+   * Inicializa e registra a ponte que abre os arquivos do jogo em pasta
+   * para o núcleo. Falso quando o núcleo não achou o método de abrir
+   * arquivos da ponte — nesse caso o jogo nem tenta iniciar, em vez de
+   * culpar um default.xbe danificado.
+   */
+  private fun registrarPontePasta(): Boolean {
     FolderDiscBridge.init(this)
-    runCatching { nativeRegisterFolderDiscBridge(FolderDiscBridge) }
+    return runCatching { nativeRegisterFolderDiscBridge(FolderDiscBridge) }
       .onFailure { Log.e(TAG, "ponte da pasta não registrada (${it.javaClass.simpleName})") }
+      .getOrDefault(false)
   }
 
   private fun setupOnScreenController() {
@@ -3643,10 +3651,10 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     /**
      * Registra a ponte do jogo em pasta (FolderDiscBridge.openDocument)
      * antes de o núcleo rodar; o núcleo abre cada arquivo do manifesto
-     * por ela.
+     * por ela. Verdadeiro quando a ponte ficou pronta para abrir arquivos.
      */
     @JvmStatic
-    external fun nativeRegisterFolderDiscBridge(bridge: FolderDiscBridge)
+    external fun nativeRegisterFolderDiscBridge(bridge: FolderDiscBridge): Boolean
 
     /** fps, average frame time (ms), last frame time (ms), 1 if push-buffer decoding renders. */
     @JvmStatic

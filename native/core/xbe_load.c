@@ -14,7 +14,10 @@
 #include "native/core/mods.h"
 
 #include <fcntl.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -65,10 +68,38 @@ static bool xbe_read(const NcDisc *disc, const NcXbe *x, uint64_t off, void *buf
     return nc_disc_read(disc, &x->file, off, buf, len);
 }
 
+/* The last load's failure, in PT-BR for the dialog: the boot used to blame
+ * a damaged XBE for every cause, including a file it simply could not
+ * open. Set by fail(), read by nc_xbe_load_error(). */
+static char g_load_error[256];
+
+const char *nc_xbe_load_error(void)
+{
+    return g_load_error;
+}
+
+static bool fail(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(g_load_error, sizeof(g_load_error), fmt, ap);
+    va_end(ap);
+    return false;
+}
+
+/* The XBE's file name alone, for the dialog ("default.xbe"). */
+static const char *xbe_name(const char *path)
+{
+    const char *name = strrchr(path, '\\');
+    return name ? name + 1 : path;
+}
+
 bool nc_xbe_load(NcVm *vm, const NcDisc *disc, const char *path, const NcKernel *k, NcXbe *out)
 {
     memset(out, 0, sizeof(*out));
     out->fd = -1;
+    g_load_error[0] = 0;
+    const char *name = xbe_name(path);
     static const char cd[] = "\\Device\\CdRom0";
     char host[512];
     struct stat st;
@@ -77,39 +108,54 @@ bool nc_xbe_load(NcVm *vm, const NcDisc *disc, const char *path, const NcKernel 
         out->fd = open(host, O_RDONLY | O_CLOEXEC);
         if (out->fd < 0 || fstat(out->fd, &st) != 0 || st.st_size > UINT32_MAX) {
             nc_log("hakuX-native", "xbe: %s (%s) can't be opened", path, host);
-            return false;
+            return fail("Não foi possível abrir o programa do jogo (%s). Verifique se o arquivo "
+                        "ainda está acessível e tente de novo.", name);
         }
         out->file.size = (uint32_t)st.st_size;
     } else if (!nc_disc_find(disc, !strncasecmp(path, cd, sizeof(cd) - 1) ? path + sizeof(cd) - 1 : path,
                              &out->file)) {
         nc_log("hakuX-native", "xbe: %s not on the disc", path);
-        return false;
+        return fail("O programa do jogo (%s) não foi encontrado no disco ou na pasta do jogo. "
+                    "Verifique se o jogo está completo.", name);
     }
 
     uint8_t probe[0x180];
-    if (out->file.size < sizeof(probe) || !xbe_read(disc, out, 0, probe, sizeof(probe))) {
-        return false;
+    if (out->file.size < sizeof(probe)) {
+        nc_log("hakuX-native", "xbe: %s is only %u bytes", path, out->file.size);
+        return fail("O programa do jogo (%s) está incompleto ou não é um executável válido "
+                    "do Xbox.", name);
+    }
+    if (!xbe_read(disc, out, 0, probe, sizeof(probe))) {
+        nc_log("hakuX-native", "xbe: %s can't be read at 0 (%u bytes)", path, out->file.size);
+        return fail("Não foi possível ler o programa do jogo (%s). Verifique se o "
+                    "armazenamento está acessível e se o aplicativo ainda tem permissão "
+                    "na pasta de jogos.", name);
     }
     const uint32_t base = nc_rd32(probe + 0x104);
     const uint32_t hdr_size = nc_rd32(probe + 0x108);
     const uint32_t image_size = nc_rd32(probe + 0x10C);
     if (hdr_size < sizeof(probe) || hdr_size > out->file.size || base & (NC_PAGE - 1)) {
         nc_log("hakuX-native", "xbe: bad header (base %08x, headers %u)", base, hdr_size);
-        return false;
+        return fail("O programa do jogo (%s) não é um executável válido do Xbox, ou o "
+                    "hakuX ainda não oferece suporte a ele.", name);
     }
 
     const uint32_t span = nc_align_up(image_size > hdr_size ? image_size : hdr_size, NC_PAGE);
     if (!nc_xbe_back(vm, base, hdr_size)) {
-        return false;
+        return fail("Não há memória suficiente para iniciar este jogo.");
     }
     uint8_t *hdr = nc_vm_host(vm, base);
     if (!xbe_read(disc, out, 0, hdr, hdr_size)) {
-        return false;
+        nc_log("hakuX-native", "xbe: %s headers (%u bytes) can't be read", path, hdr_size);
+        return fail("Não foi possível ler o programa do jogo (%s). Verifique se o "
+                    "armazenamento está acessível e se o aplicativo ainda tem permissão "
+                    "na pasta de jogos.", name);
     }
     int rc = hle_xbe_parse(hdr, hdr_size, &out->info);
     if (rc != HLE_XBE_OK) {
         nc_log("hakuX-native", "xbe: parse failed (%d)", rc);
-        return false;
+        return fail("O programa do jogo (%s) não é um executável válido do Xbox, ou o "
+                    "hakuX ainda não oferece suporte a ele.", name);
     }
     const HleXbeInfo *x = &out->info;
     out->tls_dir = nc_rd32(hdr + XBE_TLS_DIR);
@@ -123,16 +169,19 @@ bool nc_xbe_load(NcVm *vm, const NcDisc *disc, const char *path, const NcKernel 
         }
         if ((uint64_t)s->va + s->vsize > (uint64_t)base + span || s->va < base) {
             nc_log("hakuX-native", "xbe: section %s outside the image", s->name);
-            return false;
+            return fail("O programa do jogo (%s) não é um executável válido do Xbox, ou o "
+                        "hakuX ainda não oferece suporte a ele.", name);
         }
         if (!nc_xbe_back(vm, s->va, s->vsize)) {
             nc_log("hakuX-native", "xbe: no memory for section %s", s->name);
-            return false;
+            return fail("Não há memória suficiente para iniciar este jogo.");
         }
         uint32_t n = s->raw_size < s->vsize ? s->raw_size : s->vsize;
         if (n && !xbe_read(disc, out, s->raw_off, nc_vm_host(vm, s->va), n)) {
             nc_log("hakuX-native", "xbe: read of section %s failed", s->name);
-            return false;
+            return fail("Não foi possível ler o programa do jogo (%s). Verifique se o "
+                        "armazenamento está acessível e se o aplicativo ainda tem permissão "
+                        "na pasta de jogos.", name);
         }
         /* Loaded once, as XeLoadSection counts: an XeUnloadSection frees it. */
         nc_vm_wr32(vm, nc_rd32(hdr + XBE_SECTIONS) + i * SEC_HDR_SIZE + SEC_REFS, 1);
@@ -151,13 +200,13 @@ bool nc_xbe_load(NcVm *vm, const NcDisc *disc, const char *path, const NcKernel 
         }
         if (!(v & 0x80000000u)) {
             nc_log("hakuX-native", "xbe: thunk %08x is not an ordinal import (%08x)", t, v);
-            return false;
+            return fail("O hakuX ainda não oferece suporte a este jogo.");
         }
         unsigned ordinal = v & 0x7FFFFFFFu;
         uint32_t target = nc_kernel_resolve(k, ordinal);
         if (!target) {
             nc_log("hakuX-native", "xbe: import of unknown kernel ordinal %u", ordinal);
-            return false;
+            return fail("O hakuX ainda não oferece suporte a este jogo.");
         }
         nc_vm_wr32(vm, t, target);
         out->thunks++;

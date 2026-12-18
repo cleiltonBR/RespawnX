@@ -121,11 +121,15 @@ out:
 }
 
 /* NativeCoreActivity.nativeRegisterFolderDiscBridge: the bridge object
- * (FolderDiscBridge), or null to unregister. Called before the core runs. */
-EXPORT JNIEXPORT void JNICALL Java_com_rfandango_haku_1x_NativeCoreActivity_nativeRegisterFolderDiscBridge(
+ * (FolderDiscBridge), or null to unregister. Called before the core runs.
+ * True when the bridge is ready to open documents (or was unregistered);
+ * false when openDocument could not be found, so the activity can say so
+ * instead of letting the boot blame a damaged default.xbe. */
+EXPORT JNIEXPORT jboolean JNICALL Java_com_rfandango_haku_1x_NativeCoreActivity_nativeRegisterFolderDiscBridge(
     JNIEnv *env, jclass cls, jobject bridge)
 {
     (void)cls;
+    bool ready = true;
     pthread_mutex_lock(&g_folder_lock);
     if (g_folder_bridge) {
         (*env)->DeleteGlobalRef(env, g_folder_bridge);
@@ -144,18 +148,23 @@ EXPORT JNIEXPORT void JNICALL Java_com_rfandango_haku_1x_NativeCoreActivity_nati
             if ((*env)->ExceptionCheck(env)) {
                 (*env)->ExceptionClear(env);
             }
-            nc_log("hakuX-app", "folder game: FolderDiscBridge has no openDocument(String): Int");
+            /* The usual cause is R8 shrinking the method away: it is called
+             * only from here, by name (see proguard-rules.pro). */
+            nc_log("hakuX-app", "folder game: FolderDiscBridge has no openDocument(String): Int "
+                                "(removed by R8? check the keep rule)");
             if (g_folder_bridge) {
                 (*env)->DeleteGlobalRef(env, g_folder_bridge);
                 g_folder_bridge = NULL;
             }
             g_folder_open = NULL;
+            ready = false;
         } else {
             nc_log("hakuX-app", "folder game: FolderDiscBridge registered");
         }
     }
     pthread_mutex_unlock(&g_folder_lock);
     nc_disc_set_document_opener(folder_doc_opener);
+    return ready;
 }
 
 /* The on-screen controller's state (NativeCoreActivity.nativeSetOverlayPad). */
@@ -625,7 +634,7 @@ static void *core_thread(void *arg)
     if (!nc_core_boot(&g_core, g_disc_fd)) {
         nc_log("hakuX-app", "core: boot failed");
         if (!nc_hle_fatal()) {
-            nc_hle_set_fatal(NC_FATAL_BOOT, "The game stopped while starting.");
+            nc_hle_set_fatal(NC_FATAL_BOOT, "O jogo parou durante a inicialização.");
         }
         SDL_SetAtomicInt(&g_core_state, -1);
         return NULL;

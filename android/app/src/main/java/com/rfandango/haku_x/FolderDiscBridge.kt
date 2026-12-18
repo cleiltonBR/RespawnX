@@ -3,6 +3,7 @@ package com.rfandango.haku_x
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import androidx.annotation.Keep
 
 /**
  * A ponte do jogo em pasta: o núcleo (nativeRegisterFolderDiscBridge) chama
@@ -22,7 +23,15 @@ object FolderDiscBridge {
     appContext = context.applicationContext
   }
 
-  /** Abre o documento para leitura: o fd solto, ou -1 se não der. */
+  /**
+   * Abre o documento para leitura: o fd solto, ou -1 se não der.
+   *
+   * Só o código nativo chama este método, pelo nome e pela assinatura
+   * (GetMethodID). O @Keep e a regra em proguard-rules.pro impedem o R8 de
+   * removê-lo por não ver nenhum chamador Java — sem isso, todo jogo em
+   * pasta falha ao abrir o default.xbe.
+   */
+  @Keep
   fun openDocument(uri: String): Int {
     val context = appContext ?: run {
       Log.e(TAG, "ponte da pasta: sem contexto para abrir um arquivo do jogo")

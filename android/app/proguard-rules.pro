@@ -9,6 +9,15 @@
     native <methods>;
 }
 
+# The folder game's bridge is called only from native code, by name and
+# signature (GetMethodID in native/app/app_main.c). Without this keep, R8
+# sees no Java caller and removes openDocument even in the debug build
+# (which is minified too, just not obfuscated), so every folder game fails
+# to open default.xbe.
+-keep class com.rfandango.haku_x.FolderDiscBridge {
+    public int openDocument(java.lang.String);
+}
+
 # SDL's C code calls its Java side by name (static methods, fields, the
 # activity's overridable methods).
 -keep class org.libsdl.app.** { *; }

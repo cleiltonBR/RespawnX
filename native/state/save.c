@@ -218,10 +218,10 @@ void nc_state_cpu_work(NcKernel *k, const NcFrame *f, bool idle)
 const char *nc_state_save(const char *path)
 {
     if (!g_core) {
-        return "no game is running";
+        return "nenhum jogo está em execução";
     }
     if (!hle_pb_active()) {
-        return "savestates need push-buffer mode";
+        return "os estados salvos precisam do modo push-buffer";
     }
     pthread_once(&g_req_once, init_req);    /* the guest CPU waits on it only for a request */
     const uint64_t t0 = mono_ns();
@@ -238,7 +238,7 @@ const char *nc_state_save(const char *path)
     }
     const char *result = NULL;
     if (!parked) {
-        result = "the GPU did not stop";
+        result = "a GPU não parou";
     } else {
         pthread_mutex_lock(&g_req.mu);
         snprintf(g_req.path, sizeof(g_req.path), "%s", path);
@@ -261,7 +261,7 @@ const char *nc_state_save(const char *path)
             rc = g_req.taking ? pthread_cond_wait(&g_req.cv, &g_req.mu)
                               : pthread_cond_timedwait(&g_req.cv, &g_req.mu, &ts);
         }
-        result = g_req.done ? g_req.result : "the game did not stop";
+        result = g_req.done ? g_req.result : "o jogo não parou";
         g_req.pending = false;          /* not taken: withdrawn */
         pthread_mutex_unlock(&g_req.mu);
     }
@@ -278,14 +278,14 @@ static const char *identity_check(const NcStateInfo *info, const NcStateInfo *wa
 {
     static char why[256];
     if (info->title_id != want->title_id || memcmp(info->xbe_sha1, want->xbe_sha1, sizeof(want->xbe_sha1)) != 0) {
-        snprintf(why, sizeof(why), "the state is of another game (%08x, this is %08x)", info->title_id, want->title_id);
+        snprintf(why, sizeof(why), "o estado é de outro jogo (%08x; este é %08x)", info->title_id, want->title_id);
         return why;
     }
     if (info->disc_size != want->disc_size || info->disc_hash != want->disc_hash) {
-        return "the state was made with another copy of this game's disc";
+        return "o estado foi feito com outra cópia do disco deste jogo";
     }
     if (info->ram_size != want->ram_size) {
-        return "the state's console has another memory size";
+        return "o console do estado tem outro tamanho de memória";
     }
     return NULL;
 }
@@ -294,7 +294,7 @@ const char *nc_state_compat(const char *path)
 {
     NcStateInfo want, info;
     if (!nc_state_read_info(path, &info)) {
-        return "not a state this core can read";
+        return "este estado não pode ser lido por esta versão";
     }
     if (g_core) {
         /* the disc decides: a title's states may be of its other XBEs (the
@@ -302,10 +302,10 @@ const char *nc_state_compat(const char *path)
         memset(&want, 0, sizeof(want));
         identity(&want);
         if (info.disc_size != want.disc_size || info.disc_hash != want.disc_hash) {
-            return "the state was made with another game's disc (or another copy of it)";
+            return "o estado foi feito com o disco de outro jogo (ou outra cópia dele)";
         }
         if (info.ram_size != want.ram_size) {
-            return "the state's console has another memory size";
+            return "o console do estado tem outro tamanho de memória";
         }
     }
     return nc_state_verify(path, &info, k_sections, NSECTIONS);
@@ -319,7 +319,7 @@ const char *nc_state_load(const char *path)
     memset(&want, 0, sizeof(want));
     identity(&want);
     if (!nc_state_read_info(path, &info)) {
-        return "not a state this core can read";
+        return "este estado não pode ser lido por esta versão";
     }
     const char *bad = identity_check(&info, &want);
     if (bad) {

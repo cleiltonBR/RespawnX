@@ -125,7 +125,7 @@ bool nc_core_boot(NcCore *c, int disc_fd)
      * moved the pool's first range) */
     nc_kernel_pool_for(g_loadstate[0] ? nc_kern_state_kprocess(g_loadstate) : 0);
     if (!nc_vm_init(&c->vm, ram) || !nc_kernel_init(&c->kernel, &c->vm)) {
-        return boot_failed("The emulated console couldn't be set up.");
+        return boot_failed("Não foi possível preparar o console emulado.");
     }
     if (g_relaunch) {
         /* the last title's kept memory (D3D's saved display), where it was */
@@ -145,16 +145,16 @@ bool nc_core_boot(NcCore *c, int disc_fd)
     if (disc_fd >= 0) {
         if (!nc_disc_open(&c->disc, disc_fd)) {
             close(disc_fd);
-            return boot_failed("The game's file isn't an Xbox disc image.");
+            return boot_failed("O arquivo do jogo não é uma imagem de disco do Xbox.");
         }
         nc_mods_install(&c->disc);      /* the mods' files and XBE patches, the cheats */
     } else if (g_disc_folder[0]) {
         if (!nc_disc_open_folder_manifest(&c->disc, g_disc_folder)) {
-            return boot_failed("The game's folder can't be opened: default.xbe must be at its root.");
+            return boot_failed("Não foi possível abrir a pasta do jogo: o default.xbe precisa estar na raiz dela.");
         }
         nc_mods_install(&c->disc);
     } else if (!g_dashboard && !g_loadstate[0]) {
-        return boot_failed("The game's file can't be opened.");
+        return boot_failed("Não foi possível abrir o arquivo do jogo.");
     }
     /* A relaunch (XLaunchNewImage, NativeCoreActivity starts the core again):
      * the XBE the saved launch data page names, and the page for the title. */
@@ -172,7 +172,7 @@ bool nc_core_boot(NcCore *c, int disc_fd)
         static const char cd[] = "\\Device\\CdRom0";
         static const char hd[] = "\\Device\\Harddisk0\\";
         if (!nc_state_read_info(g_loadstate, &info)) {
-            nc_hle_set_fatal(NC_FATAL_STATE, "the savestate can't be read");
+            nc_hle_set_fatal(NC_FATAL_STATE, "não foi possível ler o estado salvo");
             return false;
         }
         if ((!strncasecmp(info.xbe_path, cd, sizeof(cd) - 1) && info.xbe_path[sizeof(cd) - 1] == '\\') ||
@@ -211,12 +211,19 @@ bool nc_core_boot(NcCore *c, int disc_fd)
     if (!nc_xbe_load(&c->vm, &c->disc, xbe_path, &c->kernel, &c->xbe)) {
         char why[256], host[512];
         if (!strcasecmp(xbe_path, NC_DASHBOARD_PATH) && !nc_io_host_file(xbe_path, host, sizeof(host))) {
-            return boot_failed("The dashboard isn't installed: its files (xboxdash.xbe and its folders) go on "
-                               "the hard disk's C: drive.");
+            return boot_failed("O dashboard não está instalado: os arquivos dele (xboxdash.xbe e suas "
+                               "pastas) ficam na unidade C: do disco rígido.");
+        }
+        /* The loader names the cause (not found, can't open/read, invalid,
+         * unsupported): never blame a damaged XBE for a file that simply
+         * could not be opened. */
+        const char *load_error = nc_xbe_load_error();
+        if (load_error[0]) {
+            return boot_failed(load_error);
         }
         const char *name = strrchr(xbe_path, '\\');
-        snprintf(why, sizeof(why), "The game's program (%s) can't be loaded: it's damaged, or hakuX doesn't support "
-                 "it yet.", name ? name + 1 : xbe_path);
+        snprintf(why, sizeof(why), "Não foi possível carregar o programa do jogo (%s).",
+                 name ? name + 1 : xbe_path);
         return boot_failed(why);
     }
     nc_kernel_title_loaded(&c->kernel, &c->disc, &c->xbe.file, c->xbe.fd, c->xbe.info.base,
@@ -236,7 +243,7 @@ bool nc_core_boot(NcCore *c, int disc_fd)
     };
     c->cpu = nc_cpu_create(&cfg, c->kernel.kpcr_va);
     if (!c->cpu) {
-        return boot_failed("The emulated CPU couldn't start.");
+        return boot_failed("Não foi possível iniciar a CPU emulada.");
     }
     nc_mods_bind(&c->vm, c->cpu, &c->xbe.info);
 
@@ -246,7 +253,7 @@ bool nc_core_boot(NcCore *c, int disc_fd)
     }
     g_boot = nc_kernel_boot_thread(&c->kernel, c->cpu, c->xbe.info.entry, stack);
     if (!g_boot) {
-        return boot_failed("The emulated CPU couldn't start.");
+        return boot_failed("Não foi possível iniciar a CPU emulada.");
     }
     nc_log("hakuX-native-frontier", "stage S1 entry %08x, stack %08x-%08x, fs %08x",
            c->xbe.info.entry, g_boot->stack_limit, g_boot->stack_base, c->kernel.kpcr_va);
@@ -260,7 +267,7 @@ bool nc_core_boot(NcCore *c, int disc_fd)
         const char *err = nc_state_load(g_loadstate);
         if (err) {
             char why[384];
-            snprintf(why, sizeof(why), "The savestate couldn't be loaded: %s.", err);
+            snprintf(why, sizeof(why), "Não foi possível carregar o estado salvo: %s.", err);
             nc_hle_set_fatal(NC_FATAL_STATE, why);
             return false;
         }

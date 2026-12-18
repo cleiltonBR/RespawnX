@@ -251,15 +251,15 @@ const char *nc_state_write(const char *path, const NcStateInfo *info, const NcSt
     if (!body || !tab) {
         free(body);
         free(tab);
-        return "out of memory";
+        return "sem memória suficiente";
     }
     const char *err = NULL;
     for (unsigned i = 0; i < nsecs && !err; i++) {
         if (!secs[i].save(&body[i])) {
-            snprintf(why, sizeof(why), "the %s state could not be saved", secs[i].name);
+            snprintf(why, sizeof(why), "não foi possível salvar o estado de %s", secs[i].name);
             err = why;
         } else if (body[i].fail) {
-            snprintf(why, sizeof(why), "out of memory saving the %s state", secs[i].name);
+            snprintf(why, sizeof(why), "sem memória suficiente ao salvar o estado de %s", secs[i].name);
             err = why;
         }
     }
@@ -280,7 +280,7 @@ const char *nc_state_write(const char *path, const NcStateInfo *info, const NcSt
         }
         nc_buf_put(&head, tab, (size_t)nsecs * sizeof(SecEntry));
         if (head.fail) {
-            err = "out of memory";
+            err = "sem memória suficiente";
         }
     }
     if (!err) {
@@ -296,7 +296,7 @@ const char *nc_state_write(const char *path, const NcStateInfo *info, const NcSt
             ok = close(fd) == 0 && ok;
         }
         if (!ok || rename(tmp, path) != 0) {
-            snprintf(why, sizeof(why), "can't write %s: %s", path, strerror(errno));
+            snprintf(why, sizeof(why), "não foi possível gravar o estado: %s", strerror(errno));
             err = why;
             unlink(tmp);
         }
@@ -365,12 +365,12 @@ const char *nc_state_read_section(const char *path, uint32_t tag, bool (*fn)(NcR
     size_t len = 0;
     const uint8_t *p = map_file(path, &len);
     if (!p) {
-        return "can't read the state";
+        return "não foi possível ler o estado";
     }
     NcRd r = {p, len, 0, false};
     NcStateInfo info;
     uint32_t n = 0;
-    const char *err = read_head(&r, &info, &n) ? NULL : "not a state";
+    const char *err = read_head(&r, &info, &n) ? NULL : "este arquivo não é um estado salvo";
     const SecEntry *tab = err ? NULL : nc_rd_ptr(&r, (size_t)n * sizeof(SecEntry));
     bool found = false;
     for (uint32_t i = 0; tab && !err && i < n; i++) {
@@ -379,12 +379,12 @@ const char *nc_state_read_section(const char *path, uint32_t tag, bool (*fn)(NcR
         }
         found = true;
         if (tab[i].off > len || tab[i].len > len - tab[i].off) {
-            err = "cut short";
+            err = "o estado está incompleto";
             break;
         }
         NcRd sr = {p + tab[i].off, (size_t)tab[i].len, 0, false};
         if (!fn(&sr, tab[i].version, ctx)) {
-            err = "the section can't be read";
+            err = "uma parte do estado não pôde ser lida";
         }
     }
     munmap((void *)p, len);
@@ -409,7 +409,7 @@ static const char *read_state(const char *path, NcStateInfo *info, const NcState
     size_t len = 0;
     const uint8_t *p = map_file(path, &len);
     if (!p) {
-        snprintf(why, sizeof(why), "can't read %s", path);
+        snprintf(why, sizeof(why), "não foi possível ler o estado");
         return why;
     }
     NcRd r = {p, len, 0, false};
@@ -417,11 +417,11 @@ static const char *read_state(const char *path, NcStateInfo *info, const NcState
     const char *err = NULL;
     g_fail[0] = 0;
     if (!read_head(&r, info, &n)) {
-        err = "not a state this core can read (its container changed)";
+        err = "este estado não pode ser lido por esta versão (o formato mudou)";
     }
     const SecEntry *tab = err ? NULL : nc_rd_ptr(&r, (size_t)n * sizeof(SecEntry));
     if (!err && !tab) {
-        err = "the state is cut short";
+        err = "o estado está incompleto";
     }
     /* every section checked before any is restored */
     for (uint32_t i = 0; !err && i < n; i++) {
@@ -430,21 +430,21 @@ static const char *read_state(const char *path, NcStateInfo *info, const NcState
             s = secs[k].tag == tab[i].tag ? &secs[k] : NULL;
         }
         if (!s) {
-            snprintf(why, sizeof(why), "the state has a section this core doesn't know (%.4s)",
+            snprintf(why, sizeof(why), "o estado tem uma parte que esta versão não conhece (%.4s)",
                      (const char *)&tab[i].tag);
             err = why;
         } else if (tab[i].version > s->version) {
-            snprintf(why, sizeof(why), "made by a newer core (%s): its %s state is version %u, this core "
-                     "reads up to %u", info->core_version, s->name, tab[i].version, s->version);
+            snprintf(why, sizeof(why), "feito por uma versão mais nova (%s): o estado de %s é a versão %u; "
+                     "esta versão lê até a %u", info->core_version, s->name, tab[i].version, s->version);
             err = why;
         } else if (tab[i].version < s->min) {
-            snprintf(why, sizeof(why), "made by an older core (%s): its %s state is version %u, this "
-                     "core reads %u and up", info->core_version, s->name, tab[i].version, s->min);
+            snprintf(why, sizeof(why), "feito por uma versão mais antiga (%s): o estado de %s é a versão %u; "
+                     "esta versão lê da %u em diante", info->core_version, s->name, tab[i].version, s->min);
             err = why;
         } else if (tab[i].off > len || tab[i].len > len - tab[i].off) {
-            err = "the state is cut short";
+            err = "o estado está incompleto";
         } else if ((uint32_t)crc32(0, p + tab[i].off, (uInt)tab[i].len) != tab[i].crc) {
-            snprintf(why, sizeof(why), "the state's %s section is damaged", s->name);
+            snprintf(why, sizeof(why), "a parte %s do estado está danificada", s->name);
             err = why;
         }
     }
@@ -456,7 +456,7 @@ static const char *read_state(const char *path, NcStateInfo *info, const NcState
         if (!found && secs[k].optional) {
             nc_log("hakuX-native-state", "the state has no %s section (older than it): loaded without", secs[k].name);
         } else if (!found) {
-            snprintf(why, sizeof(why), "the state has no %s section", secs[k].name);
+            snprintf(why, sizeof(why), "o estado não tem a parte %s", secs[k].name);
             err = why;
         }
     }
@@ -477,7 +477,7 @@ static const char *read_state(const char *path, NcStateInfo *info, const NcState
                 if (g_fail[0]) {
                     snprintf(why, sizeof(why), "%s", g_fail);
                 } else {
-                    snprintf(why, sizeof(why), "the %s state could not be restored", secs[k].name);
+                    snprintf(why, sizeof(why), "não foi possível restaurar o estado de %s", secs[k].name);
                 }
                 err = why;
             }

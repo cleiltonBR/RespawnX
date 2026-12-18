@@ -31,6 +31,10 @@ typedef struct NcXbe {
  * disk partition ("\Device\Harddisk0\Partition2\xboxdash.xbe": the host
  * file, kept open for XeLoadSection). */
 bool nc_xbe_load(NcVm *vm, const NcDisc *disc, const char *path, const NcKernel *k, NcXbe *out);
+/* Why the last nc_xbe_load failed, in PT-BR for the activity's dialog
+ * (not found, can't open/read, invalid, unsupported, no memory), or ""
+ * when it did not fail. Valid until the next nc_xbe_load. */
+const char *nc_xbe_load_error(void);
 /* len bytes at off of the booted XBE's host file (fd, nc_xbe_load's), the
  * mods' patches of it over them ([$u\...]: a title update's). */
 bool nc_xbe_host_read(int fd, uint64_t off, void *buf, size_t len);
