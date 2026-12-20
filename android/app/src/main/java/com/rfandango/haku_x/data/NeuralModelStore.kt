@@ -216,6 +216,9 @@ object NeuralModelStore {
     val prefs = AppPrefs(context)
     listOf("modelo.onnx", "modelo-bundle.zip", "nvngx_dlssnr.dll")
       .forEach { File(dir(context), it).delete() }
+    // Derived QNN context cache goes too: it was compiled from the
+    // imported model and must not outlive its removal.
+    File(context.filesDir, "neural/qnn-context").deleteRecursively()
     prefs.neuralModelPath = ""
     prefs.neuralModelInfo = ""
     prefs.neuralDllPath = ""

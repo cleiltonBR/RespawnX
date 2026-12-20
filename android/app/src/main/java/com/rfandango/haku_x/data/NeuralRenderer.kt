@@ -31,6 +31,26 @@ import kotlin.math.max
 import kotlin.math.sqrt
 
 /**
+ * Per-stage cost of one correction, logged so the next device log decides
+ * where the milliseconds go instead of guessing: pre (capture bitmap ->
+ * input tensors), inference (session.run), post (output -> overlay
+ * bitmap). Capture and composition are measured by the overlay.
+ */
+data class NeuralStageTimes(
+  val preMs: Double = 0.0,
+  val inferenceMs: Double = 0.0,
+  val postMs: Double = 0.0,
+) {
+  operator fun plus(other: NeuralStageTimes) = NeuralStageTimes(
+    preMs + other.preMs, inferenceMs + other.inferenceMs, postMs + other.postMs,
+  )
+
+  fun label(): String =
+    "pré=${"%.1f".format(preMs)} inferência=${"%.1f".format(inferenceMs)} " +
+      "pós=${"%.1f".format(postMs)}"
+}
+
+/**
  * Neural rendering prototype (DLSS-5-style relighting, bring your own model).
  *
  * Embedded free models live in NeuralEmbedded.kt; this file holds the
@@ -427,6 +447,28 @@ object NeuralMath {
     val sorted = values.sorted()
     return sorted[sorted.size / 2]
   }
+
+  /**
+   * QNN context-cache file name: keyed by model hash + grid + mode, so a
+   * replaced model or a different grid/mode never reuses a stale context.
+   */
+  fun contextCacheName(modelSha256: String, gridWidth: Int, hybrid: Boolean): String =
+    "${modelSha256.take(16)}-g$gridWidth-${if (hybrid) "hibrido" else "estrito"}.ctx.onnx"
+
+  /** Node counts per provider from an ORT profiling JSON text. */
+  fun partitionCounts(profilingText: String): Pair<Int, Int> =
+    Regex("QNNExecutionProvider").findAll(profilingText).count() to
+      Regex("CPUExecutionProvider").findAll(profilingText).count()
+
+  /**
+   * Honest hybrid backend label from measured node counts: QNN claiming
+   * zero nodes is CPU, never "hybrid".
+   */
+  fun hybridBackendLabel(qnnNodes: Int, cpuNodes: Int): String = when {
+    qnnNodes > 0 && cpuNodes > 0 -> "Híbrido NPU+CPU · nós QNN $qnnNodes / CPU $cpuNodes"
+    qnnNodes > 0 -> "NPU · nós QNN $qnnNodes / CPU 0"
+    else -> "CPU (sem NPU)"
+  }
 }
 
 /** One loaded model + session. Not thread-safe: one executor owns it. */
@@ -438,15 +480,29 @@ class NeuralEngine private constructor(
   private val inputType: OnnxJavaType,
   private val outputName: String,
   private val auxInputs: List<Pair<NeuralMath.AuxSpec, OnnxJavaType>>,
+  private val modelBytes: Long = 0,
 ) : NeuralProcessor {
   private val session: OrtSession get() = loaded.session
-  override val backend: String get() = loaded.backend
+
+  /**
+   * Starts as the loader's label ("Híbrido NPU+CPU"); after the first
+   * run it carries the measured node counts from profiling, or becomes
+   * "CPU (sem NPU)" when QNN claimed zero nodes.
+   */
+  override var backend: String = loaded.backend
+    private set
+  private var partitionMeasured = false
   override val label: String = "Importado (.onnx)"
   override val auxLabel: String
     get() = if (auxInputs.isEmpty()) ""
       else "auxiliares: " + auxInputs.joinToString(", ") { it.first.label }
 
-  data class FrameResult(val bitmap: Bitmap, val inferenceMs: Double, val backend: String)
+  data class FrameResult(
+    val bitmap: Bitmap,
+    val inferenceMs: Double,
+    val backend: String,
+    val stages: NeuralStageTimes = NeuralStageTimes(),
+  )
 
   override fun run(source: Bitmap): FrameResult {
     val started = SystemClock.elapsedRealtimeNanos()
@@ -490,6 +546,8 @@ class NeuralEngine private constructor(
       else longArrayOf(1, contract.inChannels.toLong(), h.toLong(), w.toLong())
     val enhanced: FloatArray
     val tensors = mutableListOf<OnnxTensor>()
+    var inferenceMs = 0.0
+    var preMs = 0.0
     try {
       val feeds = mutableMapOf<String, OnnxTensor>()
       feeds[inputName] = createTensor(input, shape, inputType).also { tensors += it }
@@ -502,7 +560,10 @@ class NeuralEngine private constructor(
           FloatBuffer.wrap(values), spec.shape.toLongArray(), type,
         ).also { tensors += it }
       }
+      val inferenceStarted = SystemClock.elapsedRealtimeNanos()
+      preMs = (inferenceStarted - started) / 1_000_000.0
       session.run(feeds).use { result ->
+        inferenceMs = (SystemClock.elapsedRealtimeNanos() - inferenceStarted) / 1_000_000.0
         val outTensor = result.get(outputName).orElse(null) as? OnnxTensor
           ?: result.get(0) as? OnnxTensor
           ?: throw IllegalStateException("A saída do modelo não é um tensor.")
@@ -547,7 +608,44 @@ class NeuralEngine private constructor(
     }
     val bitmap = Bitmap.createBitmap(outPixels, w, h, Bitmap.Config.ARGB_8888)
     val ms = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0
-    return FrameResult(bitmap, ms, backend)
+    measurePartitionOnce(bitmap)
+    return FrameResult(
+      bitmap, ms, backend,
+      NeuralStageTimes(preMs, inferenceMs, ms - preMs - inferenceMs),
+    )
+  }
+
+  /**
+   * After the first hybrid run, reads node counts from profiling and
+   * names the backend honestly. QNN claiming zero nodes on a large
+   * model keeps the named refusal instead of seconds-per-correction CPU.
+   */
+  private fun measurePartitionOnce(resultBitmap: Bitmap) {
+    if (partitionMeasured || !loaded.hybrid) return
+    partitionMeasured = true
+    val path = runCatching { session.endProfiling() }.getOrNull()
+    val (qnn, cpu) = if (path == null) 0 to 0 else runCatching {
+      val file = File(path)
+      val counts = NeuralMath.partitionCounts(file.readText())
+      runCatching { file.delete() }
+      counts
+    }.getOrDefault(0 to 0)
+    if (qnn + cpu == 0) {
+      // Profiling gave no counts: say so instead of claiming measured.
+      backend = "Híbrido NPU+CPU (contagem de nós indisponível)"
+      Log.w(TAG, "NEURAL particao sem contagem do profiling")
+      return
+    }
+    backend = NeuralMath.hybridBackendLabel(qnn, cpu)
+    Log.i(TAG, "NEURAL particao medida backend=$backend")
+    if (qnn == 0 && modelBytes > 64L * 1024 * 1024) {
+      resultBitmap.recycle()
+      throw NeuralUnavailable(
+        "O modelo importado é grande (${modelBytes / (1024 * 1024)} MB) e a NPU não " +
+          "aceitou nenhum nó dele, nem no modo híbrido NPU+CPU — na CPU ele levaria " +
+          "segundos por correção. Use um modelo embutido ou um .onnx menor."
+      )
+    }
   }
 
   /** Tensor in the dtype the graph declared, from float values. */
@@ -692,20 +790,24 @@ class NeuralEngine private constructor(
     }
 
     /**
-     * Loads [model], preferring the Hexagon NPU (QNN HTP, CPU fallback
-     * disabled so a silent CPU partition can never masquerade as NPU).
-     * Falls back to a plain CPU session, named as such in [backend].
+     * Loads [model] hybrid: QNN partitions on the Hexagon NPU, nodes the
+     * HTP refuses on CPU, named "Híbrido NPU+CPU" with measured counts.
+     * If finalization still fails the loader falls back to a plain CPU
+     * session and the caller refuses large models by name.
      */
     fun load(
       context: android.content.Context,
       model: File,
       cacheDir: File,
       profiling: Boolean = false,
-      gridWidth: Int = 384,
+      gridWidth: Int = 320,
     ): NeuralEngine {
       val env = OrtEnvironment.getEnvironment()
       val loaded = try {
-        NeuralSessionLoader.load(context, model, cacheDir, profiling)
+        NeuralSessionLoader.load(
+          context, model, cacheDir, profiling, hybrid = true, gridWidth,
+          allowCpuFallback = model.length() <= 64L * 1024 * 1024,
+        )
       } catch (error: Throwable) {
         Log.e(TAG, "NEURAL falha ao abrir o modelo importado: ${error.message}", error)
         throw IllegalStateException(
@@ -723,7 +825,7 @@ class NeuralEngine private constructor(
         )
         return NeuralEngine(
           env, loaded, parsed.contract, parsed.inputName, parsed.inputType,
-          parsed.outputName, parsed.auxInputs,
+          parsed.outputName, parsed.auxInputs, model.length(),
         )
       } catch (error: Throwable) {
         loaded.close()
@@ -733,7 +835,7 @@ class NeuralEngine private constructor(
 
     /** Contract check without keeping a session (import validation). */
     fun probe(context: android.content.Context, model: File, cacheDir: File): NeuralMath.Contract {
-      val engine = load(context, model, cacheDir)
+      val engine = load(context, model, cacheDir, gridWidth = AppPrefs(context).neuralGridWidth)
       try {
         return engine.contract
       } finally {
@@ -762,10 +864,12 @@ object NeuralBenchmark {
       }
       frame.setPixels(pixels, 0, w, 0, 0, w, h)
       val times = mutableListOf<Double>()
+      var lastStages = NeuralStageTimes()
       // Same feeder as the game path (auxiliary inputs included). A model
       // that takes seconds per correction is measured once, not six times.
       for (index in 0 until 6) {
         val result = processor.run(frame)
+        lastStages = result.stages
         result.bitmap.recycle()
         if (index > 0) {
           times += result.inferenceMs // first run is warmup/compile
@@ -775,19 +879,28 @@ object NeuralBenchmark {
       frame.recycle()
       val median = NeuralMath.median(times)
       var partition = ""
-      processor.endProfiling()?.let { path ->
-        runCatching {
-          val text = File(path).readText()
-          val qnn = Regex("QNNExecutionProvider").findAll(text).count()
-          val cpu = Regex("CPUExecutionProvider").findAll(text).count()
-          if (qnn + cpu > 0) partition = " \u00b7 n\u00f3s QNN $qnn / CPU $cpu"
+      // Hybrid imported sessions already consumed profiling after the
+      // first run and carry the counts in the backend label; embedded
+      // sessions report them here.
+      if (!processor.backend.contains("nós QNN")) {
+        processor.endProfiling()?.let { path ->
+          runCatching {
+            val file = File(path)
+            val (qnn, cpu) = NeuralMath.partitionCounts(file.readText())
+            runCatching { file.delete() }
+            if (qnn + cpu > 0) partition = " \u00b7 n\u00f3s QNN $qnn / CPU $cpu"
+          }
         }
       }
       val verdict = if (median > 80.0) " \u00b7 lento demais para jogar" else ""
       val aux = if (processor.auxLabel.isBlank()) "" else " \u00b7 ${processor.auxLabel}"
       val status = "Benchmark ${processor.label}: ${"%.1f".format(median)} ms/quadro \u00b7 " +
         "${processor.backend} \u00b7 grade ${w}px$aux$partition$verdict"
-      Log.i("HakuXNeural", "NEURAL $status tempos=${times.joinToString { "%.1f".format(it) }}")
+      Log.i(
+        "HakuXNeural",
+        "NEURAL $status tempos=${times.joinToString { "%.1f".format(it) }} " +
+          "estágios(ms) ${lastStages.label()}",
+      )
       return Outcome(status, median, processor.backend)
     } finally {
       processor.close()
@@ -819,6 +932,7 @@ class NeuralOverlay(
   private var completions = 0
   private var windowStart = 0L
   private var lastStatusAt = 0L
+  @Volatile private var lastComposeMs = 0.0
 
   /** Live intensity from the quick menu: only the blend alpha changes. */
   fun setIntensity(percent: Int) {
@@ -901,6 +1015,7 @@ class NeuralOverlay(
     }
     val gridH = max(64, (gridWidth.toFloat() * surf.height / surf.width).toInt() / 2 * 2)
     val frame = Bitmap.createBitmap(gridWidth, gridH, Bitmap.Config.ARGB_8888)
+    val captureStarted = SystemClock.elapsedRealtimeNanos()
     try {
       PixelCopy.request(surf, frame, { result ->
         if (!running) {
@@ -912,7 +1027,8 @@ class NeuralOverlay(
           handler.postDelayed({ capture() }, 100)
           return@request
         }
-        runCatching { executor.execute { infer(frame) } }.onFailure { frame.recycle() }
+        val captureMs = (SystemClock.elapsedRealtimeNanos() - captureStarted) / 1_000_000.0
+        runCatching { executor.execute { infer(frame, captureMs) } }.onFailure { frame.recycle() }
       }, handler)
     } catch (error: IllegalArgumentException) {
       frame.recycle()
@@ -920,7 +1036,7 @@ class NeuralOverlay(
     }
   }
 
-  private fun infer(frame: Bitmap) {
+  private fun infer(frame: Bitmap, captureMs: Double = 0.0) {
     val eng = engine ?: run { frame.recycle(); return }
     try {
       val captureMean = sampledMean(frame)
@@ -928,10 +1044,15 @@ class NeuralOverlay(
       frame.recycle()
       // Feedback check: capture is the game surface only, so its mean
       // must track the raw game, never the corrected overlay mean.
+      // Stage times ride along so the next log shows where ms go:
+      // capture (PixelCopy), pre/inference/post (processor), compose
+      // (previous overlay swap on the UI thread).
       Log.i(
         TAG,
         "NEURAL medias captura=${"%.3f".format(captureMean)} " +
-          "overlay=${"%.3f".format(sampledMean(result.bitmap))}",
+          "overlay=${"%.3f".format(sampledMean(result.bitmap))} " +
+          "estágios(ms) captura=${"%.1f".format(captureMs)} ${result.stages.label()} " +
+          "composição=${"%.1f".format(lastComposeMs)} total=${"%.1f".format(result.inferenceMs)}",
       )
       times.addLast(result.inferenceMs)
       while (times.size > 30) times.removeFirst()
@@ -974,6 +1095,7 @@ class NeuralOverlay(
           result.bitmap.recycle()
           return@post
         }
+        val composeStarted = SystemClock.elapsedRealtimeNanos()
         val old = shown
         shown = result.bitmap
         view?.apply {
@@ -981,6 +1103,7 @@ class NeuralOverlay(
           visibility = View.VISIBLE
         }
         old?.recycle()
+        lastComposeMs = (SystemClock.elapsedRealtimeNanos() - composeStarted) / 1_000_000.0
         val delay = if (performanceMode) 33L else 16L
         handler.postDelayed({ capture() }, delay)
       }

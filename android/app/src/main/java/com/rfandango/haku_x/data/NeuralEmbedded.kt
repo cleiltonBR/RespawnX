@@ -112,7 +112,7 @@ object NeuralEmbedded {
     return target
   }
 
-  private fun sha256(file: File): String {
+  fun sha256(file: File): String {
     val digest = MessageDigest.getInstance("SHA-256")
     file.inputStream().use { stream ->
       val buffer = ByteArray(256 * 1024)
@@ -251,7 +251,28 @@ object LutMath {
   }
 }
 
-/** Shared ORT session loading: QNN HTP first, named CPU fallback. */
+/**
+ * Shared ORT session loading: QNN HTP first, named CPU fallback.
+ *
+ * Two modes. Embedded models are small graphs the HTP accepts whole, so
+ * they load strict (`session.disable_cpu_ep_fallback=1`): a silent CPU
+ * partition can never masquerade as NPU. Imported models load hybrid:
+ * CPU fallback stays enabled, so nodes the HTP refuses (device log
+ * 2026-12-20: 426 Reshape/Cast/Tile of rank 5/6 around the transformer
+ * Einsums, backendValidateOpConfig 3110) run on CPU while the QNN
+ * partitions run on the NPU, named "Híbrido NPU+CPU" with node counts
+ * read from profiling after the first run. If graph finalization still
+ * fails, session creation throws and the caller keeps the named PT-BR
+ * refusal for large models.
+ *
+ * QNN context cache (`ep.context_enable` + `ep.context_file_path`,
+ * embed mode): the first session compiles the graph (~104 s measured
+ * for the 284 MB imported graph) and dumps a context model under
+ * filesDir/neural/qnn-context, keyed by model SHA-256 + grid + mode;
+ * later sessions load the context directly. Any cache failure deletes
+ * the partial context and retries without it — the cache can only
+ * speed loading, never break it.
+ */
 object NeuralSessionLoader {
   private const val TAG = "HakuXNeural"
 
@@ -259,6 +280,7 @@ object NeuralSessionLoader {
     val session: OrtSession,
     val options: OrtSession.SessionOptions,
     val backend: String,
+    val hybrid: Boolean = false,
   ) {
     fun close() {
       runCatching { session.close() }
@@ -304,13 +326,26 @@ object NeuralSessionLoader {
     model: File,
     cacheDir: File,
     profiling: Boolean = false,
+    hybrid: Boolean = false,
+    gridWidth: Int = 320,
+    allowCpuFallback: Boolean = true,
   ): Loaded {
     prepareQnn(context)
     val env = OrtEnvironment.getEnvironment()
-    val qnnError: String
-    try {
+    // Hybrid sessions always profile: node counts (QNN vs CPU) come from
+    // the first run's profiling, so the backend label is measured, and a
+    // session where QNN claimed zero nodes is named CPU, never hybrid.
+    val profile = profiling || hybrid
+    val contextFile = runCatching { contextCacheFile(context, model, gridWidth, hybrid) }
+      .onFailure { Log.w(TAG, "NEURAL cache de contexto indisponivel: ${it.message}") }
+      .getOrNull()
+
+    fun attempt(modelFile: File, generateContextTo: File?): Loaded {
+      val started = SystemClock.elapsedRealtime()
       val options = OrtSession.SessionOptions()
-      options.setIntraOpNumThreads(1)
+      // Hybrid CPU nodes (Reshape/Cast/Tile between partitions) benefit
+      // from threads; strict embedded graphs are single-partition NPU.
+      options.setIntraOpNumThreads(if (hybrid) 4 else 1)
       options.setInterOpNumThreads(1)
       // Verbose ORT log on the QNN attempt: the EP logs whether the
       // backend failed to start or which nodes it refused. The short
@@ -318,32 +353,149 @@ object NeuralSessionLoader {
       runCatching {
         options.setSessionLogLevel(OrtLoggingLevel.ORT_LOGGING_LEVEL_VERBOSE)
       }
-      options.addConfigEntry("session.disable_cpu_ep_fallback", "1")
-      if (profiling) {
-        runCatching { options.enableProfiling(File(cacheDir, "neural-profile").absolutePath) }
+      if (!hybrid) {
+        options.addConfigEntry("session.disable_cpu_ep_fallback", "1")
       }
-      options.addQnn(
-        mapOf(
-          "backend_path" to "libQnnHtp.so",
-          "enable_htp_fp16_precision" to "1",
-          "htp_performance_mode" to "burst",
-        )
+      if (generateContextTo != null) {
+        options.addConfigEntry("ep.context_enable", "1")
+        options.addConfigEntry("ep.context_file_path", generateContextTo.absolutePath)
+        options.addConfigEntry("ep.context_embed_mode", "1")
+      }
+      if (profile) {
+        runCatching {
+          options.enableProfiling(
+            File(cacheDir, "neural-profile-${SystemClock.elapsedRealtimeNanos()}").absolutePath
+          )
+        }
+      }
+      val qnnOptions = mutableMapOf(
+        "backend_path" to "libQnnHtp.so",
+        "enable_htp_fp16_precision" to "1",
+        "htp_performance_mode" to "burst",
       )
-      val session = env.createSession(model.absolutePath, options)
-      Log.i(TAG, "NEURAL sessao criada backend=NPU modelo=${model.name}")
-      return Loaded(session, options, "NPU")
-    } catch (error: Throwable) {
-      qnnError = error.message ?: error.javaClass.simpleName
-      Log.w(TAG, "NEURAL QNN indisponivel modelo=${model.name} erro completo: $qnnError")
+      if (hybrid) {
+        // Documented ORT QNN option: 0 default, 1 faster preparation /
+        // less optimal graph, 2/3 longer preparation. The imported
+        // graph took ~104 s to finalize; mode 1 is the safe documented
+        // value that cuts preparation and may change the finalize
+        // verdict. Embedded sessions keep the default.
+        qnnOptions["htp_graph_finalization_optimization_mode"] = "1"
+      }
+      val session = try {
+        options.addQnn(qnnOptions)
+        env.createSession(modelFile.absolutePath, options)
+      } catch (error: Throwable) {
+        runCatching { options.close() }
+        throw error
+      }
+      val backend = if (hybrid) "Híbrido NPU+CPU" else "NPU"
+      Log.i(
+        TAG,
+        "NEURAL sessao criada backend=$backend modelo=${model.name} " +
+          "arquivo=${modelFile.name} cacheContexto=${when {
+            modelFile == contextFile -> "hit"
+            generateContextTo != null -> "gerando"
+            else -> "sem"
+          }} criacaoMs=${SystemClock.elapsedRealtime() - started}",
+      )
+      return Loaded(session, options, backend, hybrid)
+    }
+
+    var qnnError = ""
+    // 1) Cached context, when a previous session already compiled it.
+    if (contextFile != null && contextFile.isFile && contextFile.length() > 0) {
+      try {
+        return attempt(contextFile, null)
+      } catch (error: Throwable) {
+        qnnError = error.message ?: error.javaClass.simpleName
+        Log.w(TAG, "NEURAL cache de contexto recusado, apagando: $qnnError")
+        runCatching { contextFile.delete() }
+      }
+    }
+    // 2) Original model, generating the context cache for next time.
+    if (contextFile != null) {
+      try {
+        val loaded = attempt(model, contextFile)
+        Log.i(
+          TAG,
+          "NEURAL cache de contexto ${if (contextFile.isFile) "gravado ${contextFile.length()} bytes" else "nao gravado"}",
+        )
+        // Keep the newest few contexts (embedded pair + imported);
+        // replaced models must not leave model-sized contexts forever.
+        runCatching {
+          contextFile.parentFile?.listFiles { f -> f.name.endsWith(".ctx.onnx") }
+            ?.sortedByDescending { it.lastModified() }
+            ?.drop(6)
+            ?.forEach { it.delete() }
+        }
+        return loaded
+      } catch (error: Throwable) {
+        qnnError = error.message ?: error.javaClass.simpleName
+        Log.w(TAG, "NEURAL QNN com cache falhou modelo=${model.name}: $qnnError")
+        runCatching { contextFile.delete() }
+      }
+    }
+    // 3) Original model without cache, only when the failure plausibly
+    // came from the cache itself: retrying a graph-finalization failure
+    // would pay the ~104 s compile twice per opening for the same verdict.
+    val cacheSuspect = contextFile == null ||
+      listOf("context", "cache", "ep.context").any { qnnError.lowercase().contains(it) }
+    if (cacheSuspect) {
+      try {
+        return attempt(model, null)
+      } catch (error: Throwable) {
+        qnnError = error.message ?: error.javaClass.simpleName
+        Log.w(TAG, "NEURAL QNN indisponivel modelo=${model.name} erro completo: $qnnError")
+      }
+    }
+    if (!allowCpuFallback) {
+      // Large imported graph: creating the plain-CPU session just to
+      // refuse it would pay the full CPU load (and its memory) first.
+      throw NeuralUnavailable(
+        "O modelo importado é grande (${model.length() / (1024 * 1024)} MB) e " +
+          "a NPU não aceitou o grafo, nem no modo híbrido NPU+CPU — na CPU ele " +
+          "levaria segundos por correção. Use um modelo embutido ou um .onnx menor."
+      )
     }
     val options = OrtSession.SessionOptions()
     options.setIntraOpNumThreads(4)
-    if (profiling) {
-      runCatching { options.enableProfiling(File(cacheDir, "neural-profile").absolutePath) }
+    if (profile) {
+      runCatching {
+        options.enableProfiling(
+          File(cacheDir, "neural-profile-${SystemClock.elapsedRealtimeNanos()}").absolutePath
+        )
+      }
     }
     val session = env.createSession(model.absolutePath, options)
     Log.i(TAG, "NEURAL sessao criada backend=CPU modelo=${model.name} (QNN: $qnnError)")
-    return Loaded(session, options, "CPU (sem NPU)")
+    return Loaded(session, options, "CPU (sem NPU)", hybrid)
+  }
+
+  /**
+   * Context-cache file for [model]: filesDir/neural/qnn-context, named by
+   * model SHA-256 + grid + mode, so replacing the model (or changing
+   * grid/mode) invalidates by construction. The hash is memoised in a
+   * sidecar keyed by size+mtime so a 284 MB model is not rehashed on
+   * every session.
+   */
+  private fun contextCacheFile(
+    context: Context,
+    model: File,
+    gridWidth: Int,
+    hybrid: Boolean,
+  ): File {
+    val dir = File(context.filesDir, "neural/qnn-context").apply { mkdirs() }
+    val memo = File(dir, "hash-${model.name}-${model.absolutePath.hashCode()}.txt")
+    val stamp = "${model.length()}|${model.lastModified()}"
+    val memoText = runCatching { memo.readText() }.getOrNull()
+    val hash = if (memoText != null && memoText.startsWith("$stamp|")) {
+      memoText.substringAfterLast('|').trim()
+    } else {
+      NeuralEmbedded.sha256(model).also { computed ->
+        runCatching { memo.writeText("$stamp|$computed") }
+      }
+    }
+    return File(dir, NeuralMath.contextCacheName(hash, gridWidth, hybrid))
   }
 }
 
@@ -377,9 +529,15 @@ private fun rgbFloatsToBitmap(rgb: FloatArray, w: Int, h: Int): Bitmap {
 }
 
 /** LUTwithBGrid light/colour processor (embedded, Apache-2.0). */
-class LutProcessor(context: Context, cacheDir: File, profiling: Boolean = false) : NeuralProcessor {
+class LutProcessor(
+  context: Context,
+  cacheDir: File,
+  profiling: Boolean = false,
+  gridWidth: Int = 320,
+) : NeuralProcessor {
   private val loaded = NeuralSessionLoader.load(
-    context, NeuralEmbedded.materialize(context, NeuralEmbedded.LUT_ASSET), cacheDir, profiling,
+    context, NeuralEmbedded.materialize(context, NeuralEmbedded.LUT_ASSET), cacheDir,
+    profiling, hybrid = false, gridWidth,
   )
   override val backend: String get() = loaded.backend
   override val label: String = "Luz e cor (embutido)"
@@ -392,8 +550,10 @@ class LutProcessor(context: Context, cacheDir: File, profiling: Boolean = false)
     val started = SystemClock.elapsedRealtimeNanos()
     val env = OrtEnvironment.getEnvironment()
     val input = bitmapToNchw(source, 256, 256)
+    val preMs = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0
     var lut: FloatArray? = null
     var grid: FloatArray? = null
+    val inferenceStarted = SystemClock.elapsedRealtimeNanos()
     OnnxTensor.createTensor(env, input, longArrayOf(1, 3, 256, 256)).use { tensor ->
       loaded.session.run(mapOf("input" to tensor)).use { result ->
         for (entry in result) {
@@ -409,6 +569,7 @@ class LutProcessor(context: Context, cacheDir: File, profiling: Boolean = false)
         }
       }
     }
+    val inferenceMs = (SystemClock.elapsedRealtimeNanos() - inferenceStarted) / 1_000_000.0
     val rawLut = lut ?: throw IllegalStateException("Modelo de luz/cor sem saída lut.")
     val rawGrid = grid ?: throw IllegalStateException("Modelo de luz/cor sem saída grid.")
     val pixels = IntArray(source.width * source.height)
@@ -442,7 +603,10 @@ class LutProcessor(context: Context, cacheDir: File, profiling: Boolean = false)
     val enhanced = LutMath.apply(pixels, smoothLut, curves)
     val bitmap = rgbFloatsToBitmap(enhanced, source.width, source.height)
     val ms = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0
-    return NeuralEngine.FrameResult(bitmap, ms, backend)
+    return NeuralEngine.FrameResult(
+      bitmap, ms, backend,
+      NeuralStageTimes(preMs, inferenceMs, ms - preMs - inferenceMs),
+    )
   }
 
   private fun ema(previous: FloatArray?, next: FloatArray, alpha: Float): FloatArray {
@@ -466,7 +630,7 @@ class DetailProcessor(
   private val size = NeuralEmbedded.detailSize(gridWidth)
   private val loaded = NeuralSessionLoader.load(
     context, NeuralEmbedded.materialize(context, NeuralEmbedded.detailAsset(gridWidth)),
-    cacheDir, profiling,
+    cacheDir, profiling, hybrid = false, gridWidth,
   )
   override val backend: String get() = loaded.backend
   override val label: String = "Detalhe (embutido)"
@@ -476,30 +640,55 @@ class DetailProcessor(
     val (w, h) = size
     val env = OrtEnvironment.getEnvironment()
     val input = bitmapToNchw(source, w, h)
+    val preMs = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0
     val outW = w * 4
     val outH = h * 4
-    val rgb = FloatArray(outW * outH * 3)
+    // The overlay is composed at 2x the detail bucket (640px at grid
+    // 320, 768px above) and the GPU (ImageView FIT_XY) does the final
+    // scale to the screen. Converting the full 4x output pixel by pixel
+    // in Kotlin was the post-stage waste the 297 ms device measurement
+    // pointed at; a 2x2 box average with absolute buffer reads cuts
+    // that work 4x and skips the 4x planar copy, while keeping detail
+    // above grid resolution (returning grid size would discard the
+    // reconstruction this model exists for).
+    val targetW = w * 2
+    val targetH = h * 2
+    val pixels = IntArray(targetW * targetH)
+    val inferenceStarted = SystemClock.elapsedRealtimeNanos()
+    var inferenceMs = 0.0
     OnnxTensor.createTensor(env, input, longArrayOf(1, 3, h.toLong(), w.toLong())).use { tensor ->
       loaded.session.run(mapOf("input" to tensor)).use { result ->
+        inferenceMs = (SystemClock.elapsedRealtimeNanos() - inferenceStarted) / 1_000_000.0
         val outTensor = result.get(0) as? OnnxTensor
           ?: throw IllegalStateException("A saída do modelo de detalhe não é um tensor.")
         val buffer = outTensor.floatBuffer
-        val planar = FloatArray(buffer.remaining())
-        buffer.rewind()
-        buffer.get(planar)
-        if (planar.size != rgb.size) {
-          throw IllegalStateException("Saída de detalhe inesperada: ${planar.size} valores.")
+        if (buffer.remaining() != outW * outH * 3) {
+          throw IllegalStateException("Saída de detalhe inesperada: ${buffer.remaining()} valores.")
         }
-        for (i in 0 until outW * outH) {
-          rgb[i * 3] = planar[i]
-          rgb[i * 3 + 1] = planar[outW * outH + i]
-          rgb[i * 3 + 2] = planar[2 * outW * outH + i]
+        val plane = outW * outH
+        for (y in 0 until targetH) {
+          val row0 = (2 * y) * outW
+          val row1 = row0 + outW
+          for (x in 0 until targetW) {
+            val i0 = row0 + 2 * x
+            val i1 = row1 + 2 * x
+            fun channel(c: Int): Int {
+              val base = c * plane
+              val avg = (buffer.get(base + i0) + buffer.get(base + i0 + 1) +
+                buffer.get(base + i1) + buffer.get(base + i1 + 1)) * 0.25f
+              return (avg * 255f).toInt().coerceIn(0, 255)
+            }
+            pixels[y * targetW + x] = Color.rgb(channel(0), channel(1), channel(2))
+          }
         }
       }
     }
-    val bitmap = rgbFloatsToBitmap(rgb, outW, outH)
+    val bitmap = Bitmap.createBitmap(pixels, targetW, targetH, Bitmap.Config.ARGB_8888)
     val ms = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0
-    return NeuralEngine.FrameResult(bitmap, ms, backend)
+    return NeuralEngine.FrameResult(
+      bitmap, ms, backend,
+      NeuralStageTimes(preMs, inferenceMs, ms - preMs - inferenceMs),
+    )
   }
 
   override fun endProfiling(): String? =
@@ -515,7 +704,7 @@ class CombinedProcessor(
   gridWidth: Int,
   profiling: Boolean = false,
 ) : NeuralProcessor {
-  private val lut = LutProcessor(context, cacheDir, profiling)
+  private val lut = LutProcessor(context, cacheDir, profiling, gridWidth)
   private val detail = DetailProcessor(context, cacheDir, gridWidth, profiling)
   override val backend: String
     get() = if (lut.backend == detail.backend) lut.backend
@@ -528,7 +717,7 @@ class CombinedProcessor(
     try {
       val result = detail.run(lit.bitmap)
       val ms = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0
-      return NeuralEngine.FrameResult(result.bitmap, ms, backend)
+      return NeuralEngine.FrameResult(result.bitmap, ms, backend, lit.stages + result.stages)
     } finally {
       lit.bitmap.recycle()
     }
@@ -566,7 +755,7 @@ object NeuralProcessors {
       return processor
     }
     return when (choice) {
-      NeuralModelChoice.LUZ_COR -> LutProcessor(context, cacheDir, profiling)
+      NeuralModelChoice.LUZ_COR -> LutProcessor(context, cacheDir, profiling, gridWidth)
       NeuralModelChoice.DETALHE ->
         requireNpu(DetailProcessor(context, cacheDir, gridWidth, profiling))
       NeuralModelChoice.COMBINADO ->
@@ -578,16 +767,19 @@ object NeuralProcessors {
           prefs.neuralModelPath.isNotBlank() && model.isFile &&
             model.extension.equals("onnx", true) -> {
             val engine = NeuralEngine.load(context, model, cacheDir, profiling, gridWidth)
-            // A large imported graph on CPU takes seconds per correction
-            // (284 MB measured on device): refuse it by name instead of
-            // dragging the game until the hard ceiling reacts. Small
-            // imported models may still fall back, named in the status.
-            if (engine.backend.contains("CPU") && model.length() > 64L * 1024 * 1024) {
+            // Hybrid load: QNN partitions on NPU, refused nodes on CPU.
+            // Only a plain-CPU session (finalization failed even hybrid)
+            // refuses a large graph by name — seconds per correction on
+            // CPU (284 MB measured on device). "Híbrido NPU+CPU" contains
+            // "CPU", so the check is on the plain-CPU label prefix; the
+            // zero-QNN-node case is refused after the first run, when
+            // profiling proves it. Small models may fall back, named.
+            if (engine.backend.startsWith("CPU") && model.length() > 64L * 1024 * 1024) {
               engine.close()
               throw NeuralUnavailable(
                 "O modelo importado é grande (${model.length() / (1024 * 1024)} MB) e " +
-                  "precisa da NPU, que não respondeu neste aparelho — na CPU ele levaria " +
-                  "segundos por correção. Use um modelo embutido ou um .onnx menor."
+                  "a NPU não aceitou o grafo, nem no modo híbrido NPU+CPU — na CPU ele " +
+                  "levaria segundos por correção. Use um modelo embutido ou um .onnx menor."
               )
             }
             engine

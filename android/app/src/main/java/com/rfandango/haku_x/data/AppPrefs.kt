@@ -328,10 +328,15 @@ class AppPrefs(context: Context) {
     get() = sp.getInt(KEY_NEURAL_INTENSITY, 50).coerceIn(0, 100)
     set(value) = sp.edit { putInt(KEY_NEURAL_INTENSITY, value.coerceIn(0, 100)) }
 
-  /** Neural grid width: 320, 384, 512 or 640 (height follows the picture). */
+  /**
+   * Neural grid width: 320, 384, 512 or 640 (height follows the picture).
+   * Default 320: at 640 the embedded Combined measured 297.6 ms/frame on
+   * device, mostly per-pixel CPU work the detail bucket does not need;
+   * the user can still raise it.
+   */
   var neuralGridWidth: Int
-    get() = sp.getInt(KEY_NEURAL_GRID, 384).takeIf { it in NEURAL_GRIDS } ?: 384
-    set(value) = sp.edit { putInt(KEY_NEURAL_GRID, value.takeIf { it in NEURAL_GRIDS } ?: 384) }
+    get() = sp.getInt(KEY_NEURAL_GRID, 320).takeIf { it in NEURAL_GRIDS } ?: 320
+    set(value) = sp.edit { putInt(KEY_NEURAL_GRID, value.takeIf { it in NEURAL_GRIDS } ?: 320) }
 
   /** true: correct at half rate (performance); false: every capture (quality). */
   var neuralPerformanceMode: Boolean

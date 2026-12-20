@@ -316,4 +316,40 @@ class NeuralMathTest {
     assertEquals(0.0, NeuralMath.median(emptyList()), 0.0)
     assertEquals(3.0, NeuralMath.median(listOf(5.0, 1.0, 3.0)), 0.0)
   }
+
+  @Test
+  fun cacheContextoInvalidaPorHashGradeEModo() {
+    val base = NeuralMath.contextCacheName("abcdef0123456789ffff", 320, hybrid = true)
+    assertEquals("abcdef0123456789-g320-hibrido.ctx.onnx", base)
+    // Modelo trocado, grade ou modo diferentes nunca reusam o contexto.
+    assertTrue(base != NeuralMath.contextCacheName("00000123456789abcdef", 320, hybrid = true))
+    assertTrue(base != NeuralMath.contextCacheName("abcdef0123456789ffff", 640, hybrid = true))
+    assertTrue(base != NeuralMath.contextCacheName("abcdef0123456789ffff", 320, hybrid = false))
+  }
+
+  @Test
+  fun rotuloHibridoHonestoPorContagemDeNos() {
+    assertEquals(
+      "Híbrido NPU+CPU · nós QNN 143 / CPU 426",
+      NeuralMath.hybridBackendLabel(143, 426),
+    )
+    assertEquals("NPU · nós QNN 71 / CPU 0", NeuralMath.hybridBackendLabel(71, 0))
+    // QNN sem nenhum nó nunca se chama híbrido.
+    assertEquals("CPU (sem NPU)", NeuralMath.hybridBackendLabel(0, 11271))
+    val (qnn, cpu) = NeuralMath.partitionCounts(
+      """[{"provider":"QNNExecutionProvider"},{"provider":"CPUExecutionProvider"},
+          {"provider":"CPUExecutionProvider"}]""",
+    )
+    assertEquals(1, qnn)
+    assertEquals(2, cpu)
+  }
+
+  @Test
+  fun estagiosSomamERotulam() {
+    val total = NeuralStageTimes(1.0, 20.0, 3.0) + NeuralStageTimes(2.0, 30.0, 4.0)
+    assertEquals(3.0, total.preMs, 0.0)
+    assertEquals(50.0, total.inferenceMs, 0.0)
+    assertEquals(7.0, total.postMs, 0.0)
+    assertTrue(total.label().contains("inferência=50.0"))
+  }
 }
