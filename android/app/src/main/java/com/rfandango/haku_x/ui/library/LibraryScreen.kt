@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -37,12 +38,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -183,24 +181,18 @@ fun LibraryScreen(
 
   Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0)) { padding ->
     Column(Modifier.padding(padding).fillMaxSize()) {
-      Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+      // No top icon row (approved 2026-12-20): wifi/refresh/home are gone,
+      // pull-to-refresh stays, and the dashboard moved onto the banner's
+      // sphere. Only an available-update notice still takes this space,
+      // and only while one exists.
+      if (update != null) Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Spacer(Modifier.weight(1f))
-        if (!screenLandscape) {
-          IconButton(onClick = { if (state.dashboard) onDashboard() else dashboardAsk = true }) {
-            Icon(Icons.Filled.Home, contentDescription = stringResource(R.string.library_dashboard))
-          }
-        }
-        if (update != null) IconButton(onClick = { updateDialog = true }) {
+        IconButton(onClick = { updateDialog = true }) {
           Icon(painterResource(R.drawable.ic_update), contentDescription = stringResource(R.string.update_available_icon), tint = MaterialTheme.colorScheme.primary)
         }
-        // the folders listed again, as a pull does (a controller can't pull)
-        IconButton(onClick = vm::refresh) {
-          Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.library_refresh))
-        }
-        Icon(Icons.Filled.Wifi, contentDescription = null, tint = Color(0xFF9AA5B1), modifier = Modifier.padding(horizontal = 6.dp))
       }
       // The pull's indicator follows the refresh (under the loading dialog):
       // it only goes once isRefreshing has been true.
@@ -229,6 +221,7 @@ fun LibraryScreen(
             coverScale = coverScale,
             bannerStatic = prefs.bannerStatic,
             landscape = screenLandscape,
+            onDashboard = { if (state.dashboard) onDashboard() else dashboardAsk = true },
             favoriteKeys = favoriteKeys,
             onToggleFavorite = { game ->
               val key = gameKeyFor(game)
@@ -292,6 +285,7 @@ private fun HomeLibrary(
   coverScale: Float,
   bannerStatic: Boolean,
   landscape: Boolean,
+  onDashboard: () -> Unit,
   favoriteKeys: Set<String>,
   onToggleFavorite: (Game) -> Unit,
   onLaunch: (Game) -> Unit,
@@ -321,10 +315,10 @@ private fun HomeLibrary(
 
   Column(Modifier.fillMaxSize()) {
     // Fixed banner: it never scrolls away; only the library grid below moves.
-    RespawnBanner(landscape, bannerStatic)
+    RespawnBanner(landscape, bannerStatic, onDashboard)
     LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 16.dp)) {
     item(key = "library-label") {
-      Text("BIBLIOTECA", Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+      Text("BIBLIOTECA", Modifier.padding(start = 16.dp, top = 10.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
     }
     val columns = if (landscape) 4 else 3
     items(games.chunked(columns), key = { row -> row.first().uri.toString() }) { row ->
@@ -392,10 +386,10 @@ private fun HomeLibrary(
  * still image when the user picks the static banner. The YouTube icon and
  * @emulatudo drawn in the art are clickable (transparent touch area). */
 @Composable
-private fun RespawnBanner(landscape: Boolean, static: Boolean) {
+private fun RespawnBanner(landscape: Boolean, static: Boolean, onDashboard: () -> Unit) {
   val context = LocalContext.current
   Box(
-    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 4.dp),
     contentAlignment = Alignment.Center,
   ) {
     Box(
@@ -422,6 +416,24 @@ private fun RespawnBanner(landscape: Boolean, static: Boolean) {
           }
           .semantics { contentDescription = "Abrir o canal @emulatudo no YouTube" },
       )
+      // The dashboard button: the metallic sphere at the banner's top-right
+      // corner, aligned with the RespawnX name (approved preview v2). Same
+      // action the old home icon had; comfortable 60 dp touch area.
+      Box(
+        Modifier.align(Alignment.TopEnd)
+          .padding(top = 2.dp, end = 4.dp)
+          .size(60.dp)
+          .clip(RoundedCornerShape(30.dp))
+          .clickable { onDashboard() }
+          .semantics { contentDescription = "Dashboard do Xbox clássico" },
+        contentAlignment = Alignment.Center,
+      ) {
+        Image(
+          painterResource(R.drawable.dashboard_sphere),
+          contentDescription = null,
+          modifier = Modifier.size(48.dp),
+        )
+      }
     }
   }
 }
