@@ -209,7 +209,7 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
   if (detailsGame == null) {
   Column(
     modifier = Modifier.fillMaxSize()
-      .background(Brush.verticalGradient(listOf(Color(0xFF0A140D), Color(0xFF050806), Color(0xFF050806))))
+      .background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.background)))
       .padding(horizontal = 12.dp, vertical = 8.dp),
     verticalArrangement = Arrangement.spacedBy(9.dp),
   ) {
@@ -305,7 +305,7 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
             onClick = { selectedGenre = genre },
             label = { Text("$glyph  $genre", style = MaterialTheme.typography.labelSmall) },
             colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-              selectedContainerColor = HakuXGreen, selectedLabelColor = Color(0xFF061006),
+              selectedContainerColor = HakuXGreen, selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
               containerColor = colors.surfaceContainerLow, labelColor = colors.onSurface,
             ),
             border = FilterChipDefaults.filterChipBorder(enabled = true, selected = selectedGenre == genre, borderColor = colors.outlineVariant, selectedBorderColor = HakuXGreen),
@@ -315,7 +315,7 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
           modifier = Modifier.height(38.dp), selected = favoritesOnly,
           onClick = { favoritesOnly = !favoritesOnly },
           label = { Text("♥  Favoritos", style = MaterialTheme.typography.labelSmall) },
-          colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(selectedContainerColor = Color(0xFF18321D), selectedLabelColor = Color(0xFFFF5252), containerColor = colors.surfaceContainerLow, labelColor = colors.onSurface),
+          colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primaryContainer, selectedLabelColor = Color(0xFFFF5252), containerColor = colors.surfaceContainerLow, labelColor = colors.onSurface),
           border = FilterChipDefaults.filterChipBorder(enabled = true, selected = favoritesOnly, borderColor = colors.outlineVariant, selectedBorderColor = HakuXGreen),
         )
         FilterChip(
@@ -323,7 +323,7 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
           onClick = { alphabetical = !alphabetical },
           label = { Text("☷  ${if (alphabetical) "A–Z" else "Ordem"}", style = MaterialTheme.typography.labelSmall) },
           colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-            selectedContainerColor = HakuXGreen, selectedLabelColor = Color(0xFF061006),
+            selectedContainerColor = HakuXGreen, selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
             containerColor = colors.surfaceContainerLow, labelColor = colors.onSurface,
           ),
           border = FilterChipDefaults.filterChipBorder(enabled = true, selected = alphabetical, borderColor = colors.outlineVariant, selectedBorderColor = HakuXGreen),
@@ -638,7 +638,7 @@ fun DownloadsScreen() {
               }
               ArchiveDownload.Status.PAUSED -> {
                 val fraction = if (item.total > 0) (item.done.toFloat() / item.total).coerceIn(0f, 1f) else 0f
-                XboxDownloadProgressBar(fraction = if (item.total > 0L) fraction else null, fillColor = Color(0xFF8FA98F), modifier = Modifier.fillMaxWidth())
+                XboxDownloadProgressBar(fraction = if (item.total > 0L) fraction else null, fillColor = MaterialTheme.colorScheme.secondary, modifier = Modifier.fillMaxWidth())
                 Text(if (item.total > 0L) "Pausado · ${formatBytes(item.done)} / ${formatBytes(item.total)} (${(fraction * 100).toInt()}%)" else "Pausado", style = MaterialTheme.typography.labelSmall)
                 Row {
                   if (item.downloadUrl != null) {

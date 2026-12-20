@@ -23,6 +23,7 @@ import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
 import com.rfandango.haku_x.data.SaveStateStore
+import com.rfandango.haku_x.ui.theme.AppTheme
 import java.text.DateFormat
 import java.util.Date
 
@@ -46,6 +47,8 @@ class SaveStates(
   /** The translucent dialog the slot list opens in (the approved Load state image). */
   private val showSlotsDialog: (AlertDialog.Builder) -> AlertDialog = showDialog,
 ) {
+  private val pal = AppTheme.palette(activity)
+
   private val store = SaveStateStore(activity, gameKey, discUri)
 
   fun state(slot: Int) = store.state(slot)
@@ -66,7 +69,7 @@ class SaveStates(
       background = GradientDrawable().apply {
         setColor(Color.argb(215, 15, 18, 16))
         cornerRadius = dp(18).toFloat()
-        setStroke(dp(1), Color.rgb(48, 112, 58))
+        setStroke(dp(1), pal.outlineInt)
       }
       setPadding(dp(14), dp(12), dp(14), dp(12))
     }
@@ -96,7 +99,7 @@ class SaveStates(
       background = GradientDrawable().apply {
         setColor(Color.TRANSPARENT)
         cornerRadius = dp(16).toFloat()
-        setStroke(dp(1), Color.rgb(120, 130, 120))
+        setStroke(dp(1), pal.outlineInt)
       }
       setPadding(dp(8), dp(4), dp(8), dp(4))
       isClickable = true
@@ -106,7 +109,7 @@ class SaveStates(
     content.addView(titleRow)
     // Blue glow line under the header (the reference menu's blue edge).
     content.addView(View(activity).apply {
-      setBackgroundColor(Color.rgb(61, 123, 255))
+      setBackgroundColor(pal.tertiaryInt)
       alpha = 0.8f
     }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)).apply {
       topMargin = dp(8)
@@ -154,14 +157,14 @@ class SaveStates(
     }
     footer.addView(TextView(activity).apply {
       text = activity.getString(android.R.string.cancel).uppercase()
-      setTextColor(Color.rgb(155, 230, 154))
+      setTextColor(pal.secondaryInt)
       textSize = 14f
       typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
       setPadding(dp(16), dp(8), dp(16), dp(8))
       background = GradientDrawable().apply {
         setColor(Color.TRANSPARENT)
         cornerRadius = dp(12).toFloat()
-        setStroke(dp(1), Color.rgb(82, 176, 67))
+        setStroke(dp(1), pal.primaryInt)
       }
       isClickable = true
       isFocusable = true
@@ -277,14 +280,14 @@ class SaveStates(
         background = GradientDrawable().apply {
           setColor(Color.argb(215, 31, 37, 33))
           cornerRadius = dp(10).toFloat()
-          if (i == selected) setStroke(dp(2), Color.rgb(82, 176, 67))
-          else setStroke(dp(1), Color.rgb(54, 75, 59))
+          if (i == selected) setStroke(dp(2), pal.primaryInt)
+          else setStroke(dp(1), pal.containerInt)
         }
       }
       val image = ImageView(activity).apply {
         layoutParams = LinearLayout.LayoutParams(dp(96), dp(72))
         scaleType = ImageView.ScaleType.CENTER_CROP
-        setBackgroundColor(Color.rgb(18, 22, 19))
+        setBackgroundColor(pal.surfaceInt)
         store.thumb(slot).takeIf { it.exists() }?.let { f ->
           BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 4 })?.let(::setImageBitmap)
         }
@@ -301,7 +304,7 @@ class SaveStates(
         text = SpannableString("$name\n$date").apply {
           setSpan(StyleSpan(Typeface.BOLD), 0, name.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
           setSpan(
-            ForegroundColorSpan(Color.rgb(155, 230, 154)),
+            ForegroundColorSpan(pal.secondaryInt),
             name.length + 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
           )
         }

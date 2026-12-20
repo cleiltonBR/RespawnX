@@ -383,7 +383,7 @@ fun HakuXApp(
             Spacer(Modifier.width(12.dp))
             Column {
               Text("RespawnX", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-              Text("Emulador de Xbox Clássico", style = MaterialTheme.typography.bodySmall, color = Color(0xFF9AA5B1))
+              Text("Emulador de Xbox Clássico", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
           }
           Text("Versão ${BuildConfig.VERSION_NAME}")
@@ -434,7 +434,7 @@ private fun BluishBottomBar(items: List<BottomNavItem>) {
     )
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
       for (item in items) {
-        val color = if (item.selected) HakuXGreen else Color(0xFF9AA5B1)
+        val color = if (item.selected) HakuXGreen else MaterialTheme.colorScheme.onSurfaceVariant
         Column(
           Modifier.weight(1f).clickable { item.onClick() }.padding(vertical = 4.dp),
           horizontalAlignment = Alignment.CenterHorizontally,
@@ -471,7 +471,7 @@ private fun BluishSidebar(
       Spacer(Modifier.width(10.dp))
       Column {
         Text("RespawnX", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White)
-        Text("Emulador de Xbox Clássico", fontSize = 10.sp, color = Color(0xFF9AA5B1))
+        Text("Emulador de Xbox Clássico", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
     }
     Spacer(Modifier.height(16.dp))
@@ -487,7 +487,7 @@ private fun BluishSidebar(
       SidebarItem("Sobre", Icons.Filled.Info, false, onAbout),
     )
     for (item in items) {
-      val color = if (item.selected) HakuXGreen else Color(0xFFC7D0DB)
+      val color = if (item.selected) HakuXGreen else MaterialTheme.colorScheme.onSurface
       Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)
           .background(
@@ -507,7 +507,7 @@ private fun BluishSidebar(
     Text(
       "RespawnX",
       fontSize = 10.sp,
-      color = Color(0xFF7C8AA0),
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
       textAlign = TextAlign.Center,
       modifier = Modifier.fillMaxWidth(),
     )

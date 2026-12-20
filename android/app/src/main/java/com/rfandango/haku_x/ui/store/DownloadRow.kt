@@ -147,10 +147,10 @@ fun DownloadRow(
         )
       } else {
         Box(
-          Modifier.size(40.dp).background(Color(0xFF1E2A3A)),
+          Modifier.size(40.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh),
           contentAlignment = Alignment.Center,
         ) {
-          Icon(Icons.Filled.Download, contentDescription = null, tint = Color(0xFF9AA5B1))
+          Icon(Icons.Filled.Download, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
       }
       Spacer(Modifier.width(10.dp))
@@ -174,7 +174,7 @@ fun DownloadRow(
         XboxDownloadProgressBar(
           fraction = if (active.total > 0L) fraction else null,
           fillColor = when (active.status) {
-            ArchiveDownload.Status.PAUSED -> Color(0xFF8FA98F)
+            ArchiveDownload.Status.PAUSED -> MaterialTheme.colorScheme.secondary
             ArchiveDownload.Status.FAILED -> Color(0xFFE05252)
             else -> HakuXGreen
           },
@@ -182,7 +182,7 @@ fun DownloadRow(
         )
       }
       Spacer(Modifier.width(8.dp))
-      Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Color(0xFF9AA5B1))
+      Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
   }
 }
@@ -207,7 +207,7 @@ fun XboxDownloadProgressBar(
       .fillMaxWidth()
       .height(8.dp)
       .clip(trackShape)
-      .background(Color(0xFF2A3644).copy(alpha = 0.85f)),
+      .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)),
   ) {
     if (fraction != null) {
       val animated by animateFloatAsState(

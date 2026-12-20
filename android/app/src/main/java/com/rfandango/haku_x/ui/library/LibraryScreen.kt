@@ -745,7 +745,7 @@ private fun SeriesXGameCover(
       Text(
         game.title.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "?",
         style = MaterialTheme.typography.displayMedium,
-        color = Color(0xFF9BE69A),
+        color = MaterialTheme.colorScheme.secondary,
       )
     }
   }

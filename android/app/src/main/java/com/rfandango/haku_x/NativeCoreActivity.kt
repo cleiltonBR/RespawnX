@@ -85,6 +85,8 @@ import org.libsdl.app.SDLActivity
  * through SDL3.
  */
 class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+  /** The chosen theme's palette: quick menu, icons, sliders, switches, dialogs. */
+  private val pal by lazy { AppTheme.palette(this) }
   private var discArg = ""
   private var onScreenController: OnScreenController? = null
   private var fpsView: TextView? = null
@@ -137,7 +139,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       }
       fpsView?.let { v ->
         v.text = metrics.joinToString("   |   ")
-        v.setTextColor(Color.rgb(16, 124, 16))
+        v.setTextColor(pal.primaryInt)
       }
       lsfgView?.let { v ->
         val prefs = AppPrefs(this@NativeCoreActivity)
@@ -155,7 +157,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         } else {
           "LSFG: DESATIVADO"
         }
-        v.setTextColor(Color.rgb(16, 124, 16))
+        v.setTextColor(pal.primaryInt)
       }
       nisView?.let { v ->
         val n = nativeGetNisStatus()
@@ -192,13 +194,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         } else {
           v.text = ""
         }
-        v.setTextColor(Color.rgb(16, 124, 16))
+        v.setTextColor(pal.primaryInt)
       }
       texView?.let { v ->
         val t = nativeGetCustomTexStats()
         val count = if (t != null && t.size >= 1) t[0].toInt() else 0
         v.text = getString(R.string.custom_tex_counter, count)
-        v.setTextColor(Color.rgb(16, 124, 16))
+        v.setTextColor(pal.primaryInt)
         /* Transient message: once the count settles (same value on two
          * consecutive polls), show it once for that count. The fixed
          * counter above keeps showing; the toast does not repeat. */
@@ -210,7 +212,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         customTexLastSeen = count
       }
       hitchView?.takeIf { hitchesOn }?.let { v ->
-        v.setTextColor(Color.rgb(16, 124, 16))
+        v.setTextColor(pal.primaryInt)
         val hitches = nativeGetHleHitches()
         if (hitches.isNotEmpty()) {
           v.text = hitches
@@ -641,17 +643,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       dialog.window?.attributes = dialog.window?.attributes?.apply { dimAmount = 0.35f }
     } else {
       dialog.window?.setBackgroundDrawable(GradientDrawable().apply {
-        setColor(Color.rgb(15, 18, 16))
+        setColor(pal.surfaceInt)
         cornerRadius = dp(18).toFloat()
-        setStroke(dp(1), Color.rgb(48, 112, 58))
+        setStroke(dp(1), pal.outlineInt)
       })
     }
     val alertTitleId = resources.getIdentifier("alertTitle", "id", "android")
     if (alertTitleId != 0) dialog.findViewById<TextView>(alertTitleId)?.setTextColor(Color.WHITE)
-    dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(Color.rgb(190, 200, 192))
-    if (!translucent) dialog.listView?.setBackgroundColor(Color.rgb(4, 9, 6))
+    dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(pal.onSurfaceVariantInt)
+    if (!translucent) dialog.listView?.setBackgroundColor(pal.backgroundInt)
     listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL)
-      .forEach { which -> dialog.getButton(which)?.setTextColor(Color.rgb(57, 255, 20)) }
+      .forEach { which -> dialog.getButton(which)?.setTextColor(pal.primaryInt) }
     return dialog
   }
 
@@ -854,7 +856,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     val fps = TextView(this).apply {
       id = View.generateViewId()
       text = "FPS: --"
-      setTextColor(Color.rgb(16, 124, 16))
+      setTextColor(pal.primaryInt)
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
       typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
       letterSpacing = 0.025f
@@ -877,7 +879,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         id = View.generateViewId()
         text = ""
         visibility = View.GONE
-        setTextColor(Color.rgb(16, 124, 16))
+        setTextColor(pal.primaryInt)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
         typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
         letterSpacing = 0.025f
@@ -902,7 +904,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       id = View.generateViewId()
       text = ""
       visibility = View.VISIBLE
-      setTextColor(Color.rgb(16, 124, 16))
+      setTextColor(pal.primaryInt)
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
       typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
       letterSpacing = 0.025f
@@ -926,7 +928,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     val tex = TextView(this).apply {
       id = View.generateViewId()
       text = getString(R.string.custom_tex_counter, 0)
-      setTextColor(Color.rgb(16, 124, 16))
+      setTextColor(pal.primaryInt)
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
       typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
       letterSpacing = 0.025f
@@ -948,7 +950,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     val lsfg = TextView(this).apply {
       id = View.generateViewId()
       text = "LSFG: --"
-      setTextColor(Color.rgb(16, 124, 16))
+      setTextColor(pal.primaryInt)
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
       typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
       letterSpacing = 0.025f
@@ -1029,14 +1031,14 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         dp(if (quickGrid) 12 else 18), dp(if (quickGrid) 10 else 12))
       clipChildren = false
       clipToPadding = false
-      setBackgroundColor(Color.rgb(15, 18, 16))
+      setBackgroundColor(pal.surfaceInt)
     }
     val heading = TextView(this).apply {
       text = title.uppercase(java.util.Locale.getDefault())
       setTextColor(Color.WHITE)
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
       typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-      setTextColor(Color.rgb(183, 255, 176))
+      setTextColor(pal.secondaryInt)
       setPadding(dp(2), dp(4), dp(2), dp(10))
     }
     root.addView(heading)
@@ -1056,10 +1058,10 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         setPadding(dp(if (quickGrid) 2 else 12), dp(if (quickGrid) 4 else 12), dp(if (quickGrid) 2 else 12), dp(if (quickGrid) 4 else 12))
         val active = entry.first.contains("✓") || entry.second.contains("ATIVADO", ignoreCase = true)
         background = GradientDrawable().apply {
-          setColor(if (quickGrid && active) Color.rgb(8, 72, 24) else Color.rgb(10, 20, 13))
+          setColor(if (quickGrid && active) pal.containerInt else pal.surfaceInt)
           cornerRadius = dp(if (quickGrid) 9 else 12).toFloat()
           setStroke(dp(if (quickGrid && active) 2 else 1),
-            if (quickGrid && active) Color.rgb(57, 255, 20) else Color.rgb(48, 112, 58))
+            if (quickGrid && active) pal.primaryInt else pal.outlineInt)
         }
         isFocusable = true
         isClickable = true
@@ -1081,8 +1083,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
               val sy = height / 32f
               canvas.save()
               canvas.scale(sx, sy)
-              val main = if (active) Color.rgb(57, 255, 20) else Color.rgb(238, 245, 240)
-              val accent = if (active) Color.rgb(190, 255, 170) else Color.rgb(130, 190, 145)
+              val main = if (active) pal.primaryInt else pal.onSurfaceInt
+              val accent = if (active) pal.secondaryInt else pal.onSurfaceVariantInt
               line.color = main
               fill.color = main
               when {
@@ -1164,7 +1166,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         addView(TextView(this@NativeCoreActivity).apply {
           text = entry.first
           gravity = if (quickGrid) Gravity.CENTER else Gravity.START
-          setTextColor(if (quickGrid && active) Color.rgb(183, 255, 176) else Color.WHITE)
+          setTextColor(if (quickGrid && active) pal.secondaryInt else Color.WHITE)
           setTextSize(TypedValue.COMPLEX_UNIT_SP, if (quickGrid) 8f else 15f)
           typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
           maxLines = if (quickGrid) 2 else 3
@@ -1173,7 +1175,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         if (entry.second.isNotBlank()) addView(TextView(this@NativeCoreActivity).apply {
           text = entry.second
           gravity = if (quickGrid) Gravity.CENTER else Gravity.START
-          setTextColor(if (quickGrid && active) Color.rgb(57, 255, 20) else Color.rgb(183, 196, 185))
+          setTextColor(if (quickGrid && active) pal.primaryInt else pal.onSurfaceVariantInt)
           setTextSize(TypedValue.COMPLEX_UNIT_SP, if (quickGrid) 7f else 11f)
           maxLines = if (quickGrid) 1 else 5
           ellipsize = android.text.TextUtils.TruncateAt.END
@@ -1218,7 +1220,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     val resume = TextView(this).apply {
       text = "RETOMAR JOGO"
       gravity = Gravity.CENTER
-      setTextColor(Color.rgb(57, 255, 20))
+      setTextColor(pal.primaryInt)
       textSize = 13f
       typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
       setPadding(dp(12), dp(14), dp(12), dp(8))
@@ -1263,9 +1265,9 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       orientation = LinearLayout.VERTICAL
       setPadding(dp(14), dp(8), dp(14), dp(8))
       background = GradientDrawable().apply {
-        setColor(Color.rgb(16, 27, 18))
+        setColor(pal.containerInt)
         cornerRadius = dp(12).toFloat()
-        setStroke(dp(1), Color.rgb(57, 122, 64))
+        setStroke(dp(1), pal.outlineInt)
       }
     }
     val header = LinearLayout(this).apply {
@@ -1274,14 +1276,14 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     }
     val titleView = TextView(this).apply {
       text = title
-      setTextColor(Color.rgb(184, 232, 184))
+      setTextColor(pal.secondaryInt)
       textSize = 14f
       typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
       layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
     }
     val value = TextView(this).apply {
       text = valueLabel(initial.coerceIn(0, max))
-      setTextColor(Color.rgb(155, 230, 154))
+      setTextColor(pal.secondaryInt)
       textSize = 14f
       typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
       gravity = Gravity.END or Gravity.CENTER_VERTICAL
@@ -1312,20 +1314,20 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         val fraction = selected.toFloat() / max.coerceAtLeast(1)
         val thumbX = left + (right - left) * fraction
 
-        trackPaint.color = Color.rgb(35, 59, 43)
+        trackPaint.color = pal.containerInt
         canvas.drawRoundRect(left, centerY - radius, right, centerY + radius, radius, radius, trackPaint)
 
-        activePaint.color = Color.rgb(57, 255, 20)
+        activePaint.color = pal.primaryInt
         canvas.drawRoundRect(left, centerY - radius, thumbX, centerY + radius, radius, radius, activePaint)
 
-        dotPaint.color = Color.rgb(57, 255, 20)
+        dotPaint.color = pal.primaryInt
         val dotRadius = dp(2).toFloat()
         for (index in 0..11) {
           val x = left + (right - left) * index / 11f
           if (x > thumbX + dp(5)) canvas.drawCircle(x, centerY, dotRadius, dotPaint)
         }
 
-        thumbPaint.color = Color.rgb(57, 255, 20)
+        thumbPaint.color = pal.primaryInt
         val thumbWidth = dp(4).toFloat()
         val thumbHeight = dp(26).toFloat()
         canvas.drawRoundRect(
@@ -1366,13 +1368,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     }
     labels.addView(TextView(this).apply {
       text = startLabel
-      setTextColor(Color.rgb(170, 190, 170))
+      setTextColor(pal.onSurfaceVariantInt)
       textSize = 11f
       layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
     })
     labels.addView(TextView(this).apply {
       text = endLabel
-      setTextColor(Color.rgb(170, 190, 170))
+      setTextColor(pal.onSurfaceVariantInt)
       textSize = 11f
       gravity = Gravity.END
     })
@@ -1639,7 +1641,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   /** A thin divider between quick-panel rows (the approved mockup's lines). */
   private fun quickDivider(): View = View(this).apply {
     tag = "divider"
-    setBackgroundColor(Color.rgb(32, 61, 41))
+    setBackgroundColor(pal.containerInt)
   }
 
   /** Adds a row and its divider to a submenu container. */
@@ -1680,11 +1682,11 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       isChecked = checked
       thumbTintList = ColorStateList(
         arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-        intArrayOf(Color.rgb(57, 255, 20), Color.rgb(150, 160, 150)),
+        intArrayOf(pal.primaryInt, pal.onSurfaceVariantInt),
       )
       trackTintList = ColorStateList(
         arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-        intArrayOf(Color.rgb(24, 63, 32), Color.rgb(60, 70, 60)),
+        intArrayOf(pal.containerInt, pal.containerInt),
       )
       layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(12) }
       setOnCheckedChangeListener { _, isChecked -> if (!holder.guard) onChange(isChecked) }
@@ -1717,7 +1719,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     }
     val valueView = TextView(this).apply {
       text = value
-      setTextColor(Color.rgb(155, 230, 154))
+      setTextColor(pal.secondaryInt)
       textSize = 14f
       typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
       gravity = Gravity.CENTER
@@ -1725,7 +1727,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       background = GradientDrawable().apply {
         setColor(Color.TRANSPARENT)
         cornerRadius = dp(14).toFloat()
-        setStroke(dp(1), Color.rgb(82, 176, 67))
+        setStroke(dp(1), pal.primaryInt)
       }
       setPadding(dp(10), dp(4), dp(10), dp(4))
       layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(12) }
@@ -1757,7 +1759,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     row.addView(label)
     row.addView(TextView(this).apply {
       text = "›"
-      setTextColor(Color.rgb(170, 190, 170))
+      setTextColor(pal.onSurfaceVariantInt)
       textSize = 20f
       layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(12) }
     })
@@ -1802,7 +1804,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     }
     val titleView = TextView(this).apply {
       text = title
-      setTextColor(Color.rgb(184, 232, 184))
+      setTextColor(pal.secondaryInt)
       textSize = 14f
       typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
       maxLines = 1
@@ -1811,7 +1813,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     }
     val value = TextView(this).apply {
       text = valueLabel(initial.coerceIn(0, max))
-      setTextColor(Color.rgb(155, 230, 154))
+      setTextColor(pal.secondaryInt)
       textSize = 14f
       typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
       gravity = Gravity.CENTER
@@ -1819,7 +1821,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       background = GradientDrawable().apply {
         setColor(Color.TRANSPARENT)
         cornerRadius = dp(14).toFloat()
-        setStroke(dp(1), Color.rgb(82, 176, 67))
+        setStroke(dp(1), pal.primaryInt)
       }
       setPadding(dp(10), dp(4), dp(10), dp(4))
       layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(12) }
@@ -1851,20 +1853,20 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         val fraction = selected.toFloat() / max.coerceAtLeast(1)
         val thumbX = left + (right - left) * fraction
 
-        trackPaint.color = Color.rgb(35, 59, 43)
+        trackPaint.color = pal.containerInt
         canvas.drawRoundRect(left, centerY - radius, right, centerY + radius, radius, radius, trackPaint)
 
-        activePaint.color = Color.rgb(57, 255, 20)
+        activePaint.color = pal.primaryInt
         canvas.drawRoundRect(left, centerY - radius, thumbX, centerY + radius, radius, radius, activePaint)
 
-        dotPaint.color = Color.rgb(57, 255, 20)
+        dotPaint.color = pal.primaryInt
         val dotRadius = dp(2).toFloat()
         for (index in 0..11) {
           val x = left + (right - left) * index / 11f
           if (x > thumbX + dp(5)) canvas.drawCircle(x, centerY, dotRadius, dotPaint)
         }
 
-        thumbPaint.color = Color.rgb(57, 255, 20)
+        thumbPaint.color = pal.primaryInt
         canvas.drawCircle(thumbX, centerY, dp(9).toFloat(), thumbPaint)
       }
 
@@ -1919,13 +1921,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     }
     labels.addView(TextView(this).apply {
       text = startLabel
-      setTextColor(Color.rgb(170, 190, 170))
+      setTextColor(pal.onSurfaceVariantInt)
       textSize = 11f
       layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
     })
     labels.addView(TextView(this).apply {
       text = endLabel
-      setTextColor(Color.rgb(170, 190, 170))
+      setTextColor(pal.onSurfaceVariantInt)
       textSize = 11f
       gravity = Gravity.END
     })
@@ -1942,11 +1944,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    * green X the Compose XboxSphere draws, so no raster asset is needed.
    */
   internal class XboxSphereView(context: Context) : View(context) {
+    private val pal = AppTheme.palette(context)
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ballPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      color = Color.rgb(46, 125, 50)
+      color = pal.primaryInt
       style = Paint.Style.STROKE
     }
     private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1962,17 +1965,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       val cy = height / 2f
       // Green outer glow.
       glowPaint.shader = RadialGradient(cx, cy, radius * 1.15f,
-        intArrayOf(Color.argb(128, 82, 176, 67), Color.TRANSPARENT),
+        intArrayOf((pal.primaryInt and 0x00FFFFFF) or (128 shl 24), Color.TRANSPARENT),
         floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
       canvas.drawCircle(cx, cy, radius * 1.15f, glowPaint)
       // Silver ball.
       ballPaint.shader = RadialGradient(cx - radius * 0.35f, cy - radius * 0.4f, radius * 1.25f,
-        intArrayOf(Color.rgb(244, 246, 244), Color.rgb(201, 210, 201), Color.rgb(138, 150, 138), Color.rgb(90, 102, 90)),
+        intArrayOf(pal.onSurfaceInt, pal.onSurfaceVariantInt, pal.outlineInt, pal.containerInt),
         floatArrayOf(0f, 0.45f, 0.8f, 1f), Shader.TileMode.CLAMP)
       canvas.drawCircle(cx, cy, radius * 0.92f, ballPaint)
       // Green X: two rounded bars rotated ±45°.
       barPaint.shader = LinearGradient(cx - radius * 0.64f, cy - radius * 0.64f, cx + radius * 0.64f, cy + radius * 0.64f,
-        intArrayOf(Color.rgb(126, 217, 87), Color.rgb(46, 125, 50), Color.rgb(27, 94, 32)),
+        intArrayOf(pal.secondaryInt, pal.primaryInt, pal.tertiaryInt),
         floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
       val barWidth = radius * 0.34f
       val barLength = radius * 1.28f
@@ -2001,7 +2004,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    */
   internal enum class MenuIconKind { CHIP, DIAMOND, GEAR, GEAR_PLUS, INFO, MONITOR, DOWNLOAD, UP_ARROW, CUBE, POWER, LAYERS, SPARKLE, TRASH, CHECK, TEXT_LSFG }
 
-  internal class MenuIconView(context: Context, kind: MenuIconKind, color: Int = Color.rgb(155, 230, 154)) : View(context) {
+  internal class MenuIconView(context: Context, kind: MenuIconKind, color: Int = AppTheme.palette(context).secondaryInt) : View(context) {
     var kind: MenuIconKind = kind
       set(value) { field = value; invalidate() }
 
@@ -2155,16 +2158,16 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       gravity = Gravity.CENTER_VERTICAL
       setPadding(dp(10), dp(9), dp(10), dp(9))
       background = if (selected) GradientDrawable().apply {
-        setColor(Color.rgb(18, 39, 26))
+        setColor(pal.containerInt)
         cornerRadius = dp(12).toFloat()
-        setStroke(dp(1), Color.rgb(82, 176, 67))
+        setStroke(dp(1), pal.primaryInt)
       } else null
       isClickable = true
       isFocusable = true
     }
     // The icon is drawn as a thin light-green stroke (or the LSFG text);
     // exit is red. Single icon + two text lines, one row — no wrap.
-    row.addView(MenuIconView(this, icon, if (destructive) Color.rgb(255, 90, 90) else Color.rgb(155, 230, 154)).apply {
+    row.addView(MenuIconView(this, icon, if (destructive) Color.rgb(255, 90, 90) else pal.secondaryInt).apply {
       layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { rightMargin = dp(8) }
     })
     val texts = LinearLayout(this).apply {
@@ -2173,7 +2176,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     }
     texts.addView(TextView(this).apply {
       text = title
-      setTextColor(if (destructive) Color.rgb(255, 90, 90) else if (selected) Color.rgb(155, 230, 154) else Color.WHITE)
+      setTextColor(if (destructive) Color.rgb(255, 90, 90) else if (selected) pal.secondaryInt else Color.WHITE)
       textSize = 14f
       typeface = Typeface.create("sans-serif-medium", if (selected) Typeface.BOLD else Typeface.NORMAL)
       maxLines = 1
@@ -2181,7 +2184,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     })
     texts.addView(TextView(this).apply {
       text = description
-      setTextColor(Color.rgb(170, 190, 170))
+      setTextColor(pal.onSurfaceVariantInt)
       textSize = 11f
       maxLines = 1
       ellipsize = android.text.TextUtils.TruncateAt.END
@@ -2257,9 +2260,9 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     // transparent instead (see setMenuDimmed).
     val panelBgAlpha = 215
     fun panelBackground() = GradientDrawable().apply {
-      setColor(Color.argb(panelBgAlpha, 15, 18, 16))
+      setColor((pal.surfaceInt and 0x00FFFFFF) or (panelBgAlpha shl 24))
       cornerRadius = dp(18).toFloat()
-      setStroke(dp(1), Color.rgb(48, 112, 58))
+      setStroke(dp(1), pal.outlineInt)
     }
     val leftPanel = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
@@ -2305,7 +2308,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       })
       addView(TextView(this@NativeCoreActivity).apply {
         text = "Menu rápido"
-        setTextColor(Color.rgb(183, 255, 176))
+        setTextColor(pal.secondaryInt)
         textSize = 15f
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         maxLines = 1
@@ -2315,7 +2318,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     leftPanel.addView(leftHeader)
     // Blue glow line under the header (the reference menu's blue edge).
     leftPanel.addView(View(this).apply {
-      setBackgroundColor(Color.rgb(61, 123, 255))
+      setBackgroundColor(pal.tertiaryInt)
       alpha = 0.8f
     }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)).apply {
       topMargin = dp(8)
@@ -2354,7 +2357,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       background = GradientDrawable().apply {
         setColor(Color.TRANSPARENT)
         cornerRadius = dp(16).toFloat()
-        setStroke(dp(1), Color.rgb(120, 130, 120))
+        setStroke(dp(1), pal.outlineInt)
       }
       setPadding(dp(8), dp(4), dp(8), dp(4))
       isClickable = true
@@ -2366,7 +2369,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     rightHeader.addView(rightClose)
     rightPanel.addView(rightHeader)
     rightPanel.addView(View(this).apply {
-      setBackgroundColor(Color.rgb(61, 123, 255))
+      setBackgroundColor(pal.tertiaryInt)
       alpha = 0.8f
     }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)).apply {
       topMargin = dp(8)
@@ -2376,7 +2379,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       overScrollMode = View.OVER_SCROLL_NEVER
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         verticalScrollbarThumbDrawable = GradientDrawable().apply {
-          setColor(Color.rgb(82, 176, 67))
+          setColor(pal.primaryInt)
           cornerRadius = dp(2).toFloat()
         }
       }
@@ -2398,19 +2401,19 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         gravity = Gravity.CENTER
         setPadding(dp(8), dp(4), dp(8), dp(4))
         background = GradientDrawable().apply {
-          if (filled) setColor(Color.rgb(82, 176, 67)) else setColor(Color.TRANSPARENT)
+          if (filled) setColor(pal.primaryInt) else setColor(Color.TRANSPARENT)
           cornerRadius = dp(12).toFloat()
-          if (!filled) setStroke(dp(1), Color.rgb(82, 176, 67))
+          if (!filled) setStroke(dp(1), pal.primaryInt)
         }
         isClickable = true
         isFocusable = true
       }
-      button.addView(MenuIconView(this, kind, if (filled) Color.WHITE else Color.rgb(155, 230, 154)).apply {
+      button.addView(MenuIconView(this, kind, if (filled) Color.WHITE else pal.secondaryInt).apply {
         layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply { rightMargin = dp(6) }
       })
       button.addView(TextView(this).apply {
         text = label
-        setTextColor(if (filled) Color.WHITE else Color.rgb(155, 230, 154))
+        setTextColor(if (filled) Color.WHITE else pal.secondaryInt)
         textSize = 14f
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         maxLines = 1
@@ -2805,13 +2808,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     fun postfxDownloadRows(container: LinearLayout) {
       addQuickRow(container, TextView(this).apply {
         text = "Os shaders do ReShade são baixados automaticamente e instalados no armazenamento do app — não é preciso escolher nenhum arquivo."
-        setTextColor(Color.rgb(184, 232, 184))
+        setTextColor(pal.secondaryInt)
         textSize = 14f
         setPadding(dp(4), dp(6), dp(4), dp(6))
       })
       val statusView = TextView(this).apply {
         text = ReshadeShaders.progressText()
-        setTextColor(Color.rgb(155, 230, 154))
+        setTextColor(pal.secondaryInt)
         textSize = 14f
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         setPadding(dp(4), dp(6), dp(4), dp(6))
@@ -2907,7 +2910,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       })
       addQuickRow(container, TextView(this).apply {
         text = "Cores vivas: Vibrance + Tonemap + Curves + FineSharp — cores vívidas e realistas, sem LUT."
-        setTextColor(Color.rgb(184, 232, 184))
+        setTextColor(pal.secondaryInt)
         textSize = 13f
         setPadding(dp(4), dp(2), dp(4), dp(6))
       })
@@ -2917,7 +2920,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         val file = effect.optString("file")
         addQuickRow(container, TextView(this).apply {
           text = file
-          setTextColor(Color.rgb(155, 230, 154))
+          setTextColor(pal.secondaryInt)
           textSize = 14f
           typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
           setPadding(dp(4), dp(10), dp(4), dp(2))
@@ -2976,7 +2979,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       }
       addQuickRow(container, TextView(this).apply {
         text = "Efeitos ReShade (.fx) compilados pelo runtime. Efeitos de profundidade ficam escondidos até a ligação da profundidade. Os 4 efeitos nativos continuam como alternativa quando nenhum efeito do runtime está ativo."
-        setTextColor(Color.rgb(184, 232, 184))
+        setTextColor(pal.secondaryInt)
         textSize = 13f
         setPadding(dp(4), dp(10), dp(4), dp(6))
       })
@@ -3027,7 +3030,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         }
         addQuickRow(container, TextView(this).apply {
           text = statusText
-          setTextColor(Color.rgb(155, 230, 154))
+          setTextColor(pal.secondaryInt)
           textSize = 14f
           typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
           setPadding(dp(4), dp(6), dp(4), dp(6))
@@ -3238,7 +3241,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       addQuickRow(container, vignetteRow.view)
       addQuickRow(container, TextView(this).apply {
         text = "Efeitos de cor nativos — a alternativa quando o runtime ReShade não está ativo. Os efeitos .fx aparecem acima quando o runtime carrega; toque em “Atualizar lista” para tentar de novo."
-        setTextColor(Color.rgb(184, 232, 184))
+        setTextColor(pal.secondaryInt)
         textSize = 13f
         setPadding(dp(4), dp(10), dp(4), dp(6))
       })

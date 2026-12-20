@@ -2,6 +2,7 @@ package com.rfandango.haku_x.ui.common
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -19,14 +20,14 @@ import androidx.compose.ui.unit.dp
  * (sidebar in landscape, bottom bar in portrait) and by the settings
  * category column.
  */
-val BluishNavBackground = Color(0xE60D1B33)
-val BluishNavBorder = Color(0xFF2E5AAC)
-val BluishNavGlow = Color(0xFF3D7BFF)
-val BluishNavSelectedBackground = Color(0x332E5AAC)
+val BluishNavBackground: Color @Composable get() = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
+val BluishNavBorder: Color @Composable get() = MaterialTheme.colorScheme.outline
+val BluishNavGlow: Color @Composable get() = MaterialTheme.colorScheme.primary
+val BluishNavSelectedBackground: Color @Composable get() = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
 
 /** Xbox green accent used by the redesign (logo, Jogar button, selection). */
-val HakuXGreen = Color(0xFF52B043)
-val HakuXNeon = Color(0xFF9BF00B)
+val HakuXGreen: Color @Composable get() = MaterialTheme.colorScheme.primary
+val HakuXNeon: Color @Composable get() = MaterialTheme.colorScheme.secondary
 
 /**
  * The glowing green X sphere from the HakuX identity: a silver ball with a
@@ -36,13 +37,18 @@ val HakuXNeon = Color(0xFF9BF00B)
  */
 @Composable
 fun XboxSphere(modifier: Modifier = Modifier, size: Dp = 36.dp) {
+  val primary = MaterialTheme.colorScheme.primary
+  val secondary = MaterialTheme.colorScheme.secondary
+  val tertiary = MaterialTheme.colorScheme.tertiary
+  val onSurface = MaterialTheme.colorScheme.onSurface
+  val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
   Canvas(modifier = modifier.size(size)) {
     val radius = size.toPx() / 2f
     val center = Offset(size.toPx() / 2f, size.toPx() / 2f)
     // Green outer glow.
     drawCircle(
       brush = Brush.radialGradient(
-        colors = listOf(Color(0x8052B043), Color.Transparent),
+        colors = listOf(primary.copy(alpha = 0.5f), Color.Transparent),
         center = center,
         radius = radius * 1.15f,
       ),
@@ -53,10 +59,10 @@ fun XboxSphere(modifier: Modifier = Modifier, size: Dp = 36.dp) {
     drawCircle(
       brush = Brush.radialGradient(
         colors = listOf(
-          Color(0xFFF4F6F4),
-          Color(0xFFC9D2C9),
-          Color(0xFF8A968A),
-          Color(0xFF5A665A),
+          onSurface,
+          onSurfaceVariant,
+          onSurfaceVariant.copy(alpha = 0.75f),
+          MaterialTheme.colorScheme.surfaceVariant,
         ),
         center = Offset(center.x - radius * 0.35f, center.y - radius * 0.4f),
         radius = radius * 1.25f,
@@ -68,7 +74,7 @@ fun XboxSphere(modifier: Modifier = Modifier, size: Dp = 36.dp) {
     val barWidth = radius * 0.34f
     val barLength = radius * 1.28f
     val barColor = Brush.linearGradient(
-      colors = listOf(Color(0xFF7ED957), Color(0xFF2E7D32), Color(0xFF1B5E20)),
+      colors = listOf(secondary, primary, tertiary),
       start = Offset(center.x - barLength / 2f, center.y - barLength / 2f),
       end = Offset(center.x + barLength / 2f, center.y + barLength / 2f),
     )
@@ -90,7 +96,7 @@ fun XboxSphere(modifier: Modifier = Modifier, size: Dp = 36.dp) {
     }
     // Thin rim.
     drawCircle(
-      color = Color(0xFF2E7D32),
+      color = primary,
       center = center,
       radius = radius * 0.92f,
       style = Stroke(width = radius * 0.05f),
@@ -105,10 +111,11 @@ fun XboxSphere(modifier: Modifier = Modifier, size: Dp = 36.dp) {
 }
 
 /** Radial green glow (the Earth's glow behind the hero) for a Box background. */
+@Composable
 fun earthGlowBrush(): Brush = Brush.radialGradient(
   colors = listOf(
-    Color(0x3352B043),
-    Color(0x112E5AAC),
+    MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+    MaterialTheme.colorScheme.tertiary.copy(alpha = 0.07f),
     Color.Transparent,
   ),
   radius = 900f,

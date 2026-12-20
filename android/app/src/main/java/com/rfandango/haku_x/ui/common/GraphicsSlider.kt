@@ -34,14 +34,14 @@ fun GraphicsSlider(
   Column(
     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp)
       .clip(RoundedCornerShape(12.dp))
-      .background(Color(0xFF101B12))
-      .border(1.dp, Color(0xFF397A40), RoundedCornerShape(12.dp))
+      .background(MaterialTheme.colorScheme.surfaceContainerLow)
+      .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
       .padding(horizontal = 14.dp, vertical = 8.dp)
       .alpha(if (enabled) 1f else 0.45f),
   ) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween) {
-      Text(title, style = MaterialTheme.typography.labelMedium, color = Color(0xFFB8E8B8))
-      Text(valueLabel, style = MaterialTheme.typography.labelLarge, color = Color(0xFF9BE69A))
+      Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+      Text(valueLabel, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
     }
     Slider(value = value.coerceIn(valueRange), onValueChange = onValueChange, valueRange = valueRange, steps = steps, enabled = enabled)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween) {

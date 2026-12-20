@@ -196,13 +196,13 @@ fun GameSettingsScreen(gameKey: String, title: String, onBack: () -> Unit, onPla
       Column(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)
           .clip(RoundedCornerShape(20.dp))
-          .background(Brush.linearGradient(listOf(Color(0xFF202A21), Color(0xFF101411), Color(0xFF080A08))))
-          .border(1.dp, Color(0xFF344A35), RoundedCornerShape(20.dp))
+          .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.background)))
+          .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
           .padding(20.dp),
       ) {
-        Text("PERFIL POR JOGO  /  RESPAWNX", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8BD889), letterSpacing = 1.1.sp)
+        Text("PERFIL POR JOGO  /  RESPAWNX", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary, letterSpacing = 1.1.sp)
         Text(title, style = MaterialTheme.typography.headlineSmall, color = Color.White, modifier = Modifier.padding(top = 10.dp), maxLines = 2)
-        Text("Configurações individuais deste jogo", style = MaterialTheme.typography.bodySmall, color = Color(0xFFBEC8BE), modifier = Modifier.padding(top = 6.dp))
+        Text("Configurações individuais deste jogo", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
         if (onPlay != null) {
           Button(
             onClick = onPlay,

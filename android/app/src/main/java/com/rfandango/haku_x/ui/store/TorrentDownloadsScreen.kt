@@ -77,18 +77,18 @@ internal fun TorrentDownloadsScreen(onBack: () -> Unit, vm: StoreViewModel) {
   }
 
   Column(
-    modifier = Modifier.fillMaxSize().background(Color(0xFF020503)).padding(12.dp),
+    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(12.dp),
     verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
       Text("Downloads BitTorrent", color = Color.White, style = MaterialTheme.typography.titleLarge)
-      TextButton(onClick = onBack) { Text("Voltar", color = Color(0xFF39FF14)) }
+      TextButton(onClick = onBack) { Text("Voltar", color = MaterialTheme.colorScheme.primary) }
     }
     OutlinedTextField(value = magnet, onValueChange = { magnet = it }, modifier = Modifier.fillMaxWidth(),
       label = { Text("Link magnet") }, placeholder = { Text("magnet:?xt=urn:btih:…") }, singleLine = true)
     Text(
       "Adicione um link magnet ou abra um arquivo .torrent. Este campo aceita apenas links magnet, não endereços de páginas.",
-      color = Color(0xFFB9C5BC),
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
       style = MaterialTheme.typography.labelSmall,
     )
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -111,13 +111,13 @@ internal fun TorrentDownloadsScreen(onBack: () -> Unit, vm: StoreViewModel) {
         Text("Abrir .torrent")
       }
     }
-    Text(message, color = Color(0xFFBFE8C5), style = MaterialTheme.typography.bodySmall)
+    Text(message, color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodySmall)
     Text(
       "Os torrents são baixados no armazenamento privado temporário do aplicativo.",
-      color = Color(0xFF9BA99E),
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
       style = MaterialTheme.typography.labelSmall,
     )
-    if (downloads.isEmpty()) Text("Nenhum torrent na fila.", color = Color(0xFFB9C5BC))
+    if (downloads.isEmpty()) Text("Nenhum torrent na fila.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     else LazyColumn(state = vm.torrentListState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
       items(downloads, key = { it.id }) { item ->
         TorrentDownloadCard(
@@ -145,30 +145,30 @@ private fun TorrentDownloadCard(
     item.state == TorrentDownload.State.WAITING_METADATA &&
     (item.downloadRate > 0 || item.uploadRate > 0)
   ) "Baixando metadados" else torrentStateLabel(item.state)
-  Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF0B120E))) {
+  Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
       Text(item.name, color = Color.White, style = MaterialTheme.typography.titleSmall)
-      Text("$stateLabel · ${formatTorrentBytes(item.done)} / ${if (item.total > 0L) formatTorrentBytes(item.total) else "aguardando tamanho"}", color = Color(0xFFB9C5BC), style = MaterialTheme.typography.labelSmall)
+      Text("$stateLabel · ${formatTorrentBytes(item.done)} / ${if (item.total > 0L) formatTorrentBytes(item.total) else "aguardando tamanho"}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
       if (item.total > 0L) {
         LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
       } else {
         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
       }
-      Text("↓ ${formatTorrentBytes(item.downloadRate.toLong())}/s   ↑ ${formatTorrentBytes(item.uploadRate.toLong())}/s", color = Color(0xFF9BA99E), style = MaterialTheme.typography.labelSmall)
+      Text("↓ ${formatTorrentBytes(item.downloadRate.toLong())}/s   ↑ ${formatTorrentBytes(item.uploadRate.toLong())}/s", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
       if (item.state == TorrentDownload.State.WAITING_METADATA) {
         Text(
           "Peers: ${item.connectedPeers} conectados · ${item.discoveredPeers} encontrados · ${item.seedCount} seeds",
-          color = Color(0xFFB9C5BC),
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
           style = MaterialTheme.typography.labelSmall,
         )
         Text(
           if (item.activeTracker.isBlank()) "Tracker: aguardando primeira resposta" else "Tracker ativo: ${item.activeTracker}",
-          color = Color(0xFF9BA99E),
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
           style = MaterialTheme.typography.labelSmall,
         )
       }
       if (item.libraryImported) {
-        Text("Arquivos selecionados importados para a Biblioteca", color = Color(0xFF39FF14), style = MaterialTheme.typography.labelSmall)
+        Text("Arquivos selecionados importados para a Biblioteca", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
       }
       item.error?.let { Text(it, color = Color(0xFFFFB4AB), style = MaterialTheme.typography.bodySmall) }
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

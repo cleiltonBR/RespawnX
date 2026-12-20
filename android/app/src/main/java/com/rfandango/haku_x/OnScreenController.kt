@@ -153,7 +153,7 @@ class OnScreenController @JvmOverloads constructor(
   var drawGate: ((Long) -> Boolean)? = null
 
   private var listener: ControllerListener? = null
-  private val painter = ControlPainter()
+  private val painter = ControlPainter(com.rfandango.haku_x.ui.theme.AppTheme.palette(context))
   private var layout: OverlayLayout? = null
   private var defaults: OverlayLayout? = null
   private val density = resources.displayMetrics.density

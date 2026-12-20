@@ -17,6 +17,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.rfandango.haku_x.OnScreenController
+import com.rfandango.haku_x.ui.theme.AppTheme
 import com.rfandango.haku_x.overlay.OverlayEditorBar
 
 /**
@@ -51,7 +52,7 @@ fun ControlsEditorScreen(onClose: () -> Unit) {
       FrameLayout(ctx).apply {
         background = GradientDrawable(
           GradientDrawable.Orientation.TL_BR,
-          intArrayOf(0xFF2B3A2E.toInt(), 0xFF141A16.toInt(), 0xFF0A0C0B.toInt()),
+          AppTheme.palette(ctx).let { intArrayOf(it.containerInt, it.surfaceInt, it.backgroundInt) },
         )
         val overlay = OnScreenController(ctx).apply { editing = true }
         controller[0] = overlay

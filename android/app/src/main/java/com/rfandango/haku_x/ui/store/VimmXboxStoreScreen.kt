@@ -116,7 +116,7 @@ internal fun VimmXboxNativeCatalog() {
     verticalArrangement = Arrangement.spacedBy(9.dp),
   ) {
     Text("Vimm's Lair · Xbox Vault", color = Color.White, style = MaterialTheme.typography.titleLarge)
-    Text("Catálogo nativo RespawnX · resultados e capas por jogo", color = Color(0xFFB9C5BC), style = MaterialTheme.typography.labelSmall)
+    Text("Catálogo nativo RespawnX · resultados e capas por jogo", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
       OutlinedTextField(
         value = query,
@@ -131,9 +131,9 @@ internal fun VimmXboxNativeCatalog() {
         Text("Buscar")
       }
     }
-    Text(message, color = Color(0xFFBFE8C5), style = MaterialTheme.typography.bodySmall)
+    Text(message, color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodySmall)
     downloadStatus?.let {
-      Text(it, color = if (downloadFailed) MaterialTheme.colorScheme.error else Color(0xFFBFE8C5), style = MaterialTheme.typography.bodySmall)
+      Text(it, color = if (downloadFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodySmall)
     }
     cloudflareGame?.let { game ->
       Text(
@@ -151,11 +151,11 @@ internal fun VimmXboxNativeCatalog() {
     }
     if (loading) {
       Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(color = Color(0xFF39FF14))
+        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
       }
     } else if (games.isEmpty()) {
       Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-        Text("Os resultados aparecerão aqui em cards, sem abrir o site dentro do aplicativo.", color = Color(0xFFB9C5BC), style = MaterialTheme.typography.bodyMedium)
+        Text("Os resultados aparecerão aqui em cards, sem abrir o site dentro do aplicativo.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
       }
     } else {
       LazyVerticalGrid(
@@ -169,13 +169,13 @@ internal fun VimmXboxNativeCatalog() {
           Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF0B120E)),
-            border = BorderStroke(1.dp, Color(0xFF31543A)),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
           ) {
             Column(modifier = Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
               VimmGameCover(title = game.title, modifier = Modifier.fillMaxWidth().aspectRatio(0.72f))
               Text(game.title, color = Color.White, style = MaterialTheme.typography.titleSmall, minLines = 2, maxLines = 2)
-              Text(game.regions, color = Color(0xFFB9C5BC), style = MaterialTheme.typography.labelSmall, maxLines = 2)
+              Text(game.regions, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 2)
               Button(
                 onClick = { startDownload(game) },
                 enabled = downloadingGameId == null,
@@ -213,7 +213,7 @@ private fun VimmGameCover(title: String, modifier: Modifier = Modifier) {
   AsyncImage(
     model = cover,
     contentDescription = "Capa de $title",
-    modifier = modifier.background(Color(0xFF101A13), RoundedCornerShape(12.dp)),
+    modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(12.dp)),
     contentScale = ContentScale.Fit,
   )
 }

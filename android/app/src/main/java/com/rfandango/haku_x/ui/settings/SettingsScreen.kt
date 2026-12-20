@@ -91,7 +91,9 @@ import com.rfandango.haku_x.ui.common.SubScreen
 import com.rfandango.haku_x.ui.common.SwitchItem
 import com.rfandango.haku_x.ui.common.notify
 import com.rfandango.haku_x.ui.theme.AppTheme
+import com.rfandango.haku_x.ui.theme.RespawnPalettes
 import com.rfandango.haku_x.ui.theme.appInDarkTheme
+import com.rfandango.haku_x.ui.theme.respawnPalette
 import com.rfandango.haku_x.ui.update.UpdateDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -337,11 +339,11 @@ fun SettingsScreen(
             Text(
               label,
               modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                .background(if (selected) Color(0xFF075B19) else Color.Transparent)
-                .border(1.dp, if (selected) Color(0xFF39FF14) else Color.Transparent, RoundedCornerShape(8.dp))
+                .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                .border(1.dp, if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(8.dp))
                 .clickable { selectedSettingsCategory = key }
                 .padding(horizontal = 8.dp, vertical = 12.dp),
-              color = if (selected) Color(0xFFB7FFB0) else Color(0xFFD5DDD6),
+              color = if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface,
               style = MaterialTheme.typography.labelMedium,
             )
           }
@@ -351,8 +353,8 @@ fun SettingsScreen(
         ) {
         Column(
           Modifier.weight(1f).fillMaxSize().padding(start = 8.dp)
-            .clip(RoundedCornerShape(12.dp)).background(Color(0xFF0B100C))
-            .border(1.dp, Color(0xFF284B30), RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
             .verticalScroll(rememberScrollState()).padding(vertical = 6.dp),
         ) {
       if (selectedSettingsCategory == "games") {
@@ -465,7 +467,7 @@ fun SettingsScreen(
       )
       ListItem(
         headlineContent = { Text(stringResource(R.string.settings_theme)) },
-        supportingContent = { Text(stringResource(themeLabel(theme))) },
+        supportingContent = { Text(respawnPalette(theme)?.label ?: stringResource(themeLabel(theme))) },
         modifier = Modifier.clickable { themeDialog = true },
       )
       SwitchItem(
@@ -842,8 +844,8 @@ fun SettingsScreen(
       Column(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
           .clip(RoundedCornerShape(14.dp))
-          .background(Color(0xFF0A1F10))
-          .border(1.dp, Color(0xFF39FF14), RoundedCornerShape(14.dp))
+          .background(MaterialTheme.colorScheme.surfaceContainerLow)
+          .border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
           .clickable {
             runCatching {
               context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Updates.RELEASES_URL)))
@@ -852,7 +854,7 @@ fun SettingsScreen(
           .padding(horizontal = 14.dp, vertical = 12.dp),
       ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-          Icon(Icons.Filled.Download, contentDescription = null, tint = Color(0xFF39FF14))
+          Icon(Icons.Filled.Download, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
           Text(
             "RespawnX-FSR1-LosslessScaling",
             style = MaterialTheme.typography.titleMedium,
@@ -860,23 +862,23 @@ fun SettingsScreen(
             color = Color.White,
             modifier = Modifier.weight(1f).padding(start = 10.dp),
           )
-          Text("↗", style = MaterialTheme.typography.titleMedium, color = Color(0xFF39FF14))
+          Text("↗", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
         }
         Text(
           "Toque para abrir as Releases no GitHub",
           style = MaterialTheme.typography.bodyMedium,
-          color = Color(0xFFBEC8BE),
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.padding(top = 8.dp),
         )
         Box(
           Modifier.fillMaxWidth().padding(vertical = 10.dp).height(1.dp)
-            .background(Color(0xFF284B30)),
+            .background(MaterialTheme.colorScheme.outlineVariant),
         )
         Text(
           "Versão atual: ${Updates.installedVersion(context)}",
           style = MaterialTheme.typography.bodyMedium,
           fontWeight = FontWeight.Bold,
-          color = Color(0xFFB7FFB0),
+          color = MaterialTheme.colorScheme.secondary,
         )
       }
       // Verificar: checks cleiltonBR/hakuX's latest release; a newer one
@@ -901,8 +903,8 @@ fun SettingsScreen(
           }
         },
         enabled = !updateChecking,
-        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF075B19), contentColor = Color.White),
-        border = BorderStroke(1.dp, Color(0xFF39FF14)),
+        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = Color.White),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
         shape = RoundedCornerShape(24.dp),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
       ) {
@@ -1036,7 +1038,7 @@ fun SettingsScreen(
   if (themeDialog) {
     ChoiceDialog(
       title = stringResource(R.string.settings_theme),
-      options = THEMES.map { it to stringResource(themeLabel(it)) },
+      options = THEMES.map { it to (respawnPalette(it)?.label ?: stringResource(themeLabel(it))) },
       current = theme,
       onPick = { AppTheme.set(context, it); themeDialog = false },
       onDismiss = { themeDialog = false },
@@ -1059,7 +1061,8 @@ fun SettingsScreen(
 }
 
 /** The app's themes: the phone's, light, dark. */
-private val THEMES = listOf(AppPrefs.THEME_SYSTEM, AppPrefs.THEME_LIGHT, AppPrefs.THEME_DARK)
+private val THEMES = listOf(AppPrefs.THEME_SYSTEM, AppPrefs.THEME_LIGHT, AppPrefs.THEME_DARK) +
+  RespawnPalettes.map { it.id }
 
 private fun themeLabel(value: String) = when (value) {
   AppPrefs.THEME_LIGHT -> R.string.settings_theme_light

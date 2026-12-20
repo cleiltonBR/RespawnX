@@ -9,6 +9,8 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import com.rfandango.haku_x.ui.theme.DefaultPalette
+import com.rfandango.haku_x.ui.theme.RespawnPalette
 import kotlin.math.hypot
 
 /**
@@ -18,7 +20,7 @@ import kotlin.math.hypot
  * its raised cross, the small black back and start buttons, and the jewel with
  * the green X in the middle.
  */
-class ControlPainter {
+class ControlPainter(private val pal: RespawnPalette = DefaultPalette) {
   private val p = Paint(Paint.ANTI_ALIAS_FLAG)
   private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     textAlign = Paint.Align.CENTER
@@ -30,15 +32,19 @@ class ControlPainter {
 
   private class Jewel(val light: Int, val base: Int, val dark: Int)
 
+  /* The theme's jewels: face buttons in the palette's colours, glossy and
+   * translucent over the game (the control's own opacity still applies). */
+  private fun jewelOf(base: Int) = Jewel(mix(base, 0xFFFFFFFF.toInt(), 0.55f), base, mix(base, 0xFF000000.toInt(), 0.55f))
+
   private val jewels = mapOf(
-    ControlId.A to Jewel(0xFF9BE07F.toInt(), 0xFF3E9F32.toInt(), 0xFF164D12.toInt()),
-    ControlId.B to Jewel(0xFFFF8A7A.toInt(), 0xFFD12A22.toInt(), 0xFF5E0C08.toInt()),
-    ControlId.X to Jewel(0xFF8CC4FF.toInt(), 0xFF1F6FD0.toInt(), 0xFF0A2F66.toInt()),
-    ControlId.Y to Jewel(0xFFFFEE8F.toInt(), 0xFFF2BE12.toInt(), 0xFF7A5A00.toInt()),
-    ControlId.WHITE to Jewel(0xFFFFFFFF.toInt(), 0xFFDADADA.toInt(), 0xFF8A8A8A.toInt()),
-    ControlId.BLACK to Jewel(0xFF6A6A6A.toInt(), 0xFF262626.toInt(), 0xFF000000.toInt()),
+    ControlId.A to jewelOf(pal.primaryInt),
+    ControlId.B to jewelOf(pal.tertiaryInt),
+    ControlId.X to jewelOf(mix(pal.primaryInt, pal.tertiaryInt, 0.5f)),
+    ControlId.Y to jewelOf(mix(pal.secondaryInt, pal.primaryInt, 0.45f)),
+    ControlId.WHITE to jewelOf(pal.onSurfaceInt),
+    ControlId.BLACK to jewelOf(pal.surfaceInt),
   )
-  private val clickJewel = Jewel(0xFF6E6E6E.toInt(), 0xFF2E2E2E.toInt(), 0xFF0C0C0C.toInt())
+  private val clickJewel = jewelOf(pal.containerInt)
 
   /**
    * One control. pressed: held; kx, ky: a stick's deflection (-1..1);
@@ -70,11 +76,11 @@ class ControlPainter {
   private fun socket(c: Canvas, cx: Float, cy: Float, r: Float, fill: Int = 150) {
     p.shader = null
     p.style = Paint.Style.FILL
-    p.color = Color.argb(fill, 10, 10, 10)
+    p.color = withAlpha(pal.backgroundInt, fill)
     c.drawCircle(cx, cy, r, p)
     p.style = Paint.Style.STROKE
     p.strokeWidth = maxOf(2f, r * 0.03f)
-    p.color = Color.argb(80, 255, 255, 255)
+    p.color = withAlpha(pal.primaryInt, 150)
     c.drawCircle(cx, cy, r, p)
   }
 
@@ -125,7 +131,7 @@ class ControlPainter {
     socket(c, s.cx, s.cy, s.radius * 1.15f)
     jewel(c, s.cx, s.cy, s.radius, clickJewel, pressed)
     text.textSize = s.radius * 0.7f
-    text.color = Color.argb(220, 230, 230, 230)
+    text.color = withAlpha(pal.onSurfaceInt, 230)
     c.drawText(s.id.label, s.cx, s.cy + text.textSize * 0.35f, text)
   }
 
@@ -137,18 +143,18 @@ class ControlPainter {
     rect.set(s.cx - hw - r * 0.15f, s.cy - hh - r * 0.15f, s.cx + hw + r * 0.15f, s.cy + hh + r * 0.15f)
     p.shader = null
     p.style = Paint.Style.FILL
-    p.color = Color.argb(150, 10, 10, 10)
+    p.color = withAlpha(pal.backgroundInt, 150)
     c.drawRoundRect(rect, hh + r * 0.15f, hh + r * 0.15f, p)
     p.style = Paint.Style.STROKE
     p.strokeWidth = maxOf(2f, r * 0.04f)
-    p.color = Color.argb(80, 255, 255, 255)
+    p.color = withAlpha(pal.primaryInt, 150)
     c.drawRoundRect(rect, hh + r * 0.15f, hh + r * 0.15f, p)
 
     rect.set(s.cx - hw, s.cy - hh, s.cx + hw, s.cy + hh)
     p.style = Paint.Style.FILL
     shade(LinearGradient(
       0f, rect.top, 0f, rect.bottom,
-      if (pressed) 0xFF2A2A2A.toInt() else 0xFF505050.toInt(), 0xFF0E0E0E.toInt(), Shader.TileMode.CLAMP,
+      if (pressed) pal.surfaceInt else pal.containerInt, pal.backgroundInt, Shader.TileMode.CLAMP,
     ))
     c.drawRoundRect(rect, hh, hh, p)
     rect.set(s.cx - hw * 0.7f, s.cy - hh * 0.85f, s.cx + hw * 0.7f, s.cy - hh * 0.1f)
@@ -161,7 +167,7 @@ class ControlPainter {
 
     text.textSize = r * 0.5f
     text.letterSpacing = 0.08f
-    text.color = if (pressed) Color.argb(200, 170, 170, 170) else Color.argb(230, 225, 225, 225)
+    text.color = if (pressed) withAlpha(pal.onSurfaceVariantInt, 200) else withAlpha(pal.onSurfaceInt, 230)
     c.drawText(s.id.label, s.cx, s.cy + text.textSize * 0.36f, text)
     text.letterSpacing = 0f
   }
@@ -186,21 +192,21 @@ class ControlPainter {
     c.drawCircle(x, y, kr * 1.2f, p)
     shade(LinearGradient(
       0f, y - kr, 0f, y + kr,
-      intArrayOf(0xFF5E5E5E.toInt(), 0xFF323232.toInt(), 0xFF161616.toInt()),
+      intArrayOf(pal.containerInt, pal.surfaceInt, pal.backgroundInt),
       floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP,
     ))
     c.drawCircle(x, y, kr, p)
     val dish = kr * 0.74f
     shade(LinearGradient(
       0f, y - dish, 0f, y + dish,
-      0xFF1C1C1C.toInt(), 0xFF3A3A3A.toInt(), Shader.TileMode.CLAMP,
+      pal.backgroundInt, pal.containerInt, Shader.TileMode.CLAMP,
     ))
     c.drawCircle(x, y, dish, p)
     p.shader = null
     p.style = Paint.Style.STROKE
     p.strokeCap = Paint.Cap.ROUND
     p.strokeWidth = kr * 0.07f
-    p.color = 0xFF121212.toInt()
+    p.color = withAlpha(pal.primaryInt, 190)
     for ((dx, dy) in AXES) {
       c.drawLine(x + dx * kr * 0.2f, y + dy * kr * 0.2f, x + dx * kr * 0.6f, y + dy * kr * 0.6f, p)
     }
@@ -237,7 +243,7 @@ class ControlPainter {
     c.drawPath(path, p)
     c.restore()
     shade(LinearGradient(
-      0f, cy - al, 0f, cy + al, 0xFF575757.toInt(), 0xFF1C1C1C.toInt(), Shader.TileMode.CLAMP,
+      0f, cy - al, 0f, cy + al, pal.containerInt, pal.backgroundInt, Shader.TileMode.CLAMP,
     ))
     c.drawPath(path, p)
 
@@ -278,7 +284,7 @@ class ControlPainter {
     val dish = aw * 0.75f
     p.style = Paint.Style.FILL
     shade(LinearGradient(
-      0f, cy - dish, 0f, cy + dish, 0xFF1A1A1A.toInt(), 0xFF383838.toInt(), Shader.TileMode.CLAMP,
+      0f, cy - dish, 0f, cy + dish, pal.backgroundInt, pal.containerInt, Shader.TileMode.CLAMP,
     ))
     c.drawCircle(cx, cy, dish, p)
     p.shader = null
@@ -303,26 +309,26 @@ class ControlPainter {
     path.addRoundRect(rect, radii, Path.Direction.CW)
     p.shader = null
     p.style = Paint.Style.FILL
-    p.color = Color.argb(150, 10, 10, 10)
+    p.color = withAlpha(pal.backgroundInt, 150)
     c.save()
     c.translate(0f, r * 0.08f)
     c.drawPath(path, p)
     c.restore()
     shade(LinearGradient(
       0f, rect.top, 0f, rect.bottom,
-      if (pressed) 0xFF7A7A7A.toInt() else 0xFF545454.toInt(),
-      if (pressed) 0xFF2E2E2E.toInt() else 0xFF1A1A1A.toInt(),
+      if (pressed) pal.outlineInt else pal.containerInt,
+      if (pressed) pal.surfaceInt else pal.backgroundInt,
       Shader.TileMode.CLAMP,
     ))
     c.drawPath(path, p)
     p.shader = null
     p.style = Paint.Style.STROKE
     p.strokeWidth = maxOf(2f, r * 0.03f)
-    p.color = Color.argb(90, 255, 255, 255)
+    p.color = withAlpha(pal.primaryInt, 160)
     c.drawPath(path, p)
 
     text.textSize = r * 0.8f
-    text.color = Color.argb(225, 235, 235, 235)
+    text.color = withAlpha(pal.onSurfaceInt, 235)
     c.drawText(s.id.label, s.cx, s.cy + text.textSize * 0.35f, text)
   }
 
@@ -333,14 +339,14 @@ class ControlPainter {
     p.style = Paint.Style.FILL
     shade(RadialGradient(
       s.cx - r * 0.3f, s.cy - r * 0.35f, r * 1.4f,
-      intArrayOf(0xFF3E3E3E.toInt(), 0xFF101010.toInt(), 0xFF000000.toInt()),
+      intArrayOf(pal.containerInt, pal.surfaceInt, pal.backgroundInt),
       floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP,
     ))
     c.drawCircle(s.cx, s.cy, r, p)
     val d = r * 0.38f
     shade(LinearGradient(
       s.cx - d, s.cy - d, s.cx + d, s.cy + d,
-      0xFFC6EE7A.toInt(), 0xFF3A8F1C.toInt(), Shader.TileMode.CLAMP,
+      pal.secondaryInt, pal.primaryInt, Shader.TileMode.CLAMP,
     ))
     c.drawCircle(s.cx, s.cy, d, p)
     p.shader = null
@@ -368,6 +374,11 @@ class ControlPainter {
   }
 
   private fun withAlpha(color: Int, alpha: Int) = (color and 0x00FFFFFF) or (alpha shl 24)
+
+  private fun mix(a: Int, b: Int, t: Float): Int {
+    fun ch(shift: Int) = (((a shr shift) and 0xFF) + (((b shr shift) and 0xFF) - ((a shr shift) and 0xFF)) * t).toInt()
+    return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+  }
 
   companion object {
     /** The tint inside the sticks' and the D-pad's outer circle (alpha). */

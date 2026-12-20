@@ -16,6 +16,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.rfandango.haku_x.OnScreenController
 import com.rfandango.haku_x.R
+import com.rfandango.haku_x.ui.theme.AppTheme
 import kotlin.math.roundToInt
 
 /**
@@ -47,8 +48,8 @@ class OverlayEditorBar(
     bar.setPadding(pad * 2, pad, pad, pad)
     bar.background = GradientDrawable().apply {
       cornerRadius = dp(22).toFloat()
-      setColor(Color.argb(225, 24, 24, 24))
-      setStroke(dp(1), Color.argb(70, 255, 255, 255))
+      setColor((AppTheme.palette(context).surfaceInt and 0x00FFFFFF) or (225 shl 24))
+      setStroke(dp(1), (AppTheme.palette(context).primaryInt and 0x00FFFFFF) or (140 shl 24))
     }
     bar.elevation = dp(6).toFloat()
 
@@ -95,7 +96,7 @@ class OverlayEditorBar(
       val r = dp(14).toFloat()
       cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r)
       setColor(Color.argb(200, 24, 24, 24))
-      setStroke(dp(1), Color.argb(70, 255, 255, 255))
+      setStroke(dp(1), (AppTheme.palette(context).primaryInt and 0x00FFFFFF) or (140 shl 24))
     }
     tab.isClickable = true
     tab.setOnClickListener { setFolded(false) }
@@ -138,7 +139,7 @@ class OverlayEditorBar(
 
   private fun action(text: Int, accent: Boolean = false, onClick: () -> Unit) = TextView(context).apply {
     setText(text)
-    setTextColor(if (accent) ACCENT else Color.WHITE)
+    setTextColor(if (accent) AppTheme.palette(context).primaryInt else Color.WHITE)
     setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
     typeface = Typeface.DEFAULT_BOLD
     gravity = Gravity.CENTER
@@ -233,7 +234,6 @@ class OverlayEditorBar(
 
   private companion object {
     const val STEP = 1.1f
-    val ACCENT = 0xFF8BC34A.toInt()
   }
 }
 

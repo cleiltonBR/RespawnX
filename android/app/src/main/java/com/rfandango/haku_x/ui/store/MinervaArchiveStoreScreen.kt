@@ -169,7 +169,7 @@ internal fun MinervaArchiveStoreScreen(onOpenDownloads: () -> Unit, vm: StoreVie
       Text("MiNERVA · Redump Xbox", color = Color.White, style = MaterialTheme.typography.titleSmall)
       Button(onClick = onOpenDownloads) { Text("Downloads") }
     }
-    Text(message, color = Color(0xFFBFE8C5), style = MaterialTheme.typography.labelSmall)
+    Text(message, color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.labelSmall)
     AndroidView(
       modifier = Modifier.fillMaxSize(),
       factory = { ctx ->

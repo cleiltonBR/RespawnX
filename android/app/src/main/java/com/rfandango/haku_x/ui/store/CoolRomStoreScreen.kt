@@ -647,7 +647,7 @@ internal fun CoolRomStoreScreen(onOpenDownloads: () -> Unit = {}, openFavorites:
           )
         },
         colors = FilterChipDefaults.filterChipColors(
-          selectedContainerColor = Color(0xFF18321D),
+          selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
           selectedLabelColor = Color(0xFFFF5252),
           containerColor = colors.surfaceContainerLow,
           labelColor = colors.onSurface,
@@ -670,7 +670,7 @@ internal fun CoolRomStoreScreen(onOpenDownloads: () -> Unit = {}, openFavorites:
           label = { Text(label, style = MaterialTheme.typography.labelSmall) },
           colors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = HakuXGreen,
-            selectedLabelColor = Color(0xFF061006),
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
             containerColor = colors.surfaceContainerLow,
             labelColor = colors.onSurface,
           ),
