@@ -53,6 +53,12 @@ import kotlin.math.sqrt
  * (float32/float16/int64/int32/bool). An auxiliary we cannot feed
  * refuses the model at import, naming the input in PT-BR.
  *
+ * Feeder defaults follow the input contract documented by HexEn
+ * (Wildbiftek, MIT — see assets/neural/NOTICES.txt): gaussian noise
+ * sigma 1 from a fixed seed (stable field, same every frame), masks
+ * off at -1, style 0, tone 1, structure 1, and history duplicating
+ * the current frame duplicated (T0) until reprojected history exists.
+ *
  * Inference runs off the game thread on the Hexagon NPU through ONNX
  * Runtime's QNN execution provider, with an explicit CPU fallback that is
  * always named in the status/log — never silent. The result is composited
@@ -114,8 +120,7 @@ object NeuralMath {
   enum class AuxKind(val label: String) {
     NOISE("ruído"),
     HISTORY("histórico"),
-    MASK_ONES("máscara cheia"),
-    MASK_ZEROS("máscara vazia"),
+    MASK("máscara desligada"),
     SCALAR("condicionamento"),
   }
 
@@ -152,19 +157,24 @@ object NeuralMath {
         "history", "historico", "histórico", "previous", "prev_frame", "prevframe",
         "temporal", "reproject", "frame_anterior", "quadro_anterior",
       ) -> AuxKind.HISTORY to 0f
-      has("mask", "mascara", "máscara") ->
-        (if (has("auto", "character", "personagem", "skin", "pele")) AuxKind.MASK_ZEROS
-        else AuxKind.MASK_ONES) to 0f
+      // HexEn contract: skin/auto masks are OFF at -1 (not 0, not 1).
+      has("mask", "mascara", "máscara", "skin", "pele") -> AuxKind.MASK to 0f
       has("intensity", "intensidade", "strength", "forca", "força", "amount", "alpha") ->
         AuxKind.SCALAR to 1f
       has("exposure", "exposicao", "exposição", "gamma", "saturation", "saturacao", "saturação",
         "contrast", "contraste") -> AuxKind.SCALAR to 1f
+      // HexEn conditioning defaults: style 0, tone 1, structure 1,
+      // constant lane 1, spare 0, noise seed 3108.
+      has("tone", "tom", "structure", "estrutura", "constant", "constante") ->
+        AuxKind.SCALAR to 1f
+      has("seed", "semente") -> AuxKind.SCALAR to NOISE_SEED.toFloat()
+      has("spare", "reserva") -> AuxKind.SCALAR to 0f
       has(
-        "style", "estilo", "tone", "tom", "structure", "estrutura", "detail", "detalhe",
-        "skin", "pele", "blend", "mix", "mistura", "temperature", "temperatura",
+        "style", "estilo", "detail", "detalhe",
+        "blend", "mix", "mistura", "temperature", "temperatura",
         "brightness", "brilho", "conditioning", "condicionamento", "scalar", "escalar",
         "params", "parametros", "parâmetros", "timestep", "step", "time", "tempo",
-        "frame_index", "seed", "semente",
+        "frame_index",
       ) -> AuxKind.SCALAR to 0f
       else -> null
     }
@@ -254,23 +264,22 @@ object NeuralMath {
 
   /**
    * Values for one auxiliary input, in tensor layout. [proxy] and
-   * [history] are interleaved RGB 0..1 at contract size; history is the
-   * previous neural result, or the current frame on the first frame.
-   * Noise is the same deterministic gaussian (sigma 0.25) as the
-   * 16-channel lanes, reseeded per frame.
+   * [history] are interleaved RGB 0..1 at contract size; the engine
+   * passes the current frame duplicated (T0) until reprojected
+   * history with confidence exists. Noise is the same stable gaussian field
+   * (sigma 1, fixed seed) as the 16-channel lanes: identical every
+   * frame, so it cannot flicker.
    */
   fun auxValues(
     spec: AuxSpec,
     proxy: FloatArray,
     history: FloatArray,
-    seed: Int,
     contract: Contract,
   ): FloatArray {
     val values = FloatArray(spec.elementCount)
     fun channelValue(kind: AuxKind, channel: Int, x: Int, y: Int): Float = when (kind) {
-      AuxKind.NOISE -> noise(x, y, seed, channel)
-      AuxKind.MASK_ONES -> 1f
-      AuxKind.MASK_ZEROS -> 0f
+      AuxKind.NOISE -> noise(x, y, channel)
+      AuxKind.MASK -> -1f
       AuxKind.SCALAR -> spec.scalar
       AuxKind.HISTORY -> {
         val sx = (x * contract.width / max(1, spec.width)).coerceIn(0, contract.width - 1)
@@ -288,7 +297,7 @@ object NeuralMath {
     when (spec.layout) {
       AuxLayout.SCALAR -> values[0] = channelValue(spec.kind, 0, 0, 0)
       AuxLayout.VECTOR -> for (i in values.indices) {
-        values[i] = if (spec.kind == AuxKind.NOISE) noise(i, 0, seed, 0)
+        values[i] = if (spec.kind == AuxKind.NOISE) noise(i, 0, 0)
           else channelValue(spec.kind, i, 0, 0)
       }
       AuxLayout.PLANAR -> for (y in 0 until spec.height) for (x in 0 until spec.width) {
@@ -325,13 +334,62 @@ object NeuralMath {
     return if (looksPortuguese) message else fallback
   }
 
-  /** Deterministic gaussian-ish noise lane value for a pixel/frame (Box-Muller on a hash). */
-  fun noise(x: Int, y: Int, seed: Int, lane: Int): Float {
-    var hash = (x * 374761393 + y * 668265263 + seed * 974634211 + lane * 1442695041).toLong()
+  /** Fixed noise seed from the HexEn input contract. */
+  const val NOISE_SEED = 3108
+
+  /**
+   * Stable gaussian noise field value (sigma 1, Box-Muller on a hash of
+   * pixel + lane + [NOISE_SEED]). No frame input on purpose: the field
+   * is identical every frame, per the HexEn contract — fresh noise per
+   * frame reads as grain/flicker in the correction.
+   */
+  fun noise(x: Int, y: Int, lane: Int): Float {
+    var hash = (x * 374761393 + y * 668265263 + NOISE_SEED * 974634211 +
+      lane * 1442695041).toLong()
     hash = (hash xor (hash shr 13)) * 1274126177L
     val u1 = ((hash ushr 8) and 0xFFFF) / 65536.0 + 1e-6
     val u2 = ((hash ushr 24) and 0xFFFF) / 65536.0
-    return (sqrt(-2.0 * ln(u1)) * kotlin.math.cos(2.0 * Math.PI * u2)).toFloat() * 0.25f
+    return (sqrt(-2.0 * ln(u1)) * kotlin.math.cos(2.0 * Math.PI * u2)).toFloat()
+  }
+
+  /**
+   * The 16-lane input tensor, in the order documented by HexEn
+   * (MIT): noise 0-2 (sigma 1, stable), constant 3 = 1, current RGB
+   * 4-6 as (x-0.5)/8, history RGB 7-9 on the same scale (current
+   * frame duplicated when no previous result exists), style 10 = 0,
+   * tone 11 = 1, structure 12 = 1, masks 13-14 = -1 (off), spare
+   * 15 = 0. [proxy]/[history] are interleaved RGB 0..1.
+   */
+  fun lanes16(
+    proxy: FloatArray,
+    history: FloatArray,
+    width: Int,
+    height: Int,
+    nhwc: Boolean,
+  ): FloatArray {
+    val hist = if (history.size == proxy.size) history else proxy
+    val values = FloatArray(16 * width * height)
+    fun put(channel: Int, x: Int, y: Int, value: Float) {
+      val index = if (nhwc) (y * width + x) * 16 + channel
+        else channel * width * height + y * width + x
+      values[index] = value
+    }
+    for (y in 0 until height) {
+      for (x in 0 until width) {
+        val p = y * width + x
+        for (lane in 0..2) put(lane, x, y, noise(x, y, lane))
+        put(3, x, y, 1f)
+        for (c in 0..2) put(4 + c, x, y, (proxy[p * 3 + c] - 0.5f) / 8f)
+        for (c in 0..2) put(7 + c, x, y, (hist[p * 3 + c] - 0.5f) / 8f)
+        put(10, x, y, 0f) // style
+        put(11, x, y, 1f) // tone
+        put(12, x, y, 1f) // structure
+        put(13, x, y, -1f) // skin mask off
+        put(14, x, y, -1f) // auto mask off
+        put(15, x, y, 0f) // spare
+      }
+    }
+    return values
   }
 
   /**
@@ -387,8 +445,6 @@ class NeuralEngine private constructor(
   override val auxLabel: String
     get() = if (auxInputs.isEmpty()) ""
       else "auxiliares: " + auxInputs.joinToString(", ") { it.first.label }
-  private var history: FloatArray? = null
-  private var frameSeed = 0
 
   data class FrameResult(val bitmap: Bitmap, val inferenceMs: Double, val backend: String)
 
@@ -409,36 +465,26 @@ class NeuralEngine private constructor(
       proxy[i * 3 + 1] = Color.green(px) / 255f
       proxy[i * 3 + 2] = Color.blue(px) / 255f
     }
-    val hist = history?.takeIf { it.size == proxy.size } ?: proxy
+    // T0 history: without reprojection/confidence, feeding the previous
+    // neural result back at 100% risks ghosting/feedback (HexEn keeps
+    // real history opt-in). Duplicate the current frame instead.
+    val hist = proxy
 
-    val input = FloatBuffer.allocate(contract.inChannels * w * h)
-    frameSeed++
-    fun put(channel: Int, x: Int, y: Int, value: Float) {
-      val index = if (contract.nhwc) (y * w + x) * contract.inChannels + channel
-        else channel * w * h + y * w + x
-      input.put(index, value)
-    }
-    for (y in 0 until h) {
-      for (x in 0 until w) {
-        val p = y * w + x
-        if (contract.inChannels == 3) {
-          for (c in 0..2) put(c, x, y, proxy[p * 3 + c])
-        } else {
-          // DLSS neural-rendering lanes (HexEn/OpenDLSS-NR documentation).
-          for (lane in 0..2) put(lane, x, y, NeuralMath.noise(x, y, frameSeed, lane))
-          put(3, x, y, 1f)
-          for (c in 0..2) put(4 + c, x, y, (proxy[p * 3 + c] - 0.5f) * 0.125f)
-          for (c in 0..2) put(7 + c, x, y, (hist[p * 3 + c] - 0.5f) * 0.125f)
-          put(10, x, y, 0f) // style id / 128
-          put(11, x, y, 0f) // local tone
-          put(12, x, y, 0f) // structure
-          put(13, x, y, 0f) // skin
-          put(14, x, y, 0f) // auto mask
-          put(15, x, y, 0f)
+    // 3 channels: RGB 0..1 direct, no centering. 16 channels: the
+    // HexEn lane contract (see NeuralMath.lanes16), history = T0.
+    val inputValues = if (contract.inChannels == 3) {
+      val values = FloatArray(3 * w * h)
+      for (p in 0 until w * h) {
+        for (c in 0..2) {
+          val index = if (contract.nhwc) p * 3 + c else c * w * h + p
+          values[index] = proxy[p * 3 + c]
         }
       }
+      values
+    } else {
+      NeuralMath.lanes16(proxy, hist, w, h, contract.nhwc)
     }
-    input.rewind()
+    val input = FloatBuffer.wrap(inputValues)
 
     val shape = if (contract.nhwc) longArrayOf(1, h.toLong(), w.toLong(), contract.inChannels.toLong())
       else longArrayOf(1, contract.inChannels.toLong(), h.toLong(), w.toLong())
@@ -451,7 +497,7 @@ class NeuralEngine private constructor(
       // history, mask, conditioning scalar) — a graph that asks for
       // `noise` must never die with a raw "Missing Input" again.
       for ((spec, type) in auxInputs) {
-        val values = NeuralMath.auxValues(spec, proxy, hist, frameSeed, contract)
+        val values = NeuralMath.auxValues(spec, proxy, hist, contract)
         feeds[spec.name] = createTensor(
           FloatBuffer.wrap(values), spec.shape.toLongArray(), type,
         ).also { tensors += it }
@@ -490,7 +536,6 @@ class NeuralEngine private constructor(
     } finally {
       tensors.forEach { runCatching { it.close() } }
     }
-    history = enhanced
 
     val outPixels = IntArray(w * h)
     for (i in outPixels.indices) {

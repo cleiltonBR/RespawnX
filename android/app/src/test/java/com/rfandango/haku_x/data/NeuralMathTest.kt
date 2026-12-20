@@ -73,10 +73,54 @@ class NeuralMathTest {
   }
 
   @Test
-  fun ruidoDeterministicoPorQuadro() {
-    assertEquals(NeuralMath.noise(10, 20, 1, 0), NeuralMath.noise(10, 20, 1, 0), 0f)
-    assertTrue(NeuralMath.noise(10, 20, 1, 0) != NeuralMath.noise(10, 20, 2, 0))
-    assertTrue(NeuralMath.noise(10, 20, 1, 0) != NeuralMath.noise(11, 20, 1, 0))
+  fun ruidoEstavelSigmaUmSementeFixa() {
+    // Contrato HexEn: campo gaussiano sigma 1, semente fixa 3108,
+    // idêntico em todo quadro (sem entrada de quadro na função).
+    assertEquals(3108, NeuralMath.NOISE_SEED)
+    assertEquals(NeuralMath.noise(10, 20, 0), NeuralMath.noise(10, 20, 0), 0f)
+    assertTrue(NeuralMath.noise(10, 20, 0) != NeuralMath.noise(11, 20, 0))
+    assertTrue(NeuralMath.noise(10, 20, 0) != NeuralMath.noise(10, 20, 1))
+    // média ~0 e variância ~1 sobre uma grade (sigma 0,25 daria ~0,06)
+    var sum = 0.0
+    var squares = 0.0
+    var count = 0
+    for (y in 0 until 128) for (x in 0 until 128) for (lane in 0..2) {
+      val v = NeuralMath.noise(x, y, lane).toDouble()
+      sum += v; squares += v * v; count++
+    }
+    val mean = sum / count
+    val variance = squares / count - mean * mean
+    assertEquals(0.0, mean, 0.05)
+    assertEquals(1.0, variance, 0.15)
+  }
+
+  @Test
+  fun lanesDezesseisNaOrdemDoContrato() {
+    // 2x1: proxy conhecido, histórico inválido (tamanho errado) duplica
+    // o quadro atual (T0).
+    val proxy = floatArrayOf(1f, 0.5f, 0f, 0f, 0.5f, 1f)
+    val lanes = NeuralMath.lanes16(proxy, FloatArray(0), width = 2, height = 1, nhwc = false)
+    fun lane(c: Int, x: Int) = lanes[c * 2 + x]
+    for (x in 0..1) {
+      for (c in 0..2) assertEquals(NeuralMath.noise(x, 0, c), lane(c, x), 0f)
+      assertEquals(1f, lane(3, x), 0f) // constante
+      assertEquals(0f, lane(10, x), 0f) // style
+      assertEquals(1f, lane(11, x), 0f) // tone
+      assertEquals(1f, lane(12, x), 0f) // structure
+      assertEquals(-1f, lane(13, x), 0f) // máscara skin desligada
+      assertEquals(-1f, lane(14, x), 0f) // auto mask desligada
+      assertEquals(0f, lane(15, x), 0f) // spare
+    }
+    // RGB centrado (x-0,5)/8 e histórico = RGB atual duplicado
+    assertEquals((1f - 0.5f) / 8f, lane(4, 0), 0.0001f)
+    assertEquals((0f - 0.5f) / 8f, lane(6, 0), 0.0001f)
+    assertEquals(lane(4, 0), lane(7, 0), 0f)
+    assertEquals(lane(6, 1), lane(9, 1), 0f)
+    // NHWC: mesmo conteúdo, layout por pixel
+    val nhwc = NeuralMath.lanes16(proxy, proxy, width = 2, height = 1, nhwc = true)
+    assertEquals(-1f, nhwc[13], 0f)
+    assertEquals(1f, nhwc[16 + 11], 0f)
+    assertEquals(lane(4, 1), nhwc[16 + 4], 0f)
   }
 
   @Test
@@ -200,10 +244,13 @@ class NeuralMathTest {
     assertEquals(NeuralMath.AuxKind.NOISE, NeuralMath.classifyAux("ruido_gaussiano")!!.first)
     assertEquals(NeuralMath.AuxKind.HISTORY, NeuralMath.classifyAux("history")!!.first)
     assertEquals(NeuralMath.AuxKind.HISTORY, NeuralMath.classifyAux("prev_frame")!!.first)
-    assertEquals(NeuralMath.AuxKind.MASK_ONES, NeuralMath.classifyAux("mask")!!.first)
-    assertEquals(NeuralMath.AuxKind.MASK_ZEROS, NeuralMath.classifyAux("auto_mask")!!.first)
+    assertEquals(NeuralMath.AuxKind.MASK, NeuralMath.classifyAux("mask")!!.first)
+    assertEquals(NeuralMath.AuxKind.MASK, NeuralMath.classifyAux("auto_mask")!!.first)
     assertEquals(1f, NeuralMath.classifyAux("strength")!!.second, 0f)
+    // condicionamentos do contrato HexEn: style 0, tone 1, structure 1
     assertEquals(0f, NeuralMath.classifyAux("style")!!.second, 0f)
+    assertEquals(1f, NeuralMath.classifyAux("tone")!!.second, 0f)
+    assertEquals(1f, NeuralMath.classifyAux("structure")!!.second, 0f)
     assertNull(NeuralMath.classifyAux("entrada_misteriosa"))
     assertNull(NeuralMath.classifyAux("input.1"))
   }
@@ -231,26 +278,26 @@ class NeuralMathTest {
     val history = FloatArray(4 * 4 * 3) { it / 48f }
 
     val noiseSpec = NeuralMath.resolveAux("noise", longArrayOf(1, 3, 4, 4), contract)!!
-    val noiseA = NeuralMath.auxValues(noiseSpec, proxy, history, seed = 7, contract)
-    val noiseB = NeuralMath.auxValues(noiseSpec, proxy, history, seed = 7, contract)
-    val noiseC = NeuralMath.auxValues(noiseSpec, proxy, history, seed = 8, contract)
+    val noiseA = NeuralMath.auxValues(noiseSpec, proxy, history, contract)
+    val noiseB = NeuralMath.auxValues(noiseSpec, proxy, history, contract)
     assertEquals(48, noiseA.size)
-    assertTrue(noiseA.contentEquals(noiseB)) // determinístico por quadro
-    assertTrue(!noiseA.contentEquals(noiseC)) // muda a cada quadro
+    assertTrue(noiseA.contentEquals(noiseB)) // campo estável entre quadros
+    assertEquals(NeuralMath.noise(1, 0, 0), noiseA[1], 0f)
 
     val histSpec = NeuralMath.resolveAux("history", longArrayOf(1, 3, 4, 4), contract)!!
-    val histValues = NeuralMath.auxValues(histSpec, proxy, history, seed = 1, contract)
+    val histValues = NeuralMath.auxValues(histSpec, proxy, history, contract)
     // NCHW: canal 0 do pixel 1 = history interleaved[3]
     assertEquals(history[3], histValues[1], 0.0001f)
     assertEquals(history[1], histValues[16], 0.0001f)
 
     val scalarSpec = NeuralMath.resolveAux("strength", longArrayOf(1, 1), contract)!!
-    assertEquals(1f, NeuralMath.auxValues(scalarSpec, proxy, history, 1, contract)[0], 0f)
+    assertEquals(1f, NeuralMath.auxValues(scalarSpec, proxy, history, contract)[0], 0f)
 
     val maskSpec = NeuralMath.resolveAux("mask", longArrayOf(1, 1, 4, 4), contract)!!
-    assertTrue(NeuralMath.auxValues(maskSpec, proxy, history, 1, contract).all { it == 1f })
+    // máscaras desligadas em -1 (contrato HexEn), inclusive auto_mask
+    assertTrue(NeuralMath.auxValues(maskSpec, proxy, history, contract).all { it == -1f })
     val autoSpec = NeuralMath.resolveAux("auto_mask", longArrayOf(1, 1, 4, 4), contract)!!
-    assertTrue(NeuralMath.auxValues(autoSpec, proxy, history, 1, contract).all { it == 0f })
+    assertTrue(NeuralMath.auxValues(autoSpec, proxy, history, contract).all { it == -1f })
   }
 
   @Test

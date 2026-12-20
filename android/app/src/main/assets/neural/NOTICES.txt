@@ -40,7 +40,10 @@ Componentes usados por este protótipo:
   Stack aplicável; redistribuição somente incorporada à aplicação, com
   estes avisos.
 - HexEn (Wildbiftek) — código e documentação MIT. Referência do layout de
-  entrada/saída da rede neural e dos custos medidos em Hexagon.
+  entrada/saída da rede neural, dos padrões do alimentador de entradas
+  (ruído gaussiano sigma 1 com semente fixa, máscaras desligadas em -1,
+  condicionamentos style/tone/structure, histórico duplicando o quadro
+  atual) e dos custos medidos em Hexagon.
   https://github.com/Wildbiftek/HexEn
 - OpenDLSS-NR (maanHimself) — código e documentação MIT. Referência da
   arquitetura da rede, das lanes de entrada e da composição do resíduo.
