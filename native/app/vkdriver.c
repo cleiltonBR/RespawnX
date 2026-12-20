@@ -112,6 +112,15 @@ void nc_vk_driver_load(const char *spec)
         }
         nc_log("hakuX-app", "Vulkan driver %s from %s%s: %s", lib, from, from == sel ? " (debug.hakux.vkdriver)" : "",
                gipa ? "loaded" : "failed, the system driver it is");
+        /* A interface só anuncia "carregado" com esta confirmação pós-dlopen. */
+        char status[1200];
+        snprintf(status, sizeof(status), "%s%s.hakux_load_status", from,
+                 from[strlen(from) - 1] == '/' ? "" : "/");
+        FILE *sf = fopen(status, "w");
+        if (sf) {
+            fputs(gipa ? "loaded" : "failed", sf);
+            fclose(sf);
+        }
         if (gipa && prio > 0) {
             g_kgsl_prio = prio;
             nc_log("hakuX-app", "its kgsl draw contexts at priority %d (ringbuffer %d of 0-3)", prio, prio / 4);

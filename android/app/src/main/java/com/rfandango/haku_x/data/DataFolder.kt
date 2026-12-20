@@ -24,7 +24,7 @@ object DataFolder {
     "native/hdd" to "saves", "native/states" to "save-states", "native" to "saves",
     "mods" to "mods", "downloaded_mods" to "mods/baixados",
     "texture-dumps" to "dump-texturas", "custom-textures" to "dump-texturas/personalizadas",
-    "reshade-shaders" to "shaders", "gpu_driver" to "drivers", "gpu_drivers" to "drivers/pacotes",
+    "reshade-shaders" to "shaders", "gpu_drivers" to "drivers/pacotes",
     "logs" to "logs", "lsfg" to "configurações/lsfg", "console" to "configurações/console",
   )
 
@@ -92,6 +92,23 @@ object DataFolder {
     }
     context.getSharedPreferences(AppPrefs.NAME, Context.MODE_PRIVATE).edit()
       .putString(PREF, newRoot.absolutePath).apply()
+  }
+
+  /** Volta aos dados privados do sistema, migrando de volta com a mesma cópia verificada. */
+  fun migrateToPrivate(context: Context, onProgress: (String) -> Unit = {}): Result<Unit> = runCatching {
+    val r = root(context)
+    if (r != null) {
+      for ((internal, visible) in MAP) {
+        if (internal == "native") continue
+        val src = File(r, visible)
+        if (!src.exists()) continue
+        val dst = File(context.filesDir, internal)
+        if (src.canonicalPath == dst.canonicalPath) continue
+        onProgress(visible)
+        copyVerified(src, dst)
+      }
+    }
+    context.getSharedPreferences(AppPrefs.NAME, Context.MODE_PRIVATE).edit().remove(PREF).apply()
   }
 
   private fun copyVerified(src: File, dst: File) {

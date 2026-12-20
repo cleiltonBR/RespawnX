@@ -26,15 +26,40 @@ object GpuDriverHelper {
 
   private lateinit var appContext: Context
 
-  val driverInstallDir: String get() = com.rfandango.haku_x.data.DataFolder.file(appContext, "gpu_driver").absolutePath + "/"
-  val driverStorageDir: String get() = appContext.getExternalFilesDir(null)!!.absolutePath + "/gpu_drivers/"
+  /* O driver ATIVO fica sempre na pasta privada executável: armazenamento externo é noexec e o Android recusa carregar o .so de lá. Só os pacotes guardados moram na pasta escolhida. */
+  val driverInstallDir: String get() = File(appContext.filesDir, "gpu_driver").absolutePath + "/"
+  val driverStorageDir: String get() = com.rfandango.haku_x.data.DataFolder.file(appContext, "gpu_drivers").absolutePath + "/"
   val hookLibDir: String get() = appContext.applicationInfo.nativeLibraryDir + "/"
 
   fun init(context: Context) {
     appContext = context.applicationContext
     File(driverInstallDir).mkdirs()
     File(driverStorageDir).mkdirs()
+    migrateLegacyDriver(context)
   }
+
+  /** Resgata pacotes da pasta antiga e o driver ativo que a pasta livre tinha levado para fora (noexec). */
+  private fun migrateLegacyDriver(context: Context) {
+    runCatching {
+      val legacyStore = File(context.getExternalFilesDir(null), "gpu_drivers")
+      legacyStore.listFiles()?.filter { it.extension == "zip" }?.forEach { zip ->
+        val dst = File(driverStorageDir, zip.name)
+        if (!dst.exists()) zip.copyTo(dst)
+      }
+      if (getActiveDriver() == null) {
+        val root = com.rfandango.haku_x.data.DataFolder.root(context)
+        val stranded = root?.let { File(it, "drivers") }
+        if (stranded != null && File(stranded, META_JSON).isFile) {
+          stranded.copyRecursively(File(driverInstallDir), overwrite = true)
+          Log.i(TAG, "Driver ativo resgatado da pasta livre para a pasta privada executável")
+        }
+      }
+    }
+  }
+
+  /** Estado real do último carregamento, gravado pelo núcleo após o dlopen: "loaded"/"failed"/null. */
+  fun lastLoadStatus(): String? =
+    runCatching { File(driverInstallDir, ".hakux_load_status").readText().trim() }.getOrNull()?.ifEmpty { null }
 
   fun supportsCustomDriverLoading(): Boolean {
     return isAdreno() || File("/dev/mali0").exists()

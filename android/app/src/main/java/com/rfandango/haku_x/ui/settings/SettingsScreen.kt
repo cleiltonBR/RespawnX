@@ -434,6 +434,14 @@ fun SettingsScreen(
         if (!DataFolder.hasAllFilesAccess()) { context.startActivity(DataFolder.permissionIntent(context)) }
         else pickDataFolder.launch(null)
       })
+      ListItem(headlineContent = { Text("Manter dados privados do sistema") }, supportingContent = { Text("Volta tudo para a pasta privada do aplicativo, com migração verificada. O driver ativo fica sempre na pasta privada.") }, modifier = Modifier.clickable(enabled = !dataFolderBusy && dataFolderPath != null) {
+        dataFolderBusy = true
+        scope.launch {
+          val r = withContext(Dispatchers.IO) { DataFolder.migrateToPrivate(context) }
+          dataFolderBusy = false; dataFolderPath = DataFolder.rootPath(context)
+          snackbar.notify(scope, if (r.isSuccess) "Dados privados do sistema." else "Falha: " + (r.exceptionOrNull()?.message ?: ""))
+        }
+      })
       if (dataFolderBusy) Hint("Migrando dados… não feche o aplicativo. A origem é mantida.")
       if (!DataFolder.hasAllFilesAccess()) Hint("É preciso permitir o acesso a todos os arquivos para escolher a pasta livre.")
       ListItem(

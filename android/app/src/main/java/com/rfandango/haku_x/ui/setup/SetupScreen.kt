@@ -91,11 +91,20 @@ fun SetupScreen(onDone: () -> Unit) {
     OnboardingLead(stringResource(R.string.setup_subtitle))
     OnboardingCard("Pasta de dados") {
       Text("Escolha onde saves, mods, configurações e demais dados ficam — fora de Android/data, acessível no gerenciador de arquivos. É preciso permitir o acesso a todos os arquivos.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      Text(dataPath ?: "Ainda na pasta privada do aplicativo.", style = MaterialTheme.typography.bodyMedium)
+      Text(if (dataPath != null) "Pasta personalizada: " + dataPath else "Dados privados do sistema (pasta privada do aplicativo).", style = MaterialTheme.typography.bodyMedium)
+      OutlinedButton(onClick = {
+        Thread {
+          val r = DataFolder.migrateToPrivate(context)
+          android.os.Handler(android.os.Looper.getMainLooper()).post {
+            dataPath = DataFolder.rootPath(context)
+            Toast.makeText(context, if (r.isSuccess) "Dados privados do sistema." else "Falha: " + (r.exceptionOrNull()?.message ?: ""), Toast.LENGTH_LONG).show()
+          }
+        }.start()
+      }) { Text("Manter dados privados do sistema") }
       OutlinedButton(onClick = {
         if (!DataFolder.hasAllFilesAccess()) context.startActivity(DataFolder.permissionIntent(context))
         else pickDataFolder.launch(null)
-      }) { Text(if (DataFolder.hasAllFilesAccess()) "Escolher pasta…" else "Permitir acesso a todos os arquivos") }
+      }) { Text(if (DataFolder.hasAllFilesAccess()) "Escolher pasta personalizada…" else "Permitir acesso a todos os arquivos") }
       Text("No gerenciador de arquivos você pode criar uma pasta nova ou escolher qualquer pasta existente.", style = MaterialTheme.typography.bodySmall)
       Text("Agora não: você pode escolher depois em Configurações > Interface.", style = MaterialTheme.typography.bodySmall)
     }

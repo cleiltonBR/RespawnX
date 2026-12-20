@@ -925,8 +925,12 @@ static bool lsfg_flow_ensure(uint32_t w, uint32_t h, int scale_percent)
 {
     if (scale_percent < 25) scale_percent = 25;
     if (scale_percent > 100) scale_percent = 100;
-    if (g_ps.lsfg_flow_ready && g_ps.lsfg_flow_w == w &&
-        g_ps.lsfg_flow_h == h && g_ps.lsfg_flow_scale_allocated == scale_percent)
+    /* lsfg_flow_w/h are already scaled; compare against the scaled size,
+     * not the input, or any Flow Scale below 100% reallocates every frame. */
+    if (g_ps.lsfg_flow_ready &&
+        g_ps.lsfg_flow_w == MAX(1u, (uint32_t)((uint64_t)w * (uint32_t)scale_percent / 100u)) &&
+        g_ps.lsfg_flow_h == MAX(1u, (uint32_t)((uint64_t)h * (uint32_t)scale_percent / 100u)) &&
+        g_ps.lsfg_flow_scale_allocated == scale_percent)
         return true;
     if (w < 2 || h < 2 || w > 8192 || h > 8192) return false;
     if (g_ps.lsfg_flow[0]) {

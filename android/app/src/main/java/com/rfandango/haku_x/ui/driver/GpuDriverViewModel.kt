@@ -52,6 +52,8 @@ class GpuDriverViewModel(app: Application) : AndroidViewModel(app) {
     /** The catalogue entry being downloaded, and how far (0..1); null: none. */
     val downloadingId: String? = null,
     val downloadProgress: Float = 0f,
+    /** Confirmação do núcleo no último jogo: "loaded"/"failed"/null (ainda não carregou). */
+    val loadStatus: String? = null,
   )
 
   private val _state = MutableStateFlow(State())
@@ -88,6 +90,7 @@ class GpuDriverViewModel(app: Application) : AndroidViewModel(app) {
         inUse = inUse,
         orphan = if (inUse == null) active else null,
         loading = false,
+        loadStatus = GpuDriverHelper.lastLoadStatus(),
       )
     }
     _state.value = s

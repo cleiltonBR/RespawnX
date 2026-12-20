@@ -177,7 +177,7 @@
   <string name="gpu_driver_download">Baixar</string>
   <string name="gpu_driver_downloading">Baixando… %1$d%%</string>
   <string name="gpu_driver_use">Usar este</string>
-  <string name="gpu_driver_in_use">Em uso</string>
+  <string name="gpu_driver_in_use">Selecionado</string>
   <string name="gpu_driver_downloaded">Guardado neste celular</string>
   <string name="gpu_driver_size_mb">%1$s MB</string>
   <string name="gpu_driver_download_done">%1$s baixado e guardado. Toque nele para usar.</string>

@@ -98,6 +98,13 @@ fun GpuDriverScreen(onBack: () -> Unit, vm: GpuDriverViewModel = viewModel()) {
           )
         }
         Section(stringResource(R.string.gpu_driver_section))
+        if (s.inUse != null || s.orphan != null) {
+          Hint(when (s.loadStatus) {
+            "loaded" -> "Driver selecionado e carregado com sucesso no último jogo."
+            "failed" -> "Atenção: o driver selecionado não carregou no último jogo e o do sistema foi usado."
+            else -> "Driver selecionado. Ele carrega ao abrir um jogo; o pacote fica guardado na pasta de dados e a cópia ativa na pasta privada do aplicativo."
+          })
+        }
         DriverRow(
           title = stringResource(R.string.gpu_driver_system_choice),
           detail = stringResource(R.string.gpu_driver_system_desc),
