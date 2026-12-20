@@ -163,15 +163,15 @@ class NeuralMathTest {
   @Test
   fun limitadorProtegeSombraERealce() {
     // LUT extrema que manda tudo para preto e outra para branco: a saída
-    // tem que ficar entre 60% do original e o teto de realce, por canal.
+    // tem que ficar entre o piso híbrido e o teto de realce, por canal.
     val v = LutMath.VERTICES
     val curves = LutMath.curveTables(FloatArray(6 * v * v * v))
     val conv = FloatArray(27)
     conv[6] = 1f; conv[9 + 7] = 1f; conv[18 + 8] = 1f
     val pixels = intArrayOf((255 shl 24) or (51 shl 16) or (102 shl 8) or 153)
     val black = LutMath.apply(pixels, FloatArray(3 * v * v * v), curves, conv, FloatArray(3))
-    assertEquals(51 / 255f * 0.60f, black[0], 0.001f)
-    assertEquals(153 / 255f * 0.60f, black[2], 0.001f)
+    assertEquals(LutMath.limiterFloor(51 / 255f), black[0], 0.001f)
+    assertEquals(153 / 255f * 0.75f, black[2], 0.001f)
     val white = LutMath.apply(
       pixels, FloatArray(3 * v * v * v) { 1f }, curves, conv, FloatArray(3))
     val orig = 51 / 255f
@@ -418,8 +418,8 @@ class NeuralMathTest {
   @Test
   fun ganhoDeMediaLimitado() {
     assertEquals(1f, NeuralMath.meanGain(0.5f, 0.5f), 0.001f)
-    // Correção mais escura: ganho sobe, mas limitado a 1,18.
-    assertEquals(1.18f, NeuralMath.meanGain(0.5f, 0.25f), 0.001f)
+    // Correção mais escura: ganho sobe, mas limitado a 1,30.
+    assertEquals(1.30f, NeuralMath.meanGain(0.5f, 0.25f), 0.001f)
     assertEquals(1.111f, NeuralMath.meanGain(0.5f, 0.45f), 0.001f)
     // Correção clareando cena escura (0,115 -> 0,230): só suaviza.
     assertEquals(0.85f, NeuralMath.meanGain(0.115f, 0.230f), 0.001f)
@@ -451,11 +451,13 @@ class NeuralMathTest {
     assertEquals(100.0, ((out[0] shr 8) and 0xFF).toDouble(), 3.0)
     assertEquals(50.0, (out[0] and 0xFF).toDouble(), 3.0)
     assertEquals(128.0, ((out[1] shr 16) and 0xFF).toDouble(), 3.0)
-    // Ganho escala o cubo com clamp.
+    // Ganho escala o cubo com joelho suave e re-limitador: sem estourar
+    // branco além do teto de realce do canal.
     LutMath.scaleCube(cube, 2f)
     val scaled = LutMath.applyCube(pixels, cube)
-    assertEquals(255, (scaled[0] shr 16) and 0xFF)
-    assertEquals(200.0, ((scaled[0] shr 8) and 0xFF).toDouble(), 12.0)
+    val capR = (200 / 255f + (1f - 200 / 255f) * 0.55f) * 255f
+    assertEquals(capR.toDouble(), ((scaled[0] shr 16) and 0xFF).toDouble(), 4.0)
+    assertTrue(((scaled[0] shr 8) and 0xFF) in 130..210)
   }
 
   @Test

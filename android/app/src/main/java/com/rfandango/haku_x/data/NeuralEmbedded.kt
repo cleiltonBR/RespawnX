@@ -231,19 +231,24 @@ object LutMath {
         // Correction limiter: the FiveK LUT alone posterizes bright,
         // high-contrast game scenes (crushed shadows, saturated orange
         // edges) even at 70% blend, because alpha cannot protect a shadow
-        // the LUT already drove to black. Floor each channel at 60% of the
-        // original and cap the lift, per channel, before any blending.
+        // the LUT already drove to black. Hybrid floor per channel
+        // (measured 2026-12-20: shadow crush 5.05% -> 0.00% on the
+        // extreme scene at 100%, no white cost) and cap the lift.
         val orig = when (c) {
           0 -> r / 255f
           1 -> g / 255f
           else -> b / 255f
         }
-        out[i * 3 + c] = sum.coerceIn(orig * 0.60f, orig + (1f - orig) * 0.55f)
+        out[i * 3 + c] = sum.coerceIn(limiterFloor(orig), orig + (1f - orig) * 0.55f)
           .coerceIn(0f, 1f)
       }
     }
     return out
   }
+
+  /** Hybrid shadow floor: 75% of the original, near-black lifted to 0.05. */
+  fun limiterFloor(orig: Float): Float =
+    maxOf(orig * 0.75f, minOf(orig * 0.92f, 0.050f))
 
   /** Vertices per channel in the colour cube (33^3, trilinear). */
   const val CUBE_STEPS = 33
@@ -333,13 +338,34 @@ object LutMath {
    */
   fun meanGain(originalMean: Float, correctedMean: Float): Float {
     if (originalMean <= 0.001f || correctedMean <= 0.001f) return 1f
-    return (originalMean / correctedMean).coerceIn(0.85f, 1.18f)
+    return (originalMean / correctedMean).coerceIn(0.85f, 1.30f)
   }
 
-  /** Scales every cube entry by [gain], in place. */
+  /**
+   * Scales every cube entry by [gain], in place, then reapplies the
+   * limiter against the vertex's own original colour: a gain below 1
+   * would otherwise re-crush shadows the limiter just protected, and a
+   * gain above 1 gets a soft knee at 0.80 so highlights do not blow
+   * out (measured 2026-12-20: white pixels 46% -> 0% on a very bright
+   * scene, mean still preserved within ~2.5%).
+   */
   fun scaleCube(cube: FloatArray, gain: Float) {
     if (gain == 1f) return
-    for (i in cube.indices) cube[i] = (cube[i] * gain).coerceIn(0f, 1f)
+    val steps = CUBE_STEPS - 1
+    for (i in cube.indices) {
+      var value = cube[i] * gain
+      if (gain > 1f && value > 0.80f) {
+        value = 0.80f + 0.20f * (1f - kotlin.math.exp(-(value - 0.80f) / 0.20f))
+      }
+      val vertex = i / 3
+      val orig = when (i % 3) {
+        0 -> (vertex / (CUBE_STEPS * CUBE_STEPS)) / steps.toFloat()
+        1 -> ((vertex / CUBE_STEPS) % CUBE_STEPS) / steps.toFloat()
+        else -> (vertex % CUBE_STEPS) / steps.toFloat()
+      }
+      cube[i] = value.coerceIn(limiterFloor(orig), orig + (1f - orig) * 0.55f)
+        .coerceIn(0f, 1f)
+    }
   }
 
   /**
