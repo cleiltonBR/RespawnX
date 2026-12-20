@@ -455,6 +455,62 @@ object NeuralMath {
   fun contextCacheName(modelSha256: String, gridWidth: Int, hybrid: Boolean): String =
     "${modelSha256.take(16)}-g$gridWidth-${if (hybrid) "hibrido" else "estrito"}.ctx.onnx"
 
+  /**
+   * Final EP options for the imported hybrid session (device evidence
+   * 2026-12-20: finalization modes 0 and 1 both failed with QNN 1002
+   * even with the refused nodes on CPU, so an accepted partition does
+   * not finalize). Mode 3 gives the HTP compiler the longest
+   * preparation / most optimal graph (TCM tiling included) and
+   * vtcm_mb=8 requests the documented VTCM ceiling. Embedded strict
+   * sessions get no extra options: they already finalize and run.
+   */
+  fun hybridFinalizeOptions(hybrid: Boolean): Map<String, String> =
+    if (hybrid) linkedMapOf(
+      "htp_graph_finalization_optimization_mode" to "3",
+      "vtcm_mb" to "8",
+    ) else emptyMap()
+
+  /**
+   * Context-cache gate: embedded sessions always may cache; the hybrid
+   * imported session may only use/generate the context cache after a
+   * first successful finalization (marker on disk), so cache generation
+   * with 143 partitions is not a variable in the finalize experiment.
+   */
+  fun contextCacheAllowed(
+    hybrid: Boolean,
+    hybridFinalized: Boolean,
+    cacheGenerationFailed: Boolean = false,
+  ): Boolean = !hybrid || (hybridFinalized && !cacheGenerationFailed)
+
+  /** Marker file name recording a successful hybrid finalization. */
+  fun finalizedMarkerName(contextCacheName: String): String =
+    "$contextCacheName.finalizado"
+
+  /**
+   * Marker recording that context generation failed after finalization:
+   * the cache stays off for this model+grid instead of paying a failed
+   * generation compile plus a no-cache compile on every opening.
+   */
+  fun cacheFailedMarkerName(contextCacheName: String): String =
+    "$contextCacheName.sem-cache"
+
+  /**
+   * Full internal error text (class + message + cause chain) for the
+   * log only. The PT-BR status shown to the user never carries this.
+   */
+  fun fullErrorText(error: Throwable): String {
+    val parts = mutableListOf<String>()
+    var current: Throwable? = error
+    var depth = 0
+    while (current != null && depth < 8) {
+      val message = current.message?.takeIf { it.isNotBlank() } ?: "(sem mensagem)"
+      parts += "${current.javaClass.name}: $message"
+      current = current.cause?.takeIf { it !== current }
+      depth++
+    }
+    return parts.joinToString(" <- causa: ")
+  }
+
   /** Node counts per provider from an ORT profiling JSON text. */
   fun partitionCounts(profilingText: String): Pair<Int, Int> =
     Regex("QNNExecutionProvider").findAll(profilingText).count() to
@@ -638,6 +694,9 @@ class NeuralEngine private constructor(
     }
     backend = NeuralMath.hybridBackendLabel(qnn, cpu)
     Log.i(TAG, "NEURAL particao medida backend=$backend")
+    // Only measured QNN nodes prove the hybrid graph finalized on the
+    // NPU; session creation alone can succeed with zero QNN nodes.
+    if (qnn > 0) NeuralSessionLoader.confirmHybridFinalized(loaded, qnn)
     if (qnn == 0 && modelBytes > 64L * 1024 * 1024) {
       resultBitmap.recycle()
       throw NeuralUnavailable(

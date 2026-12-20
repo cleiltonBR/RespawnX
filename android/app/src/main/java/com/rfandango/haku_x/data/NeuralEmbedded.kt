@@ -272,6 +272,16 @@ object LutMath {
  * later sessions load the context directly. Any cache failure deletes
  * the partial context and retries without it — the cache can only
  * speed loading, never break it.
+ *
+ * Finalize experiment (device evidence 2026-12-20): hybrid sessions
+ * use `htp_graph_finalization_optimization_mode=3` + `vtcm_mb=8`
+ * (modes 0 and 1 already failed with QNN 1002 on the device) and do
+ * NOT use or generate the context cache until a first finalization
+ * is proven by profiling (QNN nodes > 0); that proof writes a
+ * `.finalizado` marker beside the context file and only then does
+ * the cache come back for later sessions. If context generation
+ * itself fails afterwards, a `.sem-cache` marker keeps it off.
+ * Embedded strict sessions are untouched.
  */
 object NeuralSessionLoader {
   private const val TAG = "HakuXNeural"
@@ -281,6 +291,14 @@ object NeuralSessionLoader {
     val options: OrtSession.SessionOptions,
     val backend: String,
     val hybrid: Boolean = false,
+    /**
+     * Set only for a hybrid session created from the original model
+     * before any proven finalization. The marker is written later, by
+     * [confirmHybridFinalized], once profiling proves QNN nodes ran —
+     * session creation alone can succeed with zero QNN nodes (CPU
+     * fallback is on by design), and the import probe never runs.
+     */
+    val finalizedMarker: File? = null,
   ) {
     fun close() {
       runCatching { session.close() }
@@ -339,6 +357,35 @@ object NeuralSessionLoader {
     val contextFile = runCatching { contextCacheFile(context, model, gridWidth, hybrid) }
       .onFailure { Log.w(TAG, "NEURAL cache de contexto indisponivel: ${it.message}") }
       .getOrNull()
+    // Hybrid cache gate: no context use/generation until a first
+    // finalization succeeds (marker beside the context file, same
+    // hash+grid keying; removing imported files wipes the whole dir).
+    val finalizedMarker = contextFile?.let {
+      File(it.parentFile, NeuralMath.finalizedMarkerName(it.name))
+    }
+    val hybridFinalized = finalizedMarker?.isFile == true
+    val cacheFailedMarker = contextFile?.let {
+      File(it.parentFile, NeuralMath.cacheFailedMarkerName(it.name))
+    }
+    val cacheGenerationFailed = cacheFailedMarker?.isFile == true
+    val cacheAllowed = NeuralMath.contextCacheAllowed(
+      hybrid, hybridFinalized, cacheGenerationFailed,
+    )
+    val effectiveContextFile = if (cacheAllowed) contextFile else null
+    if (hybrid && !cacheAllowed) {
+      // A stale context from an earlier attempt would skip the very
+      // finalization this experiment must prove; drop it.
+      if (contextFile != null && contextFile.isFile) {
+        runCatching { contextFile.delete() }
+      }
+      Log.i(
+        TAG,
+        "NEURAL hibrido sem cache de contexto nesta tentativa " +
+          "(${if (cacheGenerationFailed) "geracao de cache falhou antes" else "aguardando primeira finalizacao"}) " +
+          "modelo=${model.name} grade=$gridWidth " +
+          "opcoes=${NeuralMath.hybridFinalizeOptions(hybrid)}",
+      )
+    }
 
     fun attempt(modelFile: File, generateContextTo: File?): Loaded {
       val started = SystemClock.elapsedRealtime()
@@ -373,14 +420,17 @@ object NeuralSessionLoader {
         "enable_htp_fp16_precision" to "1",
         "htp_performance_mode" to "burst",
       )
-      if (hybrid) {
-        // Documented ORT QNN option: 0 default, 1 faster preparation /
-        // less optimal graph, 2/3 longer preparation. The imported
-        // graph took ~104 s to finalize; mode 1 is the safe documented
-        // value that cuts preparation and may change the finalize
-        // verdict. Embedded sessions keep the default.
-        qnnOptions["htp_graph_finalization_optimization_mode"] = "1"
-      }
+      // Hybrid only: finalize mode 3 + vtcm_mb=8 (modes 0 and 1
+      // already failed with QNN 1002 on the device; see
+      // NeuralMath.hybridFinalizeOptions). Embedded keeps defaults.
+      qnnOptions.putAll(NeuralMath.hybridFinalizeOptions(hybrid))
+      Log.i(
+        TAG,
+        "NEURAL tentativa QNN modelo=${model.name} arquivo=${modelFile.name} " +
+          "hibrido=$hybrid grade=$gridWidth opcoesQnn=$qnnOptions " +
+          "gerandoCacheContexto=${generateContextTo != null} " +
+          "cachePermitido=$cacheAllowed finalizacaoAnterior=$hybridFinalized",
+      )
       val session = try {
         options.addQnn(qnnOptions)
         env.createSession(modelFile.absolutePath, options)
@@ -398,32 +448,50 @@ object NeuralSessionLoader {
             else -> "sem"
           }} criacaoMs=${SystemClock.elapsedRealtime() - started}",
       )
-      return Loaded(session, options, backend, hybrid)
+      // No marker here: creation can succeed with zero QNN nodes.
+      // confirmHybridFinalized writes it after profiling proves nodes.
+      return Loaded(
+        session, options, backend, hybrid,
+        finalizedMarker = if (hybrid && !hybridFinalized && modelFile == model) {
+          finalizedMarker
+        } else {
+          null
+        },
+      )
     }
 
     var qnnError = ""
+    var qnnErrorFull = ""
     // 1) Cached context, when a previous session already compiled it.
-    if (contextFile != null && contextFile.isFile && contextFile.length() > 0) {
+    //    Hybrid sessions only reach here after a first finalization.
+    if (effectiveContextFile != null && effectiveContextFile.isFile &&
+      effectiveContextFile.length() > 0
+    ) {
       try {
-        return attempt(contextFile, null)
+        return attempt(effectiveContextFile, null)
       } catch (error: Throwable) {
         qnnError = error.message ?: error.javaClass.simpleName
-        Log.w(TAG, "NEURAL cache de contexto recusado, apagando: $qnnError")
-        runCatching { contextFile.delete() }
+        qnnErrorFull = NeuralMath.fullErrorText(error)
+        Log.w(
+          TAG,
+          "NEURAL cache de contexto recusado, apagando, erro interno completo: $qnnErrorFull",
+          error,
+        )
+        runCatching { effectiveContextFile.delete() }
       }
     }
     // 2) Original model, generating the context cache for next time.
-    if (contextFile != null) {
+    if (effectiveContextFile != null) {
       try {
-        val loaded = attempt(model, contextFile)
+        val loaded = attempt(model, effectiveContextFile)
         Log.i(
           TAG,
-          "NEURAL cache de contexto ${if (contextFile.isFile) "gravado ${contextFile.length()} bytes" else "nao gravado"}",
+          "NEURAL cache de contexto ${if (effectiveContextFile.isFile) "gravado ${effectiveContextFile.length()} bytes" else "nao gravado"}",
         )
         // Keep the newest few contexts (embedded pair + imported);
         // replaced models must not leave model-sized contexts forever.
         runCatching {
-          contextFile.parentFile?.listFiles { f -> f.name.endsWith(".ctx.onnx") }
+          effectiveContextFile.parentFile?.listFiles { f -> f.name.endsWith(".ctx.onnx") }
             ?.sortedByDescending { it.lastModified() }
             ?.drop(6)
             ?.forEach { it.delete() }
@@ -431,21 +499,50 @@ object NeuralSessionLoader {
         return loaded
       } catch (error: Throwable) {
         qnnError = error.message ?: error.javaClass.simpleName
-        Log.w(TAG, "NEURAL QNN com cache falhou modelo=${model.name}: $qnnError")
-        runCatching { contextFile.delete() }
+        qnnErrorFull = NeuralMath.fullErrorText(error)
+        Log.w(
+          TAG,
+          "NEURAL QNN com cache falhou modelo=${model.name} " +
+            "opcoes=${NeuralMath.hybridFinalizeOptions(hybrid)} " +
+            "erro interno completo: $qnnErrorFull",
+          error,
+        )
+        runCatching { effectiveContextFile.delete() }
+        if (hybrid && cacheFailedMarker != null) {
+          // Generation failed after a proven finalization: keep the
+          // cache off for this model+grid instead of paying a failed
+          // generation compile plus a no-cache compile every opening.
+          runCatching { cacheFailedMarker.writeText("geracao de cache falhou") }
+          Log.w(
+            TAG,
+            "NEURAL geracao de cache hibrido falhou; cache desligado " +
+              "para este modelo/grade nas proximas aberturas",
+          )
+        }
       }
     }
-    // 3) Original model without cache, only when the failure plausibly
-    // came from the cache itself: retrying a graph-finalization failure
-    // would pay the ~104 s compile twice per opening for the same verdict.
-    val cacheSuspect = contextFile == null ||
+    // 3) Original model without cache. This is the hybrid finalize
+    // experiment path (cache gated until first success) and, when the
+    // cache was allowed, only runs if the failure plausibly came from
+    // the cache itself: retrying a graph-finalization failure would
+    // pay the ~104 s compile twice per opening for the same verdict.
+    // The suspect check uses the short message only — the full error
+    // text may mention "context" in class names and force a retry.
+    val cacheSuspect = effectiveContextFile == null ||
       listOf("context", "cache", "ep.context").any { qnnError.lowercase().contains(it) }
     if (cacheSuspect) {
       try {
         return attempt(model, null)
       } catch (error: Throwable) {
         qnnError = error.message ?: error.javaClass.simpleName
-        Log.w(TAG, "NEURAL QNN indisponivel modelo=${model.name} erro completo: $qnnError")
+        qnnErrorFull = NeuralMath.fullErrorText(error)
+        Log.w(
+          TAG,
+          "NEURAL QNN indisponivel modelo=${model.name} hibrido=$hybrid " +
+            "grade=$gridWidth opcoes=${NeuralMath.hybridFinalizeOptions(hybrid)} " +
+            "cachePermitido=$cacheAllowed erro interno completo: $qnnErrorFull",
+          error,
+        )
       }
     }
     if (!allowCpuFallback) {
@@ -467,8 +564,32 @@ object NeuralSessionLoader {
       }
     }
     val session = env.createSession(model.absolutePath, options)
-    Log.i(TAG, "NEURAL sessao criada backend=CPU modelo=${model.name} (QNN: $qnnError)")
+    Log.i(TAG, "NEURAL sessao criada backend=CPU modelo=${model.name} (QNN: $qnnErrorFull)")
     return Loaded(session, options, "CPU (sem NPU)", hybrid)
+  }
+
+  /**
+   * Records a proven hybrid finalization: called only after profiling
+   * shows QNN nodes actually ran. From the next session on, the context
+   * cache is allowed again (generate, then hit), unless generation
+   * itself failed before (`.sem-cache` marker).
+   */
+  fun confirmHybridFinalized(loaded: Loaded, qnnNodes: Int) {
+    val marker = loaded.finalizedMarker ?: return
+    if (!loaded.hybrid || qnnNodes <= 0 || marker.isFile) return
+    runCatching {
+      marker.writeText(
+        "finalizado nosQnn=$qnnNodes opcoes=${NeuralMath.hybridFinalizeOptions(true)}"
+      )
+    }.onSuccess {
+      Log.i(
+        TAG,
+        "NEURAL primeira finalizacao hibrida provada nosQnn=$qnnNodes; " +
+          "cache de contexto liberado para as proximas sessoes",
+      )
+    }.onFailure {
+      Log.w(TAG, "NEURAL nao gravou marcador de finalizacao: ${it.message}")
+    }
   }
 
   /**

@@ -328,6 +328,56 @@ class NeuralMathTest {
   }
 
   @Test
+  fun opcoesFinalizacaoSoNoHibrido() {
+    // Experimento final: modo 3 + VTCM no teto, só no importado híbrido.
+    assertEquals(
+      mapOf(
+        "htp_graph_finalization_optimization_mode" to "3",
+        "vtcm_mb" to "8",
+      ),
+      NeuralMath.hybridFinalizeOptions(hybrid = true),
+    )
+    // Embutidos estritos intactos: nenhuma opção extra.
+    assertTrue(NeuralMath.hybridFinalizeOptions(hybrid = false).isEmpty())
+  }
+
+  @Test
+  fun cacheContextoHibridoSoAposPrimeiraFinalizacao() {
+    // Embutido sempre pode cachear.
+    assertTrue(NeuralMath.contextCacheAllowed(hybrid = false, hybridFinalized = false))
+    assertTrue(NeuralMath.contextCacheAllowed(hybrid = false, hybridFinalized = true))
+    // Híbrido sem finalização provada: sem uso nem geração de cache.
+    assertTrue(!NeuralMath.contextCacheAllowed(hybrid = true, hybridFinalized = false))
+    // Depois da primeira finalização bem-sucedida, o cache volta.
+    assertTrue(NeuralMath.contextCacheAllowed(hybrid = true, hybridFinalized = true))
+    // Se a geração de cache falhar depois, ele fica desligado (sem
+    // pagar compilação dupla a cada abertura).
+    assertTrue(
+      !NeuralMath.contextCacheAllowed(
+        hybrid = true, hybridFinalized = true, cacheGenerationFailed = true,
+      )
+    )
+    assertEquals(
+      "abcdef0123456789-g320-hibrido.ctx.onnx.finalizado",
+      NeuralMath.finalizedMarkerName("abcdef0123456789-g320-hibrido.ctx.onnx"),
+    )
+    assertEquals(
+      "abcdef0123456789-g320-hibrido.ctx.onnx.sem-cache",
+      NeuralMath.cacheFailedMarkerName("abcdef0123456789-g320-hibrido.ctx.onnx"),
+    )
+  }
+
+  @Test
+  fun erroInternoCompletoComCausas() {
+    val inner = IllegalStateException("FinalizeGraphs 1002")
+    val outer = RuntimeException("ORT_FAIL", inner)
+    val text = NeuralMath.fullErrorText(outer)
+    assertTrue(text.contains("java.lang.RuntimeException: ORT_FAIL"))
+    assertTrue(text.contains("java.lang.IllegalStateException: FinalizeGraphs 1002"))
+    assertTrue(NeuralMath.fullErrorText(IllegalStateException()).contains("(sem mensagem)"))
+  }
+
+  @Test
   fun rotuloHibridoHonestoPorContagemDeNos() {
     assertEquals(
       "Híbrido NPU+CPU · nós QNN 143 / CPU 426",
