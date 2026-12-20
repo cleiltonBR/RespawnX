@@ -19,7 +19,7 @@ import java.util.Locale
  * thumbnail/<publisher>/ folders, named with that XMID.
  */
 object XboxCoverCache {
-  private const val TAG = "hakuX-covers"
+  private const val TAG = "RespawnX-covers"
   private const val API = "https://mobcat.zip/XboxIDs/api.php"
   private const val RAW = "https://raw.githubusercontent.com/MobCat/MobCats-original-xbox-game-list/main"
   private const val MAX_COVER_WIDTH = 512
@@ -171,7 +171,7 @@ object XboxCoverCache {
             connectTimeout = 10000
             readTimeout = 20000
             setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "hakuX-Android/1.0")
+            setRequestProperty("User-Agent", "RespawnX-Android/1.0")
           }
           val rows = try {
             if (connection.responseCode !in 200..299) throw IllegalStateException("GitHub X1_Covers HTTP ${connection.responseCode}")
@@ -226,7 +226,7 @@ object XboxCoverCache {
       readTimeout = 15000
       instanceFollowRedirects = true
       setRequestProperty("Accept", "application/json")
-      setRequestProperty("User-Agent", "hakuX-Android/1.0")
+      setRequestProperty("User-Agent", "RespawnX-Android/1.0")
     }
     try {
       val code = connection.responseCode
@@ -298,7 +298,7 @@ object XboxCoverCache {
         connectTimeout = 10000
         readTimeout = 20000
         instanceFollowRedirects = true
-        setRequestProperty("User-Agent", "hakuX-Android/1.0")
+        setRequestProperty("User-Agent", "RespawnX-Android/1.0")
       }
     } catch (e: Exception) {
       Log.w(TAG, "Could not open artwork URL", e)

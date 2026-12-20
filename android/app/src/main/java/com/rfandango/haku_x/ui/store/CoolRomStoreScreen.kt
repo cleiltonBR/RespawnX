@@ -521,7 +521,7 @@ internal fun CoolRomStoreScreen(onOpenDownloads: () -> Unit = {}, openFavorites:
           // notificação continuam valendo fora dela.
           onOpenDownloads()
         }.onFailure { failure ->
-          val reason = failure.message ?: "Não foi possível iniciar este download no HakuX."
+          val reason = failure.message ?: "Não foi possível iniciar este download no RespawnX."
           message = reason
           prepError = reason
         }
@@ -913,13 +913,13 @@ internal fun CoolRomStoreScreen(onOpenDownloads: () -> Unit = {}, openFavorites:
           (fileInfo?.let { info -> info.fileName + (info.sizeLabel?.let { " · $it" } ?: "") }
             ?: "Arquivo .7z do CoolROM") +
           ". O CoolROM libera o link após uma contagem de cerca de 20 segundos; " +
-          "baixando no HakuX, o .7z é extraído automaticamente para a pasta de jogos.",
+          "baixando no RespawnX, o .7z é extraído automaticamente para a pasta de jogos.",
         onBack = { detailsGame = null },
         actions = {
           Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               Button(onClick = { requestDownload(game) }, modifier = Modifier.weight(1f)) {
-                Text("↓  Baixar no HakuX")
+                Text("↓  Baixar no RespawnX")
               }
               OutlinedButton(onClick = { toggleFavorite(game) }, modifier = Modifier.weight(1f)) {
                 Text(if (CoolRomFavorites.key(game.id) in favorites) "♥  Favoritado" else "♡  Favoritos")

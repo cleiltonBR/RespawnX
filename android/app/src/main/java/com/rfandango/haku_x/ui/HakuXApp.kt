@@ -375,14 +375,14 @@ fun HakuXApp(
   if (aboutDialog) {
     AlertDialog(
       onDismissRequest = { aboutDialog = false },
-      title = { Text("Sobre o HakuX") },
+      title = { Text("Sobre o RespawnX") },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Row(verticalAlignment = Alignment.CenterVertically) {
             XboxSphere(size = 40.dp)
             Spacer(Modifier.width(12.dp))
             Column {
-              Text("HakuX FSR", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+              Text("RespawnX FSR", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
               Text("Emulador de Xbox Clássico", style = MaterialTheme.typography.bodySmall, color = Color(0xFF9AA5B1))
             }
           }
@@ -467,7 +467,7 @@ private fun BluishSidebar(
       XboxSphere(size = 40.dp)
       Spacer(Modifier.width(10.dp))
       Column {
-        Text("HakuX", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White)
+        Text("RespawnX", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White)
         Text("Emulador de Xbox Clássico", fontSize = 10.sp, color = Color(0xFF9AA5B1))
       }
     }
@@ -502,7 +502,7 @@ private fun BluishSidebar(
     }
     Spacer(Modifier.weight(1f))
     Text(
-      "HakuX FSR · Build 420 SGSR2",
+      "RespawnX FSR · Build 420 SGSR2",
       fontSize = 10.sp,
       color = Color(0xFF7C8AA0),
       textAlign = TextAlign.Center,

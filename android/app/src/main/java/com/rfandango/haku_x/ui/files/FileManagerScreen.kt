@@ -150,7 +150,7 @@ fun FileManagerScreen(onBack: () -> Unit) {
       selectedPaths = emptySet()
       if (current != null) current = current?.parentFile else onBack()
     },
-    subtitle = current?.absolutePath ?: "Armazenamento privado do HakuX",
+    subtitle = current?.absolutePath ?: "Armazenamento privado do RespawnX",
     snackbar = snackbar,
   ) { padding ->
     LazyColumn(Modifier.fillMaxSize().padding(padding)) {

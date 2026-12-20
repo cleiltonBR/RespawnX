@@ -18,7 +18,7 @@ data class VimmXboxGame(
 
 object VimmXboxRepository {
   private const val BASE_URL = "https://vimm.net/vault/"
-  private const val USER_AGENT = "HakuX-Store/1.0 (Android; native catalog)"
+  private const val USER_AGENT = "RespawnX-Store/1.0 (Android; native catalog)"
 
   fun search(query: String): List<VimmXboxGame> {
     val term = query.trim()
@@ -39,7 +39,7 @@ object VimmXboxRepository {
       val html = (if (status in 200..299) connection.inputStream else connection.errorStream)
         ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
       require(!isCloudflareChallenge(connection, html)) {
-        "O Vimm's Lair exige uma verificação do Cloudflare. Abra a página oficial no navegador, conclua a verificação e tente novamente no HakuX."
+        "O Vimm's Lair exige uma verificação do Cloudflare. Abra a página oficial no navegador, conclua a verificação e tente novamente no RespawnX."
       }
       require(status in 200..299) { "Vimm's Lair respondeu HTTP $status." }
       return parseListing(html)
@@ -86,7 +86,7 @@ object VimmXboxRepository {
         val responseHtml = (if (status in 200..299) pageConnection.inputStream else pageConnection.errorStream)
           ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
         require(!isCloudflareChallenge(pageConnection, responseHtml)) {
-          "O Vimm exige uma verificação do Cloudflare. Abra os detalhes deste jogo no navegador, conclua a verificação e siga as instruções do site. O HakuX não contorna essa proteção."
+          "O Vimm exige uma verificação do Cloudflare. Abra os detalhes deste jogo no navegador, conclua a verificação e siga as instruções do site. O RespawnX não contorna essa proteção."
         }
         if (status == HttpURLConnection.HTTP_NOT_FOUND) continue
         require(status in 200..299) {
@@ -131,7 +131,7 @@ object VimmXboxRepository {
         label.contains("download", ignoreCase = true)
     }
     require(hasActiveDownloadButton) {
-      "O Vimm não disponibilizou um botão de download ativo para este jogo. O HakuX não tentará contornar essa indisponibilidade."
+      "O Vimm não disponibilizou um botão de download ativo para este jogo. O RespawnX não tentará contornar essa indisponibilidade."
     }
 
     fun attribute(source: String, name: String): String? =

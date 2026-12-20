@@ -133,7 +133,7 @@ internal object ArchiveGameInfoRepository {
         ?: listOfNotNull(genreHint),
       rating = steam?.rating,
       platforms = "Xbox Clássico",
-      sourceLabel = if (sources.isEmpty()) "Catálogo HakuX" else sources.joinToString(" + "),
+      sourceLabel = if (sources.isEmpty()) "Catálogo RespawnX" else sources.joinToString(" + "),
     )
     memoryCache[key] = info
     writeDiskCache(context, key, info)
@@ -460,7 +460,7 @@ internal object ArchiveGameInfoRepository {
       genres = json.optJSONArray("genres").toStringList(),
       rating = json.optString("rating").takeIf { it.isNotBlank() },
       platforms = "Xbox Clássico",
-      sourceLabel = json.optString("sourceLabel").ifBlank { "Catálogo HakuX" },
+      sourceLabel = json.optString("sourceLabel").ifBlank { "Catálogo RespawnX" },
     )
   }.getOrNull()
 
@@ -493,7 +493,7 @@ internal object ArchiveGameInfoRepository {
       readTimeout = 12000
       instanceFollowRedirects = true
       setRequestProperty("Accept", "application/json")
-      setRequestProperty("User-Agent", "HakuX-Android/1.0 (game metadata and media)")
+      setRequestProperty("User-Agent", "RespawnX-Android/1.0 (game metadata and media)")
     }
     return try {
       if (connection.responseCode in 200..299) JSONObject(connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }) else null
@@ -669,7 +669,7 @@ internal fun GameDetailsScreen(
           Column(modifier = Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("GAMEPLAY · XBOX CLÁSSICO", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text("Vídeos incorporáveis oficiais da versão Xbox não estão disponíveis nas fontes gratuitas sem chave. " +
-              "O cartão abaixo abre a busca de gameplays da versão Xbox Clássico no YouTube, fora do HakuX.",
+              "O cartão abaixo abre a busca de gameplays da versão Xbox Clássico no YouTube, fora do RespawnX.",
               color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             Card(modifier = Modifier.fillMaxWidth().clickable {
               val query = URLEncoder.encode("\"$title\" Xbox original gameplay", "UTF-8")

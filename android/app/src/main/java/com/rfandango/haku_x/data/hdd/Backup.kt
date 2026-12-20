@@ -19,7 +19,7 @@ import java.util.zip.ZipOutputStream
  * BIOS. Its first entry (MARKER) says what it holds; SaveArchive's zips carry one too.
  */
 object Backup {
-  const val MARKER = "hakuX.properties"
+  const val MARKER = "RespawnX.properties"
 
   /** A hakuX zip's marker: "backup" (this) or "saves" (SaveArchive), when made, and what it holds. */
   class Info(val kind: String, val created: Long, val states: Boolean, val caches: Boolean)
@@ -35,7 +35,7 @@ object Backup {
     p["states"] = info.states.toString()
     p["caches"] = info.caches.toString()
     zip.putNextEntry(ZipEntry(MARKER).apply { time = info.created })
-    p.store(zip, "hakuX")
+    p.store(zip, "RespawnX")
     zip.closeEntry()
   }
 
@@ -126,8 +126,8 @@ object Backup {
         while (true) {
           val e = z.nextEntry ?: break
           if (info == null) {
-            if (e.name != MARKER) throw IOException("não é um backup do hakuX")
-            info = parse(z).also { if (it.kind != "backup") throw IOException("não é um backup do hakuX") }
+            if (e.name != MARKER) throw IOException("não é um backup do RespawnX")
+            info = parse(z).also { if (it.kind != "backup") throw IOException("não é um backup do RespawnX") }
             continue
           }
           val name = e.name.replace('\\', '/').trimEnd('/')
@@ -156,7 +156,7 @@ object Backup {
           }
         }
       }
-      val i = info ?: throw IOException("não é um backup do hakuX")
+      val i = info ?: throw IOException("não é um backup do RespawnX")
       for ((d, t) in dirTimes.asReversed()) d.setLastModified(t)
 
       swap(File(native, "hdd"), File(tmp, "hdd").apply { mkdirs() }) { old, cur ->

@@ -273,7 +273,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
       _state.update { it.copy(folderReady = true) }
       val t0 = SystemClock.elapsedRealtime()
       val games = withContext(Dispatchers.IO) { GameScanner.scan(app, ready) }
-      Log.i("hakuX-library", "scan: ${games.size} games in ${ready.size} folders, ${SystemClock.elapsedRealtime() - t0} ms")
+      Log.i("RespawnX-library", "scan: ${games.size} games in ${ready.size} folders, ${SystemClock.elapsedRealtime() - t0} ms")
       val info = withContext(Dispatchers.IO) {
         games.mapNotNull { g -> discInfo.cached(g)?.let { g.uri to it } }.toMap(HashMap())
       }

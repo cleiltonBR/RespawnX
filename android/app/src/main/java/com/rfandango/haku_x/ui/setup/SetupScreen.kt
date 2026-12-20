@@ -127,7 +127,7 @@ fun SetupScreen(onDone: () -> Unit) {
     }
     OnboardingCard("Lossless Scaling · Frame Generation") {
       Text(
-        "Opcional: selecione sua Lossless.dll original (Windows x64). O HakuX guarda o arquivo em seus dados privados e lê apenas os shaders; não executa a DLL.",
+        "Opcional: selecione sua Lossless.dll original (Windows x64). O RespawnX guarda o arquivo em seus dados privados e lê apenas os shaders; não executa a DLL.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )

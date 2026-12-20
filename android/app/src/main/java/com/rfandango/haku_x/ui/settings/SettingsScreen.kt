@@ -125,6 +125,7 @@ fun SettingsScreen(
   var prebuildShaders by remember { mutableStateOf(prefs.prebuildShaders) }
   var consoleTiming by remember { mutableStateOf(prefs.consoleTiming) }
   var showFps by remember { mutableStateOf(prefs.showFps) }
+  var bannerStatic by remember { mutableStateOf(prefs.bannerStatic) }
   var libraryCoverScale by remember { mutableStateOf(prefs.libraryCoverScale) }
   var automatic3dCovers by remember { mutableStateOf(prefs.automatic3dCovers) }
   var showHitches by remember { mutableStateOf(prefs.showHitches) }
@@ -427,6 +428,12 @@ fun SettingsScreen(
         modifier = Modifier.clickable { themeDialog = true },
       )
       SwitchItem(
+        title = "Banner estático",
+        summary = "Usar imagem parada no banner da tela inicial em vez do vídeo em loop.",
+        checked = bannerStatic,
+        onChange = { bannerStatic = it; prefs.bannerStatic = it },
+      )
+      SwitchItem(
         title = stringResource(R.string.settings_uncap),
         summary = stringResource(R.string.settings_uncap_desc) + " " +
           stringResource(R.string.settings_applies_next_start),
@@ -466,7 +473,7 @@ fun SettingsScreen(
       )
       ListItem(
         headlineContent = { Text("Gerenciador de arquivos") },
-        supportingContent = { Text("Visualizar e exportar arquivos internos do HakuX sem apagá-los.") },
+        supportingContent = { Text("Visualizar e exportar arquivos internos do RespawnX sem apagá-los.") },
         modifier = Modifier.clickable(onClick = onFileManager),
       )
       if (previous) {
@@ -789,9 +796,9 @@ fun SettingsScreen(
         },
       )
       ListItem(
-        headlineContent = { Text("Sobre o HakuX") },
+        headlineContent = { Text("Sobre o RespawnX") },
         supportingContent = {
-          Text("HakuX FSR · Build 420 SGSR2 · versão ${Updates.installedVersion(context)}\nReviva os clássicos. Com qualidade ainda maior.")
+          Text("RespawnX FSR · Build 420 SGSR2 · versão ${Updates.installedVersion(context)}\nReviva os clássicos. Com qualidade ainda maior.")
         },
       )
 

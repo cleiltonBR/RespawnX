@@ -146,7 +146,7 @@ class ArchiveDownloadService : Service() {
       item?.status == ArchiveDownload.Status.EXTRACTING -> "Extraindo arquivos…"
       else -> "Preparando downloads"
     }
-    val title = torrent?.name ?: item?.title ?: "Downloads do HakuX"
+    val title = torrent?.name ?: item?.title ?: "Downloads do RespawnX"
     val builder = NotificationCompat.Builder(this, CHANNEL_ID)
       .setSmallIcon(android.R.drawable.stat_sys_download)
       .setContentTitle(title)
@@ -183,7 +183,7 @@ class ArchiveDownloadService : Service() {
   private fun createNotificationChannel() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       getSystemService(NotificationManager::class.java).createNotificationChannel(
-        NotificationChannel(CHANNEL_ID, "Downloads do HakuX", NotificationManager.IMPORTANCE_LOW),
+        NotificationChannel(CHANNEL_ID, "Downloads do RespawnX", NotificationManager.IMPORTANCE_LOW),
       )
     }
   }

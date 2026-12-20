@@ -60,7 +60,7 @@ object StoreCatalogRepository {
       readTimeout = READ_TIMEOUT_MS
       instanceFollowRedirects = true
       setRequestProperty("Accept", "application/json")
-      setRequestProperty("User-Agent", "HakuX-Store/1")
+      setRequestProperty("User-Agent", "RespawnX-Store/1")
     }
     try {
       val status = connection.responseCode
@@ -146,7 +146,7 @@ object StoreCatalogRepository {
       readTimeout = READ_TIMEOUT_MS
       instanceFollowRedirects = true
       setRequestProperty("Range", "bytes=0-0")
-      setRequestProperty("User-Agent", "HakuX-Store/1")
+      setRequestProperty("User-Agent", "RespawnX-Store/1")
     }
     return try {
       val status = connection.responseCode
@@ -280,7 +280,7 @@ object InternetArchiveXboxRepository {
         readTimeout = 10_000
         instanceFollowRedirects = true
         setRequestProperty("Accept", "application/json")
-        setRequestProperty("User-Agent", "HakuX/1.0 (Android; Xbox game cover lookup)")
+        setRequestProperty("User-Agent", "RespawnX/1.0 (Android; Xbox game cover lookup)")
       }
       return try {
         if (connection.responseCode !in 200..299) null
@@ -338,7 +338,7 @@ object InternetArchiveXboxRepository {
       readTimeout = 30_000
       instanceFollowRedirects = true
       setRequestProperty("Accept", "application/json")
-      setRequestProperty("User-Agent", "HakuX-Store/1.0")
+      setRequestProperty("User-Agent", "RespawnX-Store/1.0")
     }
     try {
       val status = connection.responseCode

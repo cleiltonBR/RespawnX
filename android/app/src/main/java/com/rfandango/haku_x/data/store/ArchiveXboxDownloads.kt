@@ -37,7 +37,7 @@ data class ArchiveDownloadOption(
   val bytes: Long,
   val downloadUrl: String,
   val requestHeaders: Map<String, String> = emptyMap(),
-  // User-Agent a usar neste download; null usa o padrão "HakuX-Store/1.0".
+  // User-Agent a usar neste download; null usa o padrão "RespawnX-Store/1.0".
   // Downloads vindos de WebView (ex.: CoolROM) passam o UA do navegador,
   // porque alguns servidores rejeitam UA desconhecido com HTTP 403.
   val userAgent: String? = null,
@@ -163,7 +163,7 @@ object ArchiveXboxDownloads {
       readTimeout = 20_000
       instanceFollowRedirects = true
       setRequestProperty("Accept", "application/json")
-      setRequestProperty("User-Agent", "HakuX-Store/1.0")
+      setRequestProperty("User-Agent", "RespawnX-Store/1.0")
     }
     try {
       val status = connection.responseCode
@@ -237,7 +237,7 @@ object ArchiveXboxDownloads {
         connectTimeout = 25_000
         readTimeout = 90_000
         instanceFollowRedirects = false
-        setRequestProperty("User-Agent", userAgent?.takeIf { it.isNotBlank() } ?: "HakuX-Store/1.0")
+        setRequestProperty("User-Agent", userAgent?.takeIf { it.isNotBlank() } ?: "RespawnX-Store/1.0")
         setRequestProperty("Accept-Encoding", "identity")
         if (rangeEnd >= 0L) setRequestProperty("Range", "bytes=$offset-$rangeEnd")
         else if (offset > 0L) setRequestProperty("Range", "bytes=$offset-")
@@ -560,7 +560,7 @@ object ArchiveXboxDownloads {
       ?: error("Escolha uma pasta de destino em Configurações → Jogos antes de importar o jogo.")
     check(Storage.isFolderReady(app, folderUri)) { "A pasta de destino da Biblioteca não está disponível." }
     val hasWrite = app.contentResolver.persistedUriPermissions.any { it.uri == folderUri && it.isWritePermission }
-    check(hasWrite) { "O HakuX não tem permissão de gravação na pasta da Biblioteca. Selecione-a novamente." }
+    check(hasWrite) { "O RespawnX não tem permissão de gravação na pasta da Biblioteca. Selecione-a novamente." }
     val root = DocumentFile.fromTreeUri(app, folderUri)
       ?: error("Não foi possível abrir a pasta da Biblioteca.")
     check(root.canWrite()) { "A pasta da Biblioteca não permite gravação." }
@@ -680,7 +680,7 @@ object ArchiveXboxDownloads {
         ?: error("Escolha uma pasta de destino em Configurações → Jogos antes de baixar.")
       check(Storage.isFolderReady(app, folderUri)) { "A pasta de destino não está disponível." }
       val hasWrite = app.contentResolver.persistedUriPermissions.any { it.uri == folderUri && it.isWritePermission }
-      check(hasWrite) { "O HakuX não tem permissão de gravação na pasta de destino. Selecione-a novamente." }
+      check(hasWrite) { "O RespawnX não tem permissão de gravação na pasta de destino. Selecione-a novamente." }
       val root = DocumentFile.fromTreeUri(app, folderUri)
         ?: error("Não foi possível abrir a pasta de destino.")
       check(root.canWrite()) { "A pasta de destino não permite gravação." }

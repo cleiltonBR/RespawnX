@@ -1,6 +1,11 @@
 package com.rfandango.haku_x.ui.library
 
 import android.content.Context
+import android.content.Intent
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
+import android.view.Surface
+import android.view.TextureView
 import android.content.res.Configuration
 import android.net.Uri
 import android.text.format.Formatter
@@ -8,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +25,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -91,6 +98,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -176,12 +187,6 @@ fun LibraryScreen(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        XboxSphere(size = 38.dp)
-        Spacer(Modifier.width(10.dp))
-        Column {
-          Text("HakuX", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
-          Text("Emulador de Xbox Clássico", style = MaterialTheme.typography.labelSmall, color = Color(0xFF9BFF91))
-        }
         Spacer(Modifier.weight(1f))
         if (!screenLandscape) {
           IconButton(onClick = { if (state.dashboard) onDashboard() else dashboardAsk = true }) {
@@ -222,6 +227,7 @@ fun LibraryScreen(
             icons = state.icons,
             covers = state.covers,
             coverScale = coverScale,
+            bannerStatic = prefs.bannerStatic,
             landscape = screenLandscape,
             favoriteKeys = favoriteKeys,
             onToggleFavorite = { game ->
@@ -284,6 +290,7 @@ private fun HomeLibrary(
   icons: Map<Uri, ImageBitmap>,
   covers: Map<Uri, ImageBitmap>,
   coverScale: Float,
+  bannerStatic: Boolean,
   landscape: Boolean,
   favoriteKeys: Set<String>,
   onToggleFavorite: (Game) -> Unit,
@@ -312,10 +319,10 @@ private fun HomeLibrary(
   fun gameKeyFor(game: Game) =
     GameOverrides.gameKey(info[game.uri]?.titleId ?: 0L, info[game.uri]?.version ?: 0L, game.relativePath)
 
-  LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
-    item(key = "console-banner") {
-      ConsoleBanner(landscape)
-    }
+  Column(Modifier.fillMaxSize()) {
+    // Fixed banner: it never scrolls away; only the library grid below moves.
+    RespawnBanner(landscape, bannerStatic)
+    LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 16.dp)) {
     item(key = "library-label") {
       Text("BIBLIOTECA", Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
     }
@@ -349,6 +356,7 @@ private fun HomeLibrary(
         textAlign = TextAlign.Center,
       )
     }
+    }
   }
 
   menuFor?.let { uri ->
@@ -379,18 +387,99 @@ private fun HomeLibrary(
   }
 }
 
-/** The home's fixed identity banner: the classic Xbox console + controller
- * with the Earth behind it (approved 2026-12-08). No game, no buttons:
- * launching is a tap on a grid cover. */
+/** The home's fixed RespawnX identity banner (approved 2026-12-20): heroes,
+ * muzzle flashes/projectiles and green particles in a muted loop, or the
+ * still image when the user picks the static banner. The YouTube icon and
+ * @emulatudo drawn in the art are clickable (transparent touch area). */
 @Composable
-private fun ConsoleBanner(landscape: Boolean) {
-  Image(
-    painterResource(R.drawable.hakux_console_banner),
-    contentDescription = "Console Xbox clássico",
-    contentScale = ContentScale.Crop,
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-      .height(if (landscape) 200.dp else 240.dp)
-      .clip(RoundedCornerShape(18.dp)),
+private fun RespawnBanner(landscape: Boolean, static: Boolean) {
+  val context = LocalContext.current
+  Box(
+    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Box(
+      Modifier.then(if (landscape) Modifier.fillMaxWidth(0.62f) else Modifier.fillMaxWidth())
+        .aspectRatio(16f / 9f)
+        .clip(RoundedCornerShape(18.dp)),
+    ) {
+      Image(
+        painterResource(R.drawable.respawnx_banner),
+        contentDescription = "RespawnX — Emulador de Xbox Clássico, por cleiltonBR",
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize(),
+      )
+      if (!static) BannerVideo(Modifier.fillMaxSize())
+      // Transparent touch area over the YouTube icon + @emulatudo in the art.
+      Box(
+        Modifier.align(Alignment.BottomStart)
+          .fillMaxWidth(0.34f)
+          .fillMaxHeight(0.20f)
+          .clickable {
+            runCatching {
+              context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://youtube.com/@emulatudo")))
+            }
+          }
+          .semantics { contentDescription = "Abrir o canal @emulatudo no YouTube" },
+      )
+    }
+  }
+}
+
+/** The banner's muted looping video; pauses with the lifecycle (leaving the
+ * home or backgrounding the app) and releases the player on dispose. The
+ * still image underneath stays as the fallback if playback fails. */
+@Composable
+private fun BannerVideo(modifier: Modifier = Modifier) {
+  val context = LocalContext.current
+  val lifecycleOwner = LocalLifecycleOwner.current
+  var player by remember { mutableStateOf<MediaPlayer?>(null) }
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_PAUSE -> runCatching { player?.pause() }
+        Lifecycle.Event.ON_RESUME -> runCatching { player?.start() }
+        else -> Unit
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose {
+      lifecycleOwner.lifecycle.removeObserver(observer)
+      runCatching { player?.release() }
+      player = null
+    }
+  }
+  AndroidView(
+    modifier = modifier,
+    factory = { ctx ->
+      TextureView(ctx).apply {
+        isOpaque = false
+        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+          override fun onSurfaceTextureAvailable(surface: SurfaceTexture, w: Int, h: Int) {
+            runCatching {
+              val mp = MediaPlayer()
+              val afd = ctx.resources.openRawResourceFd(R.raw.respawnx_banner)
+              mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+              afd.close()
+              mp.setSurface(Surface(surface))
+              mp.isLooping = true
+              mp.setVolume(0f, 0f)
+              mp.setOnPreparedListener { it.start() }
+              mp.setOnErrorListener { _, _, _ -> true }
+              mp.prepareAsync()
+              player = mp
+            }
+          }
+          override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, w: Int, h: Int) {}
+          override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+            runCatching { player?.release() }
+            player = null
+            return true
+          }
+          override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {}
+        }
+      }
+    },
   )
 }
 
