@@ -44,6 +44,11 @@ void nc_present_set_nis(bool on, float sharpness);
 /* ReShade-style post-processing (swapchain.h HlePostFx): the whole struct
  * at once, from the quick menu's JNI setter and the postfx_*= launch args. */
 void nc_present_set_postfx(const HlePostFx *postfx);
+/* Relighting por profundidade (swapchain.h HleRelight): idem, do menu
+ * rápido (JNI) e dos args relight_*= de lançamento. */
+void nc_present_set_relight(const HleRelight *relight);
+/* Idem, reaplicação de lançamento: esquece o recuo por custo anterior. */
+void nc_present_relight_reset_cost(void);
 /* The master switch of the post chain (native and ReShade runtime alike). */
 bool nc_present_postfx_master(void);
 /* A ReShade runtime change (technique/uniform/reset): force a redraw

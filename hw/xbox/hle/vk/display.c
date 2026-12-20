@@ -17,6 +17,12 @@ typedef struct HleDispSlot {
     VkImage img;
     VkImageView view;
     VkDeviceMemory mem;
+    /* Relighting: depth da cena em R32F, criado sob demanda no primeiro
+     * swap com o efeito ligado (desligado, nem a imagem existe). */
+    VkImage depth_img;
+    VkImageView depth_view;
+    VkDeviceMemory depth_mem;
+    bool depth_valid;           /* o frame neste slot tem depth convertido */
     int state;
     bool held;
     uint32_t swap_id;
@@ -37,6 +43,15 @@ static struct {
 
 static void slot_free_vk(HleDispSlot *s)
 {
+    if (s->depth_view) {
+        T.vkDestroyImageView(g_hvk.dev, s->depth_view, NULL);
+    }
+    if (s->depth_img) {
+        T.vkDestroyImage(g_hvk.dev, s->depth_img, NULL);
+    }
+    if (s->depth_mem) {
+        T.vkFreeMemory(g_hvk.dev, s->depth_mem, NULL);
+    }
     if (s->view) {
         T.vkDestroyImageView(g_hvk.dev, s->view, NULL);
     }
@@ -160,6 +175,98 @@ VkImage hle_disp_image(int slot)
     return g_disp.s[slot].img;
 }
 
+/* Relighting: quem quer o depth copiado a cada swap é o presenter
+ * (hle_present_set_relight); o render thread só lê a flag, relaxed e
+ * uma vez por frame (cache em back.c) — nenhum dado acompanha a flag,
+ * então não há o que sincronizar além dela mesma. */
+static bool g_depth_wanted;
+
+void hle_disp_set_depth_wanted(bool wanted)
+{
+    hle_atomic_set(&g_depth_wanted, wanted);
+}
+
+bool hle_disp_depth_wanted(void)
+{
+    return hle_atomic_read(&g_depth_wanted);
+}
+
+/* A imagem de depth R32F do slot, criada na primeira vez que um swap a
+ * pede (slot reservado por begin_write: o presenter não o está lendo).
+ * Falha de formato/alocação não derruba o display: o frame sai sem
+ * depth e o relighting não atua nele (log uma vez). */
+VkImage hle_disp_depth_image(int slot, VkImageView *view)
+{
+    HleDispSlot *s = &g_disp.s[slot];
+    *view = VK_NULL_HANDLE;
+    if (!s->depth_img) {
+        static bool s_warned;
+        VkFormatProperties fp;
+        vkGetPhysicalDeviceFormatProperties(g_hvk.phys, VK_FORMAT_R32_SFLOAT, &fp);
+        const VkFormatFeatureFlags need = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                          VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
+        VkImageCreateInfo ici = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+            .imageType = VK_IMAGE_TYPE_2D, .format = VK_FORMAT_R32_SFLOAT,
+            .extent = { g_disp.w, g_disp.h, 1 }, .mipLevels = 1, .arrayLayers = 1,
+            .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+            .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
+        VkMemoryRequirements mr = { 0 };
+        int mt = -1;
+        if ((fp.optimalTilingFeatures & need) == need &&
+            T.vkCreateImage(g_hvk.dev, &ici, NULL, &s->depth_img) == VK_SUCCESS) {
+            T.vkGetImageMemoryRequirements(g_hvk.dev, s->depth_img, &mr);
+            mt = hle_vk_memtype(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
+            if (mt < 0) {
+                mt = hle_vk_memtype(mr.memoryTypeBits, 0, 0);
+            }
+        }
+        VkMemoryAllocateInfo mai = {
+            .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+            .allocationSize = mr.size, .memoryTypeIndex = (uint32_t)mt };
+        VkImageViewCreateInfo vci = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = s->depth_img,
+            .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = VK_FORMAT_R32_SFLOAT,
+            .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
+        if (mt < 0 || T.vkAllocateMemory(g_hvk.dev, &mai, NULL, &s->depth_mem) != VK_SUCCESS ||
+            T.vkBindImageMemory(g_hvk.dev, s->depth_img, s->depth_mem, 0) != VK_SUCCESS ||
+            T.vkCreateImageView(g_hvk.dev, &vci, NULL, &s->depth_view) != VK_SUCCESS) {
+            if (!s_warned) {
+                s_warned = true;
+                hle_log("hakuX-hle-back",
+                        "relighting: sem imagem de depth R32F %ux%u (formato ou memória); efeito não atua",
+                        g_disp.w, g_disp.h);
+            }
+            if (s->depth_view) {
+                T.vkDestroyImageView(g_hvk.dev, s->depth_view, NULL);
+                s->depth_view = VK_NULL_HANDLE;
+            }
+            if (s->depth_img) {
+                T.vkDestroyImage(g_hvk.dev, s->depth_img, NULL);
+                s->depth_img = VK_NULL_HANDLE;
+            }
+            if (s->depth_mem) {
+                T.vkFreeMemory(g_hvk.dev, s->depth_mem, NULL);
+                s->depth_mem = VK_NULL_HANDLE;
+            }
+            return VK_NULL_HANDLE;
+        }
+        hle_log("hakuX-hle-back", "relighting: imagem de depth R32F %ux%u criada (slot %d)",
+                g_disp.w, g_disp.h, slot);
+    }
+    *view = s->depth_view;
+    return s->depth_img;
+}
+
+void hle_disp_mark_depth(int slot, bool valid)
+{
+    hle_mutex_lock(&g_disp.lock);
+    g_disp.s[slot].depth_valid = valid;
+    hle_mutex_unlock(&g_disp.lock);
+}
+
 /* Slot i (holding swap_id) becomes the front image; the front one before
  * and older frames not shown are let go. Under the lock. */
 static void to_front(int i, uint32_t swap_id)
@@ -237,6 +344,7 @@ int hle_disp_begin_write(uint32_t swap_id, uint64_t value)
     if (pick >= 0) {
         HleDispSlot *s = &g_disp.s[pick];
         s->state = SLOT_PENDING;          /* reserved: nobody else picks it */
+        s->depth_valid = false;           /* até a conversão deste swap marcar */
         s->swap_id = swap_id;
         hle_hitch_frame(swap_id, HLE_FR_WRITE);
         s->value = value;
@@ -315,7 +423,8 @@ bool hle_disp_acquire(HleDispFrame *f)
                 shown = s_last_shown;
             }
             s->held = true;
-            *f = (HleDispFrame){ i, g_disp.gen, s->swap_id, g_disp.w, g_disp.h, s->value, s->img, s->view };
+            *f = (HleDispFrame){ i, g_disp.gen, s->swap_id, g_disp.w, g_disp.h, s->value, s->img, s->view,
+                                 s->depth_valid ? s->depth_view : VK_NULL_HANDLE, s->depth_valid };
             found = true;
             break;
         }

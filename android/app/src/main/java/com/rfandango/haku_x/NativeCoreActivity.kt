@@ -66,6 +66,7 @@ import com.rfandango.haku_x.data.NeuralModelChoice
 import com.rfandango.haku_x.data.NeuralOverlay
 import com.rfandango.haku_x.data.PastaJogoException
 import com.rfandango.haku_x.data.PlayerSlot
+import com.rfandango.haku_x.data.RelightMath
 import com.rfandango.haku_x.data.RunSettings
 import com.rfandango.haku_x.data.SaveStateStore
 import com.rfandango.haku_x.data.XboxDisc
@@ -190,6 +191,15 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
           if (nisOn) status += if (n[1] == 1) "NIS: $nisState • ${n[4]}x${n[5]} → ${n[6]}x${n[7]}" else "NIS: OFF"
           if (casOn) status += "CAS: $casState • nitidez $sharpness"
           if (gpuOn) status += "GPU: ${if (n[0] == 1) "OK" else "INDISPONÍVEL"} • motivo: $reason"
+          val rl = nativeGetRelightStatus()
+          if (rl != null && rl.size >= 5 && rl[0] > 0f) {
+            status += if (rl[1] > 0f) {
+              "ILUMINAÇÃO: DESLIGADA POR CUSTO (religue no menu)"
+            } else {
+              val custo = if (rl[3] >= 0f) "%.2f ms".format(java.util.Locale.US, rl[3]) else "-- ms"
+              "ILUMINAÇÃO: qualidade ${rl[2].toInt()} • $custo • depth ${if (rl[4] > 0f) "ok" else "sem"}"
+            }
+          }
           v.text = status.joinToString("\n")
         } else {
           v.text = ""
@@ -489,6 +499,10 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     args += "postfx_contrast=${settings.postfxContrast}"
     args += "postfx_temperature=${settings.postfxTemperature}"
     args += "postfx_vignette=${settings.postfxVignette}"
+    /* Iluminação por profundidade (relighting em espaço de tela, sem
+     * ray tracing): o passe roda no presenter antes de FXAA/LSFG. */
+    args += "relight_enabled=${if (settings.relightEnabled) 1 else 0}"
+    args += "relight_intensity=${RelightMath.intensityFraction(settings.relightIntensityPercent)}"
     /* ReShade FX runtime: the folder holding the downloaded shader packs
      * (the runtime is created from it when the swapchain is created). */
     args += "reshade_dir=${ReshadeShaders.dir(this).absolutePath}"
@@ -940,7 +954,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
       letterSpacing = 0.025f
       setPadding(0, 0, 0, 0)
-      maxLines = 6
+      maxLines = 7
     }
     val nisParams = RelativeLayout.LayoutParams(
       RelativeLayout.LayoutParams.WRAP_CONTENT,
@@ -2617,6 +2631,39 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         onDragEnd = { setMenuDimmed(false, null) },
       )
       addQuickRow(container, neuralIntensityRow.view)
+      // Iluminação por profundidade: mesmo padrão global+por jogo do
+      // neural, aplicada ao vivo pelo JNI do presenter.
+      fun applyRelightLive() {
+        val current = RunSettings(prefs, gameOverrides())
+        nativeSetRelight(current.relightEnabled, RelightMath.intensityFraction(current.relightIntensityPercent))
+      }
+      lateinit var relightIntensityRow: SliderRow
+      addQuickRow(container, quickSwitch(
+        "Iluminação por profundidade (experimental)",
+        neuralSettings.relightEnabled,
+      ) { on ->
+        writeNeural(GameSetting.RELIGHT, on.toString()) { prefs.relightEnabled = on }
+        relightIntensityRow.setEnabled(on)
+        applyRelightLive()
+      }.view)
+      relightIntensityRow = makeSliderRow(
+        title = "Intensidade da iluminação",
+        initial = neuralSettings.relightIntensityPercent.coerceIn(0, 100),
+        max = 100,
+        valueLabel = { "$it%" },
+        startLabel = "0%",
+        endLabel = "100%",
+        enabled = neuralSettings.relightEnabled,
+        onValueChange = {
+          writeNeural(GameSetting.RELIGHT_INTENSITY, it.toString()) {
+            prefs.relightIntensityPercent = it
+          }
+          applyRelightLive()
+        },
+        onDragStart = { setMenuDimmed(true, relightIntensityRow.view) },
+        onDragEnd = { setMenuDimmed(false, null) },
+      )
+      addQuickRow(container, relightIntensityRow.view)
     }
 
     fun lsfgRows(container: LinearLayout) {
@@ -3839,6 +3886,15 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       vibrance: Boolean, vibranceStrength: Float,
       color: Boolean, saturation: Float, contrast: Float, temperature: Float, vignette: Float,
     )
+
+    /** Iluminação por profundidade ao vivo (intensidade 0-1). */
+    @JvmStatic
+    external fun nativeSetRelight(enabled: Boolean, intensity: Float)
+
+    /** Estado do relighting: [ligado, desligadoPorCusto, qualidade 2/1/0,
+     * custo médio ms (-1 sem medição), depth válido] como 0/1 e valores. */
+    @JvmStatic
+    external fun nativeGetRelightStatus(): FloatArray?
 
     /** ReShade FX runtime (native/reshade_hakux.cpp): the real .fx effects.
      * list() returns the effects/techniques/uniforms as JSON; when the

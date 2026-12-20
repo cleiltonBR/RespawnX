@@ -107,6 +107,24 @@ void nc_present_set_postfx(const HlePostFx *postfx)
     atomic_fetch_add_explicit(&g_postfx_gen, 1, memory_order_relaxed);
 }
 
+/* Relighting por profundidade: mesmo caminho do postfx (struct inteira,
+ * clamp no presenter, geração no unchanged-key p/ redesenhar frame
+ * parado quando o slider anda). */
+void nc_present_set_relight(const HleRelight *relight)
+{
+    if (!relight) return;
+    hle_present_set_relight(relight);
+    atomic_fetch_add_explicit(&g_postfx_gen, 1, memory_order_relaxed);
+}
+
+/* Args de lançamento reaplicados (jogo novo): o recuo por custo da
+ * sessão anterior não vale para esta, mesmo com as opções idênticas. */
+void nc_present_relight_reset_cost(void)
+{
+    hle_present_relight_reset_cost();
+    atomic_fetch_add_explicit(&g_postfx_gen, 1, memory_order_relaxed);
+}
+
 /* The master switch of the native post chain (also the master switch
  * for the ReShade FX runtime: the runtime only renders while this is
  * on; while it is off the native chain is off too). */

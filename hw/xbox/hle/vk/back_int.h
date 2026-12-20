@@ -192,6 +192,9 @@ unsigned hle_draw_fb_stages(const HleCmdDraw *c, uint32_t rt_id);
 /* debug (pixel history): the draw state's alpha test enable, func, ref, blend
  * enable, src << 16 | dst, z enable << 16 | z write, z func, colour write mask */
 void hle_draw_rs_brief(uint32_t out[9]);
+/* O ZENABLE do estado de desenho atual (0 desligado, 1 z, 2 W-buffer);
+ * 0 sem estado válido. O relighting (back.c) recusa depth de W-buffer. */
+int hle_draw_zenable(void);
 /* Combiner stages of draw c read the colour target rt_id at coordinates of
  * their own (not its pixel, which fbfetch reads): outside the pass,
  * hle_draw_snap copies it and the draw samples the copy; hle_draw_snap_end
@@ -245,8 +248,30 @@ typedef struct HleDispFrame {
     uint64_t value;             /* the render timeline's (hle_tl_sem) when it was done */
     VkImage img;
     VkImageView view;
+    /* Relighting: a cena depth convertida p/ R32F no mesmo submit do
+     * swap (vk/relight.c), em SHADER_READ_ONLY_OPTIMAL, mesmo w x h da
+     * cor. depth_valid=false: sem depth confiável neste frame (efeito
+     * não atua, imagem normal); depth_view pode ser NULL. */
+    VkImageView depth_view;
+    bool depth_valid;
 } HleDispFrame;
 bool hle_disp_acquire(HleDispFrame *f);
+/* Render thread, no swap com relighting ligado: a imagem/view de depth
+ * do slot reservado (criadas sob demanda; VK_NULL_HANDLE = sem suporte
+ * ou falha, o frame sai sem depth) e a marca de validade deste frame.
+ * begin_write já limpa a validade; marcar só depois de gravar a
+ * conversão no command buffer do swap. */
+VkImage hle_disp_depth_image(int slot, VkImageView *view);
+void hle_disp_mark_depth(int slot, bool valid);
+/* vk/relight.c: converte o depth de ds (região mostrada sw x sh em
+ * pixels do host) para a imagem R32F dst (dw x dh) do slot do display,
+ * no command buffer do swap, normalizando o range da viewport da cena:
+ * saída = clamp((depth - minz) * inv_range). false = não deu. */
+bool hle_relight_depth_convert(VkCommandBuffer cb, unsigned frame_slot,
+                               HleVkSurf *ds, uint32_t sw, uint32_t sh,
+                               VkImage dst, VkImageView dst_view,
+                               uint32_t dw, uint32_t dh,
+                               float minz, float inv_range);
 /* The slots' generation (made again at a resize): inside use_begin/end. */
 uint32_t hle_disp_gen(void);
 void hle_disp_use_begin(void);

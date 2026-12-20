@@ -137,6 +137,8 @@ fun SettingsScreen(
   var lsfgMultiplier by remember { mutableIntStateOf(prefs.lsfgMultiplier) }
   var lsfgPerformance by remember { mutableStateOf(prefs.lsfgPerformanceMode) }
   var lsfgFlowScale by remember { mutableIntStateOf(prefs.lsfgFlowScalePercent) }
+  var relightEnabled by remember { mutableStateOf(prefs.relightEnabled) }
+  var relightIntensity by remember { mutableIntStateOf(prefs.relightIntensityPercent) }
   var neuralEnabled by remember { mutableStateOf(prefs.neuralEnabled) }
   var neuralIntensity by remember { mutableIntStateOf(prefs.neuralIntensityPercent) }
   var neuralGrid by remember { mutableIntStateOf(prefs.neuralGridWidth) }
@@ -772,6 +774,35 @@ fun SettingsScreen(
           )
         },
         modifier = Modifier.clickable { pickLsfgDll.launch(arrayOf("*/*")) },
+      )
+      Section("ILUMINAÇÃO POR PROFUNDIDADE")
+      Hint(
+        "Protótipo em espaço de tela: sombras de contato, oclusão ambiente (cantos e " +
+          "contato de objetos com o chão) e bloom seletivo, calculados da profundidade " +
+          "real da cena no presenter. Não é ray tracing. Se o custo do passe passar do " +
+          "teto, ele recua sozinho (menos amostras, depois desliga) e o motivo fica no log. " +
+          "Sem profundidade confiável num jogo, o efeito simplesmente não atua.",
+      )
+      SwitchItem(
+        title = "Iluminação por profundidade (experimental)",
+        summary = if (relightEnabled) {
+          "Ligada · intensidade $relightIntensity% · vale a partir da próxima vez que o jogo iniciar"
+        } else {
+          "Desligada por padrão · nenhum passe extra com ela desligada"
+        },
+        checked = relightEnabled,
+        onChange = { relightEnabled = it; prefs.relightEnabled = it },
+      )
+      GraphicsSlider(
+        title = "Intensidade",
+        valueLabel = "$relightIntensity%",
+        value = relightIntensity.toFloat(),
+        valueRange = 0f..100f,
+        steps = 19,
+        startLabel = "0%",
+        endLabel = "100%",
+        onValueChange = { relightIntensity = it.toInt().coerceIn(0, 100); prefs.relightIntensityPercent = relightIntensity },
+        enabled = relightEnabled,
       )
       Section("RENDERIZAÇÃO NEURAL")
       Hint(

@@ -311,6 +311,18 @@ class AppPrefs(context: Context) {
     get() = sp.getString(KEY_LSFG_DLL_PATH, "") ?: ""
     set(value) = sp.edit { if (value.isBlank()) remove(KEY_LSFG_DLL_PATH) else putString(KEY_LSFG_DLL_PATH, value) }
 
+  /** Relighting por profundidade (experimental): sombras de contato, AO e
+   * bloom seletivo a partir do depth da cena, em espaço de tela (não é
+   * ray tracing). Desligado por padrão; desligado, nenhum passe extra. */
+  var relightEnabled: Boolean
+    get() = sp.getBoolean(KEY_RELIGHT_ENABLED, false)
+    set(value) = sp.edit { putBoolean(KEY_RELIGHT_ENABLED, value) }
+
+  /** Intensidade do relighting, 0-100 por cento (0 = imagem original). */
+  var relightIntensityPercent: Int
+    get() = RelightMath.clampPercent(sp.getInt(KEY_RELIGHT_INTENSITY, RelightMath.DEFAULT_PERCENT))
+    set(value) = sp.edit { putInt(KEY_RELIGHT_INTENSITY, RelightMath.clampPercent(value)) }
+
   /** Neural rendering (experimental): off by default; embedded models need no import. */
   var neuralEnabled: Boolean
     get() = sp.getBoolean(KEY_NEURAL_ENABLED, false)
@@ -545,6 +557,8 @@ class AppPrefs(context: Context) {
     private const val KEY_LSFG_MULTIPLIER = "lsfg_multiplier"
     private const val KEY_LSFG_PERFORMANCE = "lsfg_performance"
     private const val KEY_LSFG_FLOW_SCALE = "lsfg_flow_scale"
+    private const val KEY_RELIGHT_ENABLED = "relight_enabled"
+    private const val KEY_RELIGHT_INTENSITY = "relight_intensity"
     private const val KEY_NEURAL_ENABLED = "neural_enabled"
     private const val KEY_NEURAL_MODEL_CHOICE = "neural_model_choice"
     private const val KEY_NEURAL_INTENSITY = "neural_intensity"

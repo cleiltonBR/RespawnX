@@ -35,6 +35,13 @@ void hle_disp_present_late(bool on);
  * and submitted its last read of: the render thread may write it again (the
  * one queue puts the write after the read). */
 void hle_disp_release(int slot);
+/* Relighting por profundidade (swapchain.h HleRelight): o presenter avisa
+ * se quer o depth da cena copiado para o slot do display a cada swap
+ * (só então o render thread paga a conversão; desligado, zero cópia).
+ * A imagem de depth do slot (R32F, mesmo tamanho da de cor) é criada
+ * sob demanda no primeiro swap com o efeito ligado. */
+void hle_disp_set_depth_wanted(bool wanted);
+bool hle_disp_depth_wanted(void);
 /* The front frame's pixels, RGBA, top row first (g_free them), for captures
  * without the app's window (native/run/capture.c); NULL when there is none. */
 uint8_t *hle_disp_read_front(uint32_t *w, uint32_t *h);

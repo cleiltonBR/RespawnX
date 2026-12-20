@@ -223,6 +223,8 @@
   <string name="settings_postfx_saturation_value">%1$.1f</string>
   <string name="settings_postfx_vignette">Vinheta</string>
   <string name="settings_postfx_vignette_value">%1$.1f</string>
+  <string name="settings_relight">Iluminação por profundidade (experimental)</string>
+  <string name="settings_relight_intensity">Intensidade da iluminação por profundidade</string>
   <string name="settings_neural">Renderização neural (experimental)</string>
   <string name="settings_neural_intensity">Intensidade da renderização neural</string>
   <string name="settings_neural_grid">Resolução interna neural</string>
