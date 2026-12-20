@@ -6,29 +6,6 @@ Este documento reúne tudo que foi implementado, consertado ou mudado —
 desde as releases antigas da base (época do FSR1) até **2026-12-20** —
 agrupado por tema.
 
-## Como ler este changelog (honestidade de fontes)
-
-- **Base upstream:** o `CHANGELOG.md` do repositório registra as releases
-  **v0.1.0 → v1.3.0** do HakuX original (rfandango), **sem datas** no
-  arquivo. Elas estão resumidas na seção final, sem inventar datas.
-- **Fork do Cleilton:** o histórico git disponível no clone local
-  (`~/hakux2`) cobre **2026-12-05 → 2026-12-20** (138 commits, head anterior ao pacote final). **Não há tags** no clone, então não há releases nomeadas do
-  fork para listar — o marco é a data/commit.
-- **Gráficos (FSR1/CAS/NIS/SGSR1/LSFG):** esse conjunto **já existia** no
-  fork quando o histórico disponível começa; ele está documentado em
-  2026-12-07 (menu rápido "HakuX FSR", filtro Bilinear/SGSR1/FidelityFX
-  FSR 1.0). Não há commit de introdução no histórico acessível, então
-  nenhuma data de estreia é afirmada aqui — só as mudanças registradas.
-- **"SGSR2" é só o nome da build/branch** ("HakuX FSR · Build 420
-  SGSR2"). O filtro de upscale no código é o **SGSR1** (Snapdragon Game
-  Super Resolution 1). Não existe tecnologia SGSR2 no projeto — correção
-  registrada em 2026-12-07.
-- **Validação:** cada item indica, quando a fonte permite, se foi
-  **validado no aparelho** (Red Magic 11 Air do Cleilton), se só passou
-  no **CI**, ou se **aguarda teste**. CI verde não é prova no aparelho.
-
----
-
 ## 1. Identidade RespawnX (2026-12-20)
 
 Aprovada pelo Cleilton a partir de prévia (v10, "Pode enviar") e aplicada
@@ -80,8 +57,7 @@ sem prévia aprovada.
 
 ## 2. Gráficos — FSR1, CAS, NIS, SGSR1, LSFG
 
-Conjunto preservado em todas as versões do fork; nada dele foi removido
-(inclusive na remoção neural de 2026-12-20).
+Conjunto presente no RespawnX.
 
 - **Filtro de imagem:** Bilinear / **SGSR1** / **FidelityFX FSR 1.0**,
   com escala de resolução interna de 0,5× a 8,0× (passos de 0,5) —
@@ -379,8 +355,7 @@ versões gastas/envelhecidas rejeitadas.
   **Aguardando teste:** lista `.fx` aparece em Pós-processamento e um
   `.fx` muda a imagem (log `reshade list status=pronto effects=N`).
 - Exclusividade pós-nativa × ReShade mantida; efeitos que dependem de
-  depth ficavam escondidos da UI (o depth não chegava ao presenter —
-  fato auditado no protótipo de relighting, seção 10).
+  depth ficam escondidos da UI.
 
 ## 8. Cheats e mods
 
@@ -396,7 +371,7 @@ versões gastas/envelhecidas rejeitadas.
     revisões/regiões sem duplicar pastas; download continua na chave
     exata);
   - download do catálogo: branch corrigida para
-    `feature/sgsr2-build420` e erros distinguidos em PT-BR (sem
+    `RespawnX-FSR1-LosslessScaling` e erros distinguidos em PT-BR (sem
     conteúdo, rate limit, rede, falha) em vez de mensagem única.
 - **Primeiros cheats do catálogo** (`6e06897`, 2026-12-08; endereços
   extraídos de trainers da cena desmontados, nada inventado, todos
@@ -436,59 +411,7 @@ versões gastas/envelhecidas rejeitadas.
 - Correções de compilação do menu rápido/Loja (CI #1082–#1085,
   `c7c706b`).
 
-## 10. Renderização neural e relighting — implementados e depois REMOVIDOS
-
-Registrado para o histórico ficar completo e honesto: os dois grupos
-existiram por dois dias e **não estão mais no app**.
-
-- **Protótipo neural** (2026-12-19, `1a8c69d`, CI #1167 verde, 80,2 MB):
-  renderização neural com modelo do usuário (ONNX Runtime + QNN HTP),
-  liga/desliga global e por jogo (desligado por padrão), intensidade,
-  grade, benchmark, overlay assíncrono, PT-BR. Objetivo declarado do
-  Cleilton: realismo tipo DLSS 5. Limites honestos registrados: o DLSS 5
-  em si não roda no aparelho; pesos da NVIDIA nunca são embutidos,
-  extraídos ou redistribuídos — importação de DLL era só
-  reconhecimento/validação/armazenamento privado.
-- **Modelos livres embutidos** (2026-12-19, `b528e35`…`f1aba25`, CI
-  #1172 verde, 90,1 MB): luz/cor LUTwithBGrid FiveK (Apache-2.0) e
-  detalhe Real-ESRGAN x4v3 (BSD-3) em grades 320×180/384×216, modo
-  combinado, importação `.onnx`, reconhecimento de DLL, seletor
-  global/por jogo/menu rápido. No aparelho: imagem brevemente bonita e
-  depois posterizada/invertida; combinado caiu para CPU (QNN recusou),
-  1779,1 ms/quadro.
-- **Rodadas de correção** (2026-12-19/20): plumbing QNN no Android,
-  limitador de correção e teto duro (`0384600`, CI #1177 verde);
-  alimentador de entradas auxiliares para `.onnx` importados
-  (`6ebfc97`, CI #1179 verde) e depois nos padrões HexEn (`d5536b6`, CI
-  #1180 verde); híbrido NPU+CPU com cache de contexto QNN e grade 320
-  (`0d2ad3c`, CI #1181 verde) — recusado no aparelho na finalização;
-  modo 3 + VTCM 8 (`7da9375`, CI #1182 verde); correções visuais de
-  overlay preto do detalhe, pixelação do luz/cor e escurecimento
-  (`96c626e`, `1d92b22`, `f0ebd14`, `a27b9c3`, CI #1186 verde). A NPU foi
-  provada funcionando (combinado embutido 297,6 ms em 640 — lento
-  demais); o modelo importado foi recusado pelo QNN (nós rank-5/6).
-- **Relighting por profundidade** (2026-12-20, `393f3d7`): AO, sombra de
-  contato e bloom seletivo em espaço de tela com depth real exposto ao
-  presenter (normais reconstruídas do depth; sem rotular de ray
-  tracing), opções PT-BR global/por jogo/menu rápido, teto de custo de
-  6 ms com recuo automático de qualidade. Harness sintético 9/9;
-  **nada provado no aparelho**.
-- **Remoção completa** (aprovada pelo Cleilton em 2026-12-20, "Remover
-  os dois grupos"; `45f9cbf` + deleções até `eb36699`): revert dos 21
-  commits neurais/relighting — árvore resultante **idêntica** à de
-  `1a41096` (jogo em pasta validado), 33 arquivos e 124.104 linhas
-  removidas; dependências ONNX Runtime/QNN fora; APK de volta de
-  ~90,1 MB para **24,3 MB** (CI verde na primeira tentativa, run
-  50645995074). Limpeza única na abertura do app apaga `filesDir/neural`
-  (cópias importadas `.onnx`/DLL, modelos decodificados, cache QNN) e
-  as chaves órfãs `neural_*`/`relight_*` — originais do usuário, saves,
-  save states, texturas e demais configurações intocados. FSR/CAS/NIS/
-  SGSR1/LSFG, ReShade, texturas, loja/download, excluir jogo, pasta
-  `default.xbe`, cheats e save state intactos. Histórico preservado:
-  voltar é reverter a remoção. **Limpeza/menus/jogo após a remoção
-  aguardam o teste curto no aparelho.**
-
-## 11. Base upstream — releases antigas do HakuX (sem datas no arquivo)
+## 10. Base upstream — releases antigas do HakuX (sem datas no arquivo)
 
 Resumo fiel do `CHANGELOG.md` do repositório (HakuX original, rfandango).
 É sobre essa base que o fork do Cleilton construiu tudo acima.
@@ -659,61 +582,3 @@ Resumo fiel do `CHANGELOG.md` do repositório (HakuX original, rfandango).
 ### v0.1.0
 - Lançamento inicial.
 
----
-
-## Aguardando teste no aparelho (nota honesta, 2026-12-20)
-
-Nada abaixo foi declarado funcionando sem a prova do Cleilton no
-aparelho. CI verde ≠ validado.
-
-1. **Identidade RespawnX + topo limpo/esfera** (CI verde, APK 25,9 MB,
-   head `d6a15b7`): instalar por cima → ícone/nome RespawnX → banner
-   animado fixo ao deslizar (só a grade rola) → topo sem Wi-Fi/seta/casa
-   e banner alto → tocar na esfera abre o dashboard (ou o diálogo de
-   instalar) → tocar no YouTube/@emulatudo abre o canal → "Banner
-   estático" vira imagem parada → puxar para baixo atualiza. Junto vai o
-   lembrete dele: pedir ajustes na qualidade do controle por touch.
-2. **Remoção neural/relighting** (CI verde, APK 24,3 MB): instalar por
-   cima, abrir uma vez (limpeza roda), conferir espaço liberado,
-   menus sem "Renderização neural"/"Iluminação por profundidade",
-   jogar ~1 minuto com imagem/desempenho como antes dos experimentos.
-3. **Loja completa** (CI #1161/#1162/#1164 verdes): ficha com
-   Baixar/Favoritos ao lado de capturas/vídeos nas duas lojas,
-   favoritar na ficha aparece nos favoritos da loja de origem, voltar
-   preserva letra/busca/filtro/rolagem, barra de download arredondada,
-   extração com % real e pausar/cancelar/remover respondendo na hora,
-   e **excluir jogo** testado com um jogo descartável.
-4. **ReShade `.fx`:** lista de efeitos aparece em Pós-processamento e um
-   `.fx` muda a imagem de verdade.
-5. **Texturas:** confirmar o APK #1129, checar as 7 texturas do menu por
-   nome, enviar os nomes dos 9 PNGs listrados (menu listrado segue
-   aberto; packs de 5.000+ seguem com risco de lentidão, plano T3–T9
-   parado aguardando decisão no T4).
-6. **Compatibilidade:** regressão do MOH EA após o fix do Beat Down;
-   teste decisivo do tremor (LSFG desligado/2× na mesma cena).
-7. **Capas 3D da Loja:** conferir no aparelho que o coração de favorito
-   não abre a ficha e o ícone da Loja na sidebar em paisagem.
-
-Já **validados no aparelho** pelo Cleilton, para contraste: Beat Down
-sem crash (2026-12-11), Rainbow Six rodando após o fix XDVDFS, download
-CoolROM funcionando (2026-12-11), download em partes com melhora
-considerável (2026-12-13), jogo em pasta `default.xbe` com o MOH
-European Assault (2026-12-18), ReShade v1 de cor e fim do crash do
-runtime FX (2026-12-08), contador de texturas e NEON do decode
-(2026-12-09).
-
-## Fontes usadas
-
-- `git log` do clone `~/hakux2` (branch `feature/sgsr2-build420`,
-  2026-12-05 → 2026-12-20, 138 commits, sem tags; head `d6a15b7`).
-- `CHANGELOG.md`, `README.md` e `HANDOFF.md` do repositório (releases
-  v0.1.0–v1.3.0 da base, sem datas).
-- Relatórios em `~/workspace/hakux-ui-redesign/*.md` (loja, CoolROM,
-  download em partes, ficha, extração, excluir jogo, LSFG, redesign,
-  RespawnX, topo/esfera, CIs), `~/workspace/hakux-neural/*.md`
-  (protótipo, relighting, remoção e CI), `~/workspace/hakux-seh-fix/`,
-  `~/workspace/hakux-crash-analysis/`, `~/workspace/hakux-texture-perf/`,
-  `~/workspace/hakux-pasta-xbe/`, `~/workspace/hakux-cheats-implementation/`
-  e as auditorias `hakux-perf-audit-report.md`/`hakux-mem-audit-report.md`.
-- Memória do projeto (`~/memory/topics/hakux.md` e `~/MEMORY.md`) para
-  validações no aparelho, decisões e correções registradas.
