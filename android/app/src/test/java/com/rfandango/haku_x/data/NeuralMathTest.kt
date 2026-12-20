@@ -417,13 +417,13 @@ class NeuralMathTest {
 
   @Test
   fun ganhoDeMediaLimitado() {
-    assertEquals(1f, NeuralMath.meanGain(0.5f, 0.5f), 0.001f)
+    assertEquals(1f, LutMath.meanGain(0.5f, 0.5f), 0.001f)
     // Correção mais escura: ganho sobe, mas limitado a 1,30.
-    assertEquals(1.30f, NeuralMath.meanGain(0.5f, 0.25f), 0.001f)
-    assertEquals(1.111f, NeuralMath.meanGain(0.5f, 0.45f), 0.001f)
+    assertEquals(1.30f, LutMath.meanGain(0.5f, 0.25f), 0.001f)
+    assertEquals(1.111f, LutMath.meanGain(0.5f, 0.45f), 0.001f)
     // Correção clareando cena escura (0,115 -> 0,230): só suaviza.
-    assertEquals(0.85f, NeuralMath.meanGain(0.115f, 0.230f), 0.001f)
-    assertEquals(1f, NeuralMath.meanGain(0f, 0.5f), 0f)
+    assertEquals(0.85f, LutMath.meanGain(0.115f, 0.230f), 0.001f)
+    assertEquals(1f, LutMath.meanGain(0f, 0.5f), 0f)
   }
 
   @Test
