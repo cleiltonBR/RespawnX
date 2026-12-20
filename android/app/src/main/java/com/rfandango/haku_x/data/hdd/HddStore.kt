@@ -15,9 +15,9 @@ import java.nio.ByteOrder
  * cache drives (X, Y, Z) and the savestates.
  */
 class HddStore(context: Context) {
-  val native = File(context.filesDir, "native")
-  val root = File(native, "hdd")
-  private val states = File(native, "states")
+  val native = com.rfandango.haku_x.data.DataFolder.file(context, "native")
+  val root = com.rfandango.haku_x.data.DataFolder.file(context, "native/hdd")
+  private val states = com.rfandango.haku_x.data.DataFolder.file(context, "native/states")
 
   class Save(val dir: File, val name: String, val size: Long, val modified: Long) {
     val icon get() = File(dir, "SaveImage.xbx").takeIf { it.isFile }

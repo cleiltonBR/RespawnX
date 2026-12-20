@@ -132,6 +132,18 @@ class AppPrefs(context: Context) {
     set(value) = sp.edit { putString(KEY_LIBRARY_VIEW_MODE, value.takeIf { it in setOf("grid", "list", "carousel") } ?: "grid") }
 
   /** Home banner as a still image instead of the looping video. */
+  var touchFloatingCenter: Boolean
+    get() = sp.getBoolean("touch_stick_floating_center", true)
+    set(v) { sp.edit().putBoolean("touch_stick_floating_center", v).apply() }
+  var touchDeadZone: Float
+    get() = sp.getFloat("touch_stick_dead_zone", 0.09f)
+    set(v) { sp.edit().putFloat("touch_stick_dead_zone", v).apply() }
+  var touchCurve: Float
+    get() = sp.getFloat("touch_stick_response_exponent", 1.5f)
+    set(v) { sp.edit().putFloat("touch_stick_response_exponent", v).apply() }
+  var touchSensitivityRight: Float
+    get() = sp.getFloat("touch_stick_sensitivity_right", 1f)
+    set(v) { sp.edit().putFloat("touch_stick_sensitivity_right", v).apply() }
   var bannerStatic: Boolean
     get() = sp.getBoolean(KEY_BANNER_STATIC, false)
     set(value) = sp.edit { putBoolean(KEY_BANNER_STATIC, value) }

@@ -42,14 +42,19 @@ class ControlPainter {
 
   /**
    * One control. pressed: held; kx, ky: a stick's deflection (-1..1);
-   * dpad: the D-pad's held directions (DPAD_* bits).
+   * dpad: the D-pad's held directions (DPAD_* bits). baseCx/baseCy: where a
+   * stick's base is drawn — its layout centre, or where the finger landed
+   * while it is held with a floating centre (OnScreenController).
    */
-  fun draw(c: Canvas, s: ControlSpec, pressed: Boolean, kx: Float = 0f, ky: Float = 0f, dpad: Int = 0) {
+  fun draw(
+    c: Canvas, s: ControlSpec, pressed: Boolean, kx: Float = 0f, ky: Float = 0f, dpad: Int = 0,
+    baseCx: Float = s.cx, baseCy: Float = s.cy,
+  ) {
     when (s.id.kind) {
       ControlKind.FACE -> face(c, s, pressed)
       ControlKind.GEM -> gem(c, s, pressed)
       ControlKind.PILL -> pill(c, s, pressed)
-      ControlKind.STICK -> stick(c, s, kx, ky)
+      ControlKind.STICK -> stick(c, s, kx, ky, baseCx, baseCy)
       ControlKind.DPAD -> dpad(c, s, dpad)
       ControlKind.TRIGGER -> trigger(c, s, pressed)
       ControlKind.CLICK -> click(c, s, pressed)
@@ -162,13 +167,13 @@ class ControlPainter {
   }
 
   /* A thumbstick: the dark base, the cap moved by the deflection, concave with the cross grooves. */
-  private fun stick(c: Canvas, s: ControlSpec, kx: Float, ky: Float) {
+  private fun stick(c: Canvas, s: ControlSpec, kx: Float, ky: Float, baseCx: Float, baseCy: Float) {
     val r = s.radius
-    socket(c, s.cx, s.cy, r, fill = WELL_FILL)
+    socket(c, baseCx, baseCy, r, fill = WELL_FILL)
     val kr = r * 0.58f
     val travel = r - kr * 0.75f
-    val x = s.cx + kx * travel
-    val y = s.cy + ky * travel
+    val x = baseCx + kx * travel
+    val y = baseCy + ky * travel
 
     // Everything concentric, lit straight from above: a soft shadow all round
     // the cap, the cap brighter at the top, the dish darker at the top (concave).

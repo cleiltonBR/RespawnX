@@ -24,10 +24,87 @@ import com.rfandango.haku_x.overlay.OverlayStore
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.roundToInt
+
+/**
+ * How the touch sticks turn a finger into an axis, for Settings/AppPrefs to
+ * wire up: read the saved values into these vars at startup and assign again
+ * whenever the user changes one (the PREF_* names are the suggested keys;
+ * nothing here reads or writes prefs itself). Values are clamped where used,
+ * so an out-of-range saved value cannot break the sticks. Changes apply to
+ * the next touch sample, except [floatingCenter], which is taken when a
+ * finger lands and held for that grab.
+ *
+ * Suggested wiring (coordinator, in AppPrefs/Settings):
+ * ```
+ * TouchStickOptions.floatingCenter =
+ *   prefs.getBoolean(TouchStickOptions.PREF_FLOATING_CENTER, true)
+ * TouchStickOptions.deadZone =
+ *   prefs.getFloat(TouchStickOptions.PREF_DEAD_ZONE, TouchStickOptions.DEFAULT_DEAD_ZONE)
+ * TouchStickOptions.responseExponent =
+ *   prefs.getFloat(TouchStickOptions.PREF_RESPONSE_EXPONENT, TouchStickOptions.DEFAULT_RESPONSE_EXPONENT)
+ * TouchStickOptions.sensitivityLeft =
+ *   prefs.getFloat(TouchStickOptions.PREF_SENSITIVITY_LEFT, 1f)
+ * TouchStickOptions.sensitivityRight =
+ *   prefs.getFloat(TouchStickOptions.PREF_SENSITIVITY_RIGHT, 1f)
+ * TouchStickOptions.smoothingMs =
+ *   prefs.getFloat(TouchStickOptions.PREF_SMOOTHING_MS, TouchStickOptions.DEFAULT_SMOOTHING_MS)
+ * ```
+ */
+object TouchStickOptions {
+  const val PREF_FLOATING_CENTER = "touch_stick_floating_center"
+  const val PREF_DEAD_ZONE = "touch_stick_dead_zone"
+  const val PREF_RESPONSE_EXPONENT = "touch_stick_response_exponent"
+  const val PREF_SENSITIVITY_LEFT = "touch_stick_sensitivity_left"
+  const val PREF_SENSITIVITY_RIGHT = "touch_stick_sensitivity_right"
+  const val PREF_SMOOTHING_MS = "touch_stick_smoothing_ms"
+
+  const val DEFAULT_DEAD_ZONE = 0.09f
+  const val DEFAULT_RESPONSE_EXPONENT = 1.5f
+  const val DEFAULT_SMOOTHING_MS = 12f
+
+  /**
+   * True (default): the stick's origin is where the finger lands, so landing
+   * off-centre sends no deflection at all, and the drawn base sits under the
+   * finger for that grab. False: the old fixed centre.
+   */
+  @Volatile var floatingCenter = true
+
+  /** Radial dead zone, 0..0.45 of the radius, rescaled past it (no step). */
+  @Volatile var deadZone = DEFAULT_DEAD_ZONE
+
+  /**
+   * Response curve exponent, 0.5..3: output magnitude is the rescaled
+   * deflection to this power, direction preserved. 1 is linear; the default
+   * 1.5 gives fine aim in the inner travel and full throw at the edge.
+   */
+  @Volatile var responseExponent = DEFAULT_RESPONSE_EXPONENT
+
+  /** Per-stick output multiplier after the curve, clamped to full throw. */
+  @Volatile var sensitivityLeft = 1f
+  @Volatile var sensitivityRight = 1f
+
+  /**
+   * Light exponential smoothing time constant in ms, 0..60; 0 turns it off.
+   * The default 12 ms takes the tremor out without a felt delay, and a
+   * per-frame ticker finishes the approach if the finger stops moving.
+   */
+  @Volatile var smoothingMs = DEFAULT_SMOOTHING_MS
+
+  fun resetDefaults() {
+    floatingCenter = true
+    deadZone = DEFAULT_DEAD_ZONE
+    responseExponent = DEFAULT_RESPONSE_EXPONENT
+    sensitivityLeft = 1f
+    sensitivityRight = 1f
+    smoothingMs = DEFAULT_SMOOTHING_MS
+  }
+}
 
 /**
  * The on-screen controller, drawn like the original Xbox controller, each
@@ -84,7 +161,19 @@ class OnScreenController @JvmOverloads constructor(
   // ---------------------------------------------------------------- playing
   private val held = HashMap<ControlId, Int>()          /* button controls: the pointer holding each */
   private val stickPointer = intArrayOf(-1, -1)
+  /* A stick's cap as drawn: the finger's raw displacement from its origin,
+   * clamped to the radius — not the curved/smoothed axis sent to the game,
+   * so the cap stays under the finger. */
   private val stickPos = arrayOf(PointF(), PointF())
+  /* Where a held stick measures from: where the finger landed (floating) or
+   * the layout centre (fixed); the drawn base sits there while held. */
+  private val stickOrigin = arrayOf(PointF(), PointF())
+  private val stickFloating = BooleanArray(2)
+  /* The axis: where it is heading (dead zone, curve, sensitivity applied)
+   * and the smoothed value last sent. */
+  private val stickTarget = arrayOf(PointF(), PointF())
+  private val stickOut = arrayOf(PointF(), PointF())
+  private val stickSampleMs = LongArray(2)
   private var dpadPointer = -1
   private var dpadBits = 0
   private var menuPointer = -1
@@ -169,6 +258,10 @@ class OnScreenController @JvmOverloads constructor(
         s.cy *= sy
         s.radius *= sy
       }
+      for (origin in stickOrigin) {
+        origin.x *= sx
+        origin.y *= sy
+      }
     }
     defaults = OverlayStore.defaults(w.toFloat(), h.toFloat())
   }
@@ -193,8 +286,12 @@ class OnScreenController @JvmOverloads constructor(
         drawCached(canvas, s, opacity)
         continue
       }
+      // A held stick is drawn around its origin (where the finger landed),
+      // which can sit a radius away from its layout centre.
+      val cx = if (s.id.kind == ControlKind.STICK) stickBaseX(stickIndex(s.id), s) else s.cx
+      val cy = if (s.id.kind == ControlKind.STICK) stickBaseY(stickIndex(s.id), s) else s.cy
       val b = s.radius * ControlPainter.reach(s.id.kind) * 1.3f
-      canvas.saveLayerAlpha(s.cx - b, s.cy - b, s.cx + b, s.cy + b, (opacity * 255).roundToInt())
+      canvas.saveLayerAlpha(cx - b, cy - b, cx + b, cy + b, (opacity * 255).roundToInt())
       drawControl(canvas, s)
       canvas.restore()
     }
@@ -235,7 +332,7 @@ class OnScreenController @JvmOverloads constructor(
   private fun look(s: ControlSpec): Look = when (s.id.kind) {
     ControlKind.STICK -> {
       val i = stickIndex(s.id)
-      Look(s.cx, s.cy, s.radius, stickPointer[i] != -1, stickPos[i].x, stickPos[i].y, 0)
+      Look(stickBaseX(i, s), stickBaseY(i, s), s.radius, stickPointer[i] != -1, stickPos[i].x, stickPos[i].y, 0)
     }
     ControlKind.DPAD -> Look(s.cx, s.cy, s.radius, dpadBits != 0, 0f, 0f, dpadBits)
     ControlKind.MENU -> Look(s.cx, s.cy, s.radius, menuPressed, 0f, 0f, 0)
@@ -249,9 +346,9 @@ class OnScreenController @JvmOverloads constructor(
     if (looks[s.id] != look || !node.hasDisplayList()) {
       looks[s.id] = look
       val b = s.radius * ControlPainter.reach(s.id.kind) * 1.3f
-      val left = floor(s.cx - b).toInt()
-      val top = floor(s.cy - b).toInt()
-      node.setPosition(left, top, ceil(s.cx + b).toInt(), ceil(s.cy + b).toInt())
+      val left = floor(look.cx - b).toInt()
+      val top = floor(look.cy - b).toInt()
+      node.setPosition(left, top, ceil(look.cx + b).toInt(), ceil(look.cy + b).toInt())
       val c = node.beginRecording()
       c.translate(-left.toFloat(), -top.toFloat())
       drawControl(c, s)
@@ -270,6 +367,12 @@ class OnScreenController @JvmOverloads constructor(
       h = 31 * h + if (stickPointer[i] != -1) 1 else 0
       h = 31 * h + stickPos[i].x.toRawBits()
       h = 31 * h + stickPos[i].y.toRawBits()
+      // Pushing past the edge drags the floating base along with the same
+      // cap deflection; that move must redraw too.
+      if (stickPointer[i] != -1) {
+        h = 31 * h + stickOrigin[i].x.toRawBits()
+        h = 31 * h + stickOrigin[i].y.toRawBits()
+      }
     }
     return h
   }
@@ -278,13 +381,20 @@ class OnScreenController @JvmOverloads constructor(
     when (s.id.kind) {
       ControlKind.STICK -> {
         val i = stickIndex(s.id)
-        painter.draw(canvas, s, stickPointer[i] != -1, stickPos[i].x, stickPos[i].y)
+        painter.draw(
+          canvas, s, stickPointer[i] != -1, stickPos[i].x, stickPos[i].y,
+          baseCx = stickBaseX(i, s), baseCy = stickBaseY(i, s),
+        )
       }
       ControlKind.DPAD -> painter.draw(canvas, s, dpadBits != 0, dpad = dpadBits)
       ControlKind.MENU -> painter.draw(canvas, s, menuPressed)
       else -> painter.draw(canvas, s, s.id in held)
     }
   }
+
+  /* A stick's drawn base centre: its origin while held, its layout centre else. */
+  private fun stickBaseX(i: Int, s: ControlSpec) = if (stickPointer[i] != -1) stickOrigin[i].x else s.cx
+  private fun stickBaseY(i: Int, s: ControlSpec) = if (stickPointer[i] != -1) stickOrigin[i].y else s.cy
 
   private fun drawEditBackdrop(canvas: Canvas) {
     canvas.drawColor(Color.argb(110, 0, 0, 0))
@@ -381,7 +491,13 @@ class OnScreenController @JvmOverloads constructor(
       return
     }
     removeCallbacks(retryRedraw)
-    if (drawGate?.invoke(wantedSince) == false) {
+    // While a stick is held the cap must follow the finger: the gate may
+    // hold a redraw back far longer (OverlayPacer) than aiming tolerates,
+    // so a stick redraw waits STICK_REDRAW_CAP_MS at most. Other controls
+    // keep the gate's own cap.
+    val stickHeld = stickPointer[0] != -1 || stickPointer[1] != -1
+    val waited = SystemClock.uptimeMillis() - wantedSince
+    if (drawGate?.invoke(wantedSince) == false && !(stickHeld && waited >= STICK_REDRAW_CAP_MS)) {
       postOnAnimation(retryRedraw)
       return
     }
@@ -398,9 +514,30 @@ class OnScreenController @JvmOverloads constructor(
     val index = event.actionIndex
     val pointer = event.getPointerId(index)
     when (event.actionMasked) {
-      MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> down(event.getX(index), event.getY(index), pointer)
-      MotionEvent.ACTION_MOVE -> for (i in 0 until event.pointerCount) {
-        move(event.getX(i), event.getY(i), event.getPointerId(i))
+      MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+        // Sticks want every sample as it happens, not batched per frame.
+        requestUnbufferedDispatch(event)
+        down(event.getX(index), event.getY(index), pointer, event.eventTime)
+      }
+      MotionEvent.ACTION_MOVE -> {
+        requestUnbufferedDispatch(event)
+        // The samples batched into this event, oldest first: the sticks
+        // consume them all (origin following and smoothing see the real
+        // path, not frame-sized jumps), sending only the newest. Buttons
+        // and the D-pad act on the current position alone, as before.
+        for (h in 0 until event.historySize) {
+          val t = event.getHistoricalEventTime(h)
+          for (i in 0 until event.pointerCount) {
+            val p = event.getPointerId(i)
+            val stick = stickPointer.indexOf(p)
+            if (stick >= 0) {
+              moveStick(stick, event.getHistoricalX(i, h), event.getHistoricalY(i, h), t, emit = false)
+            }
+          }
+        }
+        for (i in 0 until event.pointerCount) {
+          move(event.getX(i), event.getY(i), event.getPointerId(i), event.eventTime)
+        }
       }
       MotionEvent.ACTION_POINTER_UP -> up(pointer)
       MotionEvent.ACTION_UP -> {
@@ -428,7 +565,7 @@ class OnScreenController @JvmOverloads constructor(
     return best
   }
 
-  private fun down(x: Float, y: Float, pointer: Int) {
+  private fun down(x: Float, y: Float, pointer: Int, timeMs: Long) {
     val id = hit(x, y) ?: return
     when (id.kind) {
       ControlKind.MENU -> if (menuPointer == -1) {
@@ -438,8 +575,17 @@ class OnScreenController @JvmOverloads constructor(
       ControlKind.STICK -> {
         val i = stickIndex(id)
         if (stickPointer[i] == -1) {
+          val s = layout?.get(id) ?: return
           stickPointer[i] = pointer
-          moveStick(i, x, y)
+          // Floating: the origin is where the finger landed, so this first
+          // sample deflects nothing however off-centre the landing was.
+          // Fixed: the layout centre, snapped to at once as before.
+          stickFloating[i] = TouchStickOptions.floatingCenter
+          if (stickFloating[i]) stickOrigin[i].set(x, y) else stickOrigin[i].set(s.cx, s.cy)
+          stickTarget[i].set(0f, 0f)
+          stickOut[i].set(0f, 0f)
+          stickSampleMs[i] = timeMs
+          moveStick(i, x, y, timeMs, snap = !stickFloating[i])
         }
       }
       ControlKind.DPAD -> if (dpadPointer == -1) {
@@ -450,7 +596,7 @@ class OnScreenController @JvmOverloads constructor(
     }
   }
 
-  private fun move(x: Float, y: Float, pointer: Int) {
+  private fun move(x: Float, y: Float, pointer: Int, timeMs: Long) {
     val l = layout ?: return
     if (pointer == menuPointer) {
       val s = l[ControlId.MENU]
@@ -459,7 +605,7 @@ class OnScreenController @JvmOverloads constructor(
     }
     for (i in 0..1) {
       if (stickPointer[i] == pointer) {
-        moveStick(i, x, y)
+        moveStick(i, x, y, timeMs)
         return
       }
     }
@@ -521,6 +667,8 @@ class OnScreenController @JvmOverloads constructor(
 
   override fun onDetachedFromWindow() {
     removeCallbacks(retryRedraw)
+    removeCallbacks(stickTicker)
+    stickTickerRunning = false
     wantedSince = 0L
     resetAllInputs()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -549,26 +697,121 @@ class OnScreenController @JvmOverloads constructor(
     }
   }
 
-  private fun moveStick(i: Int, x: Float, y: Float) {
+  /*
+   * One stick sample at (x, y). The cap follows the finger's raw displacement
+   * from the origin (stickPos, for drawing); the axis sent is that
+   * displacement through the rescaled dead zone, the response curve and the
+   * per-stick sensitivity, lightly smoothed (TouchStickOptions). emit=false
+   * for historical samples: they advance the origin and the smoothing, the
+   * event's newest sample sends. snap: no smoothing ramp (fixed-centre
+   * landing, as before).
+   */
+  private fun moveStick(i: Int, x: Float, y: Float, timeMs: Long, emit: Boolean = true, snap: Boolean = false) {
     val s = layout?.get(if (i == 0) ControlId.LEFT_STICK else ControlId.RIGHT_STICK) ?: return
-    var dx = (x - s.cx) / s.radius
-    var dy = (y - s.cy) / s.radius
-    val m = hypot(dx, dy)
+    if (s.radius <= 0f) return
+    var dx = (x - stickOrigin[i].x) / s.radius
+    var dy = (y - stickOrigin[i].y) / s.radius
+    var m = hypot(dx, dy)
     if (m > 1f) {
+      if (stickFloating[i]) {
+        // Pushed past the edge: the origin follows, staying one radius
+        // behind the finger, so reversing answers at once instead of
+        // first travelling back through the overshoot.
+        stickOrigin[i].set(x - dx / m * s.radius, y - dy / m * s.radius)
+      }
       dx /= m
       dy /= m
-    }
-    if (m < STICK_DEAD_ZONE) {
-      dx = 0f
-      dy = 0f
+      m = 1f
     }
     stickPos[i].set(dx, dy)
-    listener?.onStickMoved(if (i == 0) Stick.LEFT else Stick.RIGHT, dx, dy)
+
+    val deadZone = TouchStickOptions.deadZone.coerceIn(0f, 0.45f)
+    val targetMag = if (m <= deadZone || m == 0f) {
+      0f
+    } else {
+      // Rescaled, so the axis leaves the dead zone from 0, not from a step
+      // of deadZone; then the curve, direction preserved throughout.
+      val rescaled = (m - deadZone) / (1f - deadZone)
+      val curved = rescaled.pow(TouchStickOptions.responseExponent.coerceIn(0.5f, 3f))
+      val sensitivity = if (i == 0) TouchStickOptions.sensitivityLeft else TouchStickOptions.sensitivityRight
+      (curved * sensitivity.coerceIn(0f, 3f)).coerceAtMost(1f)
+    }
+    if (targetMag == 0f) {
+      stickTarget[i].set(0f, 0f)
+    } else {
+      stickTarget[i].set(dx / m * targetMag, dy / m * targetMag)
+    }
+
+    val tauMs = TouchStickOptions.smoothingMs.coerceIn(0f, 60f)
+    if (snap || tauMs <= 0f) {
+      stickOut[i].set(stickTarget[i].x, stickTarget[i].y)
+    } else {
+      val dtMs = (timeMs - stickSampleMs[i]).coerceIn(0L, 100L).toFloat()
+      val alpha = 1f - exp(-dtMs / tauMs)
+      stickOut[i].set(
+        stickOut[i].x + (stickTarget[i].x - stickOut[i].x) * alpha,
+        stickOut[i].y + (stickTarget[i].y - stickOut[i].y) * alpha,
+      )
+      if (hypot(stickTarget[i].x - stickOut[i].x, stickTarget[i].y - stickOut[i].y) < STICK_SETTLE) {
+        stickOut[i].set(stickTarget[i].x, stickTarget[i].y)
+      }
+    }
+    stickSampleMs[i] = timeMs
+    if (emit) {
+      listener?.onStickMoved(if (i == 0) Stick.LEFT else Stick.RIGHT, stickOut[i].x, stickOut[i].y)
+    }
+    // A finger that stops moving sends no more samples; the ticker finishes
+    // the smoothing approach so a held stick reaches its target.
+    if (stickOut[i].x != stickTarget[i].x || stickOut[i].y != stickTarget[i].y) {
+      scheduleStickTicker()
+    }
+  }
+
+  private var stickTickerRunning = false
+
+  private val stickTicker = Runnable {
+    stickTickerRunning = false
+    val now = SystemClock.uptimeMillis()
+    var again = false
+    for (i in 0..1) {
+      if (stickPointer[i] == -1) continue
+      if (stickOut[i].x == stickTarget[i].x && stickOut[i].y == stickTarget[i].y) continue
+      val tauMs = TouchStickOptions.smoothingMs.coerceIn(0f, 60f)
+      if (tauMs <= 0f) {
+        stickOut[i].set(stickTarget[i].x, stickTarget[i].y)
+      } else {
+        val dtMs = (now - stickSampleMs[i]).coerceIn(0L, 100L).toFloat()
+        val alpha = 1f - exp(-dtMs / tauMs)
+        stickOut[i].set(
+          stickOut[i].x + (stickTarget[i].x - stickOut[i].x) * alpha,
+          stickOut[i].y + (stickTarget[i].y - stickOut[i].y) * alpha,
+        )
+        if (hypot(stickTarget[i].x - stickOut[i].x, stickTarget[i].y - stickOut[i].y) < STICK_SETTLE) {
+          stickOut[i].set(stickTarget[i].x, stickTarget[i].y)
+        } else {
+          again = true
+        }
+      }
+      stickSampleMs[i] = now
+      listener?.onStickMoved(if (i == 0) Stick.LEFT else Stick.RIGHT, stickOut[i].x, stickOut[i].y)
+    }
+    if (again) {
+      scheduleStickTicker()
+    }
+  }
+
+  private fun scheduleStickTicker() {
+    if (!stickTickerRunning) {
+      stickTickerRunning = true
+      postOnAnimation(stickTicker)
+    }
   }
 
   private fun releaseStick(i: Int) {
     stickPointer[i] = -1
     stickPos[i].set(0f, 0f)
+    stickTarget[i].set(0f, 0f)
+    stickOut[i].set(0f, 0f)
     listener?.onStickMoved(if (i == 0) Stick.LEFT else Stick.RIGHT, 0f, 0f)
   }
 
@@ -815,7 +1058,10 @@ class OnScreenController @JvmOverloads constructor(
   }
 
   private companion object {
-    const val STICK_DEAD_ZONE = 0.15f
+    /** A held stick's redraw waits this long at most behind the draw gate. */
+    const val STICK_REDRAW_CAP_MS = 50L
+    /** Smoothing is done once the axis is this close to its target. */
+    const val STICK_SETTLE = 0.002f
     val ACCENT = 0xFF8BC34A.toInt()
     val DPAD_BUTTONS = listOf(
       ControlPainter.DPAD_UP to Button.DPAD_UP,

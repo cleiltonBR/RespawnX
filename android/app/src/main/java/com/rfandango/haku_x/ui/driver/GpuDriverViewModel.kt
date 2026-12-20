@@ -8,6 +8,8 @@ import com.rfandango.haku_x.GpuDriverHelper
 import com.rfandango.haku_x.GpuDriverHelper.AddError
 import com.rfandango.haku_x.GpuDriverHelper.DriverMetadata
 import com.rfandango.haku_x.R
+import com.rfandango.haku_x.data.DeviceSpecs
+import com.rfandango.haku_x.data.DriverCatalog
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,9 +18,29 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** The GPU driver screen's state: the stored packages, the one in use, a change being made, a notice. */
+/**
+ * The GPU driver screen's state: this phone's specs, the curated catalogue with its badges
+ * (DriverCatalog), the stored packages, the one in use, a change or download being made,
+ * a notice. Downloading only stores a driver; selecting it is a separate tap, so several
+ * drivers can be kept and swapped freely.
+ */
 class GpuDriverViewModel(app: Application) : AndroidViewModel(app) {
+  /** One catalogue entry as the screen shows it on this phone. */
+  data class CatalogItem(
+    val entry: DriverCatalog.Entry,
+    val verdict: DriverCatalog.Verdict,
+    /** Downloaded and kept in the store. */
+    val stored: Boolean,
+    /** The driver in use. */
+    val inUse: Boolean,
+  )
+
   data class State(
+    val specs: DeviceSpecs.Specs? = null,
+    val catalog: List<CatalogItem> = emptyList(),
+    /** The catalogue entry recommended for this phone, or null: system driver only. */
+    val recommendedId: String? = null,
+    /** Stored packages that did not come from the catalogue (added from a ZIP). */
     val drivers: List<DriverMetadata> = emptyList(),
     /** The stored package in use; null: the system driver, or one without its package (orphan). */
     val inUse: String? = null,
@@ -27,6 +49,9 @@ class GpuDriverViewModel(app: Application) : AndroidViewModel(app) {
     val loading: Boolean = true,
     /** A package being unpacked, added or deleted: the list waits. */
     val busy: Boolean = false,
+    /** The catalogue entry being downloaded, and how far (0..1); null: none. */
+    val downloadingId: String? = null,
+    val downloadProgress: Float = 0f,
   )
 
   private val _state = MutableStateFlow(State())
@@ -43,22 +68,37 @@ class GpuDriverViewModel(app: Application) : AndroidViewModel(app) {
     _notice.value = null
   }
 
-  /** The list read again (each package's meta.json: off the main thread). */
+  /** Specs, catalogue badges and the stored list read again (off the main thread). */
   private suspend fun refresh() {
     val s = withContext(Dispatchers.IO) {
-      val drivers = GpuDriverHelper.getAvailableDrivers()
-      val inUse = drivers.firstOrNull { d -> d.path?.let { GpuDriverHelper.isInUse(File(it)) } == true }?.path
+      val specs = DeviceSpecs.get(getApplication())
+      val catalog = DriverCatalog.sortedFor(specs).map { (entry, verdict) ->
+        val stored = GpuDriverHelper.storedPackage(entry.fileName)
+        CatalogItem(entry, verdict, stored != null, stored?.let { GpuDriverHelper.isInUse(it) } == true)
+      }
+      val catalogFiles = DriverCatalog.entries.map { it.fileName }.toSet()
+      val all = GpuDriverHelper.getAvailableDrivers()
+      val inUse = all.firstOrNull { d -> d.path?.let { GpuDriverHelper.isInUse(File(it)) } == true }?.path
       val active = GpuDriverHelper.getActiveDriver()
-      State(drivers, inUse, if (inUse == null) active else null, loading = false)
+      _state.value.copy(
+        specs = specs,
+        catalog = catalog,
+        recommendedId = DriverCatalog.recommended(specs)?.id,
+        drivers = all.filter { File(it.path ?: "").name !in catalogFiles },
+        inUse = inUse,
+        orphan = if (inUse == null) active else null,
+        loading = false,
+      )
     }
     _state.value = s
   }
 
   private fun change(work: suspend () -> String?) {
-    if (_state.value.busy) return
+    if (_state.value.busy || _state.value.downloadingId != null) return
     _state.update { it.copy(busy = true) }
     viewModelScope.launch {
       val notice = work()
+      _state.update { it.copy(busy = false) }
       refresh()
       _notice.value = notice
     }
@@ -74,6 +114,49 @@ class GpuDriverViewModel(app: Application) : AndroidViewModel(app) {
   fun use(d: DriverMetadata) = change {
     val ok = withContext(Dispatchers.IO) { d.path?.let { GpuDriverHelper.useDriver(File(it)) } ?: false }
     if (ok) str(R.string.gpu_driver_selected, label(d)) else str(R.string.gpu_driver_err_unpack, label(d))
+  }
+
+  /** A stored catalogue driver put in use (the tap on its row / "Usar este"). */
+  fun useCatalog(item: CatalogItem) = change {
+    val ok = withContext(Dispatchers.IO) {
+      GpuDriverHelper.storedPackage(item.entry.fileName)?.let { GpuDriverHelper.useDriver(it) } ?: false
+    }
+    if (ok) str(R.string.gpu_driver_selected, item.entry.title)
+    else str(R.string.gpu_driver_err_unpack, item.entry.title)
+  }
+
+  /** A catalogue driver downloaded and kept in the store, not put in use. */
+  fun download(item: CatalogItem) {
+    if (_state.value.busy || _state.value.downloadingId != null || !item.verdict.usable) return
+    _state.update { it.copy(downloadingId = item.entry.id, downloadProgress = 0f) }
+    viewModelScope.launch {
+      val result = DriverCatalog.download(getApplication(), item.entry) { downloaded, total ->
+        val fraction = if (total > 0) (downloaded.toFloat() / total).coerceIn(0f, 1f) else 0f
+        _state.update { it.copy(downloadProgress = fraction) }
+      }
+      _state.update { it.copy(downloadingId = null, downloadProgress = 0f) }
+      refresh()
+      _notice.value = when (result.error) {
+        null -> str(R.string.gpu_driver_download_done, item.entry.title)
+        DriverCatalog.DownloadError.NETWORK -> str(R.string.gpu_driver_err_download_network, item.entry.title)
+        DriverCatalog.DownloadError.CHECKSUM -> str(R.string.gpu_driver_err_download_checksum, item.entry.title)
+        DriverCatalog.DownloadError.NOT_A_DRIVER ->
+          str(R.string.gpu_driver_err_download_not_driver, item.entry.title)
+        DriverCatalog.DownloadError.API ->
+          str(R.string.gpu_driver_err_api, item.entry.minApi, android.os.Build.VERSION.SDK_INT)
+      }
+    }
+  }
+
+  /** A stored catalogue driver deleted (back to the system driver if it was in use). */
+  fun deleteCatalog(item: CatalogItem) = change {
+    val wasInUse = withContext(Dispatchers.IO) {
+      GpuDriverHelper.storedPackage(item.entry.fileName)?.let { GpuDriverHelper.deleteDriver(it) } ?: false
+    }
+    str(
+      if (wasInUse) R.string.gpu_driver_deleted_in_use else R.string.gpu_driver_deleted,
+      item.entry.title,
+    )
   }
 
   fun add(uri: Uri) = change {

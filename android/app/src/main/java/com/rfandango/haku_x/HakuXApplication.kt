@@ -9,6 +9,13 @@ class HakuXApplication : Application() {
 
   override fun onCreate() {
     super.onCreate()
+    val sp = getSharedPreferences("x1box_prefs", Context.MODE_PRIVATE)
+    TouchStickOptions.floatingCenter = sp.getBoolean(TouchStickOptions.PREF_FLOATING_CENTER, true)
+    TouchStickOptions.deadZone = sp.getFloat(TouchStickOptions.PREF_DEAD_ZONE, TouchStickOptions.DEFAULT_DEAD_ZONE)
+    TouchStickOptions.responseExponent = sp.getFloat(TouchStickOptions.PREF_RESPONSE_EXPONENT, TouchStickOptions.DEFAULT_RESPONSE_EXPONENT)
+    TouchStickOptions.sensitivityLeft = sp.getFloat(TouchStickOptions.PREF_SENSITIVITY_LEFT, 1f)
+    TouchStickOptions.sensitivityRight = sp.getFloat(TouchStickOptions.PREF_SENSITIVITY_RIGHT, 1f)
+    TouchStickOptions.smoothingMs = sp.getFloat(TouchStickOptions.PREF_SMOOTHING_MS, TouchStickOptions.DEFAULT_SMOOTHING_MS)
     /* The main process's start is an app session's (data/Logs.kt); a game
      * process (":native") starts its own log in NativeCoreActivity. */
     if (getProcessName() == packageName) {

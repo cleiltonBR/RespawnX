@@ -66,6 +66,11 @@ import com.rfandango.haku_x.GpuDriverHelper
 import com.rfandango.haku_x.NativeCoreActivity
 import com.rfandango.haku_x.R
 import com.rfandango.haku_x.data.AppPrefs
+import com.rfandango.haku_x.TouchStickOptions
+import com.rfandango.haku_x.data.DataFolder
+import com.rfandango.haku_x.data.DeviceSpecs
+import com.rfandango.haku_x.data.GameSetting
+import com.rfandango.haku_x.data.RecommendedSettings
 import com.rfandango.haku_x.data.Logs
 import com.rfandango.haku_x.data.LosslessDllStore
 import com.rfandango.haku_x.data.PreviousVersion
@@ -135,6 +140,12 @@ fun SettingsScreen(
   var consoleTiming by remember { mutableStateOf(prefs.consoleTiming) }
   var showFps by remember { mutableStateOf(prefs.showFps) }
   var bannerStatic by remember { mutableStateOf(prefs.bannerStatic) }
+  var touchFloating by remember { mutableStateOf(prefs.touchFloatingCenter) }
+  var touchDead by remember { mutableStateOf(prefs.touchDeadZone) }
+  var touchCurve by remember { mutableStateOf(prefs.touchCurve) }
+  var touchSens by remember { mutableStateOf(prefs.touchSensitivityRight) }
+  var dataFolderPath by remember { mutableStateOf(DataFolder.rootPath(context)) }
+  var dataFolderBusy by remember { mutableStateOf(false) }
   var libraryCoverScale by remember { mutableStateOf(prefs.libraryCoverScale) }
   var automatic3dCovers by remember { mutableStateOf(prefs.automatic3dCovers) }
   var showHitches by remember { mutableStateOf(prefs.showHitches) }
@@ -400,11 +411,20 @@ fun SettingsScreen(
         supportingContent = { Text(stringResource(R.string.controllers_settings_desc)) },
         modifier = Modifier.clickable(onClick = onControllers),
       )
-
+      SwitchItem(title = "Analógico touch: centro onde o dedo pousa", summary = "Sem salto ao tocar: a câmera só se move a partir de onde o dedo pousou.", checked = touchFloating, onChange = { touchFloating = it; prefs.touchFloatingCenter = it; TouchStickOptions.floatingCenter = it })
+      ListItem(headlineContent = { Text("Zona morta do analógico touch") }, supportingContent = { Column { Text("${(touchDead * 100).toInt()}%"); Slider(value = touchDead, onValueChange = { touchDead = it }, onValueChangeFinished = { prefs.touchDeadZone = touchDead; TouchStickOptions.deadZone = touchDead }, valueRange = 0f..0.3f) } })
+      ListItem(headlineContent = { Text("Curva de resposta da mira") }, supportingContent = { Column { Text("%.1f".format(touchCurve)); Slider(value = touchCurve, onValueChange = { touchCurve = it }, onValueChangeFinished = { prefs.touchCurve = touchCurve; TouchStickOptions.responseExponent = touchCurve }, valueRange = 1f..2.5f) } })
+      ListItem(headlineContent = { Text("Sensibilidade do analógico direito (touch)") }, supportingContent = { Column { Text("%.1f".format(touchSens)); Slider(value = touchSens, onValueChange = { touchSens = it }, onValueChangeFinished = { prefs.touchSensitivityRight = touchSens; TouchStickOptions.sensitivityRight = touchSens }, valueRange = 0.3f..2f) } })
       }
-
       if (selectedSettingsCategory == "display") {
       Section(stringResource(R.string.settings_section_display))
+      Section("PASTA DE DADOS")
+      ListItem(headlineContent = { Text("Onde os dados do RespawnX ficam") }, supportingContent = { Text(dataFolderPath ?: "Pasta privada do aplicativo (inacessível). Toque para usar Download/RespawnX, fora de Android/data.") }, modifier = Modifier.clickable(enabled = !dataFolderBusy) {
+        if (!DataFolder.hasAllFilesAccess()) { context.startActivity(DataFolder.permissionIntent(context)) }
+        else { dataFolderBusy = true; scope.launch { val r = withContext(Dispatchers.IO) { DataFolder.migrateTo(context, DataFolder.defaultRoot()) }; dataFolderBusy = false; dataFolderPath = DataFolder.rootPath(context); snackbar.notify(scope, if (r.isSuccess) "Dados migrados para " + DataFolder.defaultRoot().absolutePath else "Falha: " + (r.exceptionOrNull()?.message ?: "")) } }
+      })
+      if (dataFolderBusy) Hint("Migrando dados… não feche o aplicativo. A origem é mantida.")
+      if (!DataFolder.hasAllFilesAccess()) Hint("É preciso permitir o acesso a todos os arquivos para escolher a pasta livre.")
       ListItem(
         headlineContent = { Text("Tamanho das capas") },
         supportingContent = {
@@ -603,6 +623,33 @@ fun SettingsScreen(
 
       if (selectedSettingsCategory == "graphics") {
       Section(stringResource(R.string.settings_section_graphics))
+      Section("RECOMENDADO PARA ESTE CELULAR")
+      val recProfile = remember { RecommendedSettings.profileFor(context) }
+      val specs = remember { DeviceSpecs.get(context) }
+      ListItem(headlineContent = { Text(recProfile.tier + " — configurações ideais") }, supportingContent = { Text(listOfNotNull(specs.soc, specs.gpuLabel, "Android " + specs.androidRelease).joinToString(" · ") + "\n" + recProfile.summary) })
+      ActionItem(title = "Usar configurações recomendadas", summary = "Aplica resolução, filtro, CAS/NIS, anisotrópico, LSFG e pós-processamento ideais para este celular.", icon = Icons.Filled.Download) {
+        for ((k, v) in recProfile.values) when (k) {
+          GameSetting.RENDER_SCALE_HALF -> { prefs.renderScaleHalfSteps = v.toInt(); scaleHalfSteps = v.toInt() }
+          GameSetting.UPSCALE -> { prefs.upscaleFilter = v; upscale = v }
+          GameSetting.CAS -> { prefs.cas = v.toBoolean(); cas = v.toBoolean() }
+          GameSetting.CAS_SHARPNESS -> { prefs.casSharpness = v.toFloat(); casSharpness = v.toFloat() }
+          GameSetting.NIS -> { prefs.nis = v.toBoolean(); nis = v.toBoolean() }
+          GameSetting.FXAA -> { prefs.fxaa = v.toBoolean(); fxaa = v.toBoolean() }
+          GameSetting.ANISOTROPY -> { prefs.anisotropyEnabled = v.toBoolean(); anisotropyEnabled = v.toBoolean() }
+          GameSetting.ANISOTROPY_LEVEL -> { prefs.anisotropyLevel = v.toInt(); anisotropyLevel = v.toInt() }
+          GameSetting.ASYNC_SHADERS -> { prefs.asyncShaders = v.toBoolean(); asyncShaders = v.toBoolean() }
+          GameSetting.PREBUILD_SHADERS -> { prefs.prebuildShaders = v.toBoolean(); prebuildShaders = v.toBoolean() }
+          GameSetting.UNCAPPED -> { prefs.uncapped = v.toBoolean(); uncapped = v.toBoolean() }
+          GameSetting.POSTFX -> { prefs.postfxEnabled = v.toBoolean() }
+          GameSetting.LSFG -> { prefs.lsfgEnabled = v.toBoolean(); lsfgEnabled = v.toBoolean() }
+          GameSetting.LSFG_MULTIPLIER -> { prefs.lsfgMultiplier = v.toInt(); lsfgMultiplier = v.toInt() }
+          GameSetting.LSFG_PERFORMANCE -> { prefs.lsfgPerformanceMode = v.toBoolean(); lsfgPerformance = v.toBoolean() }
+          GameSetting.LSFG_FLOW_SCALE -> { prefs.lsfgFlowScalePercent = v.toInt(); lsfgFlowScale = v.toInt() }
+          GameSetting.TEXTURE_DUMP -> { prefs.textureDumpEnabled = v.toBoolean(); textureDumpEnabled = v.toBoolean() }
+          else -> {}
+        }
+        snackbar.notify(scope, "Configurações recomendadas aplicadas.")
+      }
       Section("UPSCALING")
       ListItem(
         headlineContent = { Text(stringResource(R.string.settings_upscale)) },

@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,14 +37,20 @@ import androidx.compose.ui.unit.sp
 import com.rfandango.haku_x.BuildConfig
 import com.rfandango.haku_x.R
 import com.rfandango.haku_x.data.AppPrefs
+import com.rfandango.haku_x.GpuDriverHelper
 import com.rfandango.haku_x.data.GameOverrides
 import com.rfandango.haku_x.data.GameSetting
+import com.rfandango.haku_x.data.PerGameDriver
+import com.rfandango.haku_x.data.RecommendedSettings
 import com.rfandango.haku_x.ui.common.ChoiceDialog
 import com.rfandango.haku_x.ui.common.HakuXGreen
 import com.rfandango.haku_x.ui.common.Hint
 import com.rfandango.haku_x.ui.common.Section
 import com.rfandango.haku_x.ui.common.SubScreen
 import com.rfandango.haku_x.ui.common.SwitchItem
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** A setting a game can override: its values (as stored) and how they read. */
 private class Overridable(
@@ -52,7 +59,11 @@ private class Overridable(
   val values: List<String>,
   val global: (AppPrefs) -> String,
   val label: @Composable (String) -> String,
-)
+  /** Title as text, for the item-6 settings without a string resource yet. */
+  val titleText: String? = null,
+) {
+  @Composable fun titleLabel(): String = titleText ?: stringResource(title)
+}
 
 private val ON_OFF = listOf("true", "false")
 
@@ -64,7 +75,7 @@ private val SECTIONS: List<Pair<Int, List<Overridable>>> = listOf(
   R.string.settings_section_graphics to listOf(
     Overridable(GameSetting.TEXTURE_DUMP, R.string.settings_texture_dump, ON_OFF, { it.textureDumpEnabled.toString() }, { onOff(it) }),
     Overridable(GameSetting.CUSTOM_TEXTURES_ENABLED, R.string.settings_custom_textures, ON_OFF, { it.customTexturesEnabled.toString() }, { onOff(it) }),
-    Overridable(GameSetting.RENDER_SCALE_HALF, R.string.settings_scale, SCALES.map { (it * 2).toString() }, { (it.renderScale * 2).toString() }, { scaleLabel((it.toInt() / 2).coerceIn(1, 8)) }),
+    Overridable(GameSetting.RENDER_SCALE_HALF, R.string.settings_scale, (1..16).map { it.toString() }, { it.renderScaleHalfSteps.toString() }, { scaleHalfLabel(it.toInt()) }),
     Overridable(GameSetting.FXAA, R.string.settings_fxaa, ON_OFF, { it.fxaa.toString() }, { onOff(it) }),
     Overridable(GameSetting.UPSCALE, R.string.settings_upscale, UPSCALERS, { it.upscaleFilter }, { stringResource(upscaleLabel(it)) }),
     Overridable(GameSetting.CAS, R.string.settings_cas, ON_OFF, { it.cas.toString() }, { onOff(it) }),
@@ -79,12 +90,24 @@ private val SECTIONS: List<Pair<Int, List<Overridable>>> = listOf(
     Overridable(GameSetting.POSTFX_COLOR, R.string.settings_postfx_color, ON_OFF, { it.postfxColor.toString() }, { onOff(it) }),
     Overridable(GameSetting.POSTFX_SATURATION, R.string.settings_postfx_saturation, listOf("0.0", "0.2", "0.4", "0.6", "0.8", "1.0", "1.2", "1.4", "1.6", "1.8", "2.0"), { it.postfxSaturation.toString() }, { stringResource(R.string.settings_postfx_saturation_value, it.toFloat()) }),
     Overridable(GameSetting.POSTFX_VIGNETTE, R.string.settings_postfx_vignette, listOf("0.0", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1.0"), { it.postfxVignette.toString() }, { stringResource(R.string.settings_postfx_vignette_value, it.toFloat()) }),
+    Overridable(GameSetting.TEXTURE_DUMP_FORMAT, 0, listOf(AppPrefs.TEXTURE_DUMP_DDS, AppPrefs.TEXTURE_DUMP_PNG, AppPrefs.TEXTURE_DUMP_BOTH), { it.textureDumpFormat }, { when (it) { AppPrefs.TEXTURE_DUMP_PNG -> "PNG"; AppPrefs.TEXTURE_DUMP_BOTH -> "DDS + PNG"; else -> "DDS" } }, "Formato de exportação do dump de texturas"),
+    Overridable(GameSetting.ANISOTROPY, 0, ON_OFF, { it.anisotropyEnabled.toString() }, { onOff(it) }, "Filtro anisotrópico"),
+    Overridable(GameSetting.ANISOTROPY_LEVEL, 0, listOf("1", "2", "4", "8", "16"), { it.anisotropyLevel.toString() }, { "${it}x" }, "Nível anisotrópico"),
+    Overridable(GameSetting.LSFG, 0, ON_OFF, { it.lsfgEnabled.toString() }, { onOff(it) }, "Geração de quadros LSFG"),
+    Overridable(GameSetting.LSFG_MULTIPLIER, 0, listOf("2", "3", "4"), { it.lsfgMultiplier.toString() }, { "${it}×" }, "Multiplicador LSFG"),
+    Overridable(GameSetting.LSFG_PERFORMANCE, 0, ON_OFF, { it.lsfgPerformanceMode.toString() }, { if (it == "true") "Desempenho" else "Qualidade" }, "Modo LSFG"),
+    Overridable(GameSetting.LSFG_FLOW_SCALE, 0, listOf("25", "50", "75", "100"), { it.lsfgFlowScalePercent.toString() }, { "$it%" }, "Flow Scale LSFG"),
+    Overridable(GameSetting.POSTFX_BLOOM_THRESHOLD, 0, listOf("0.0", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.75", "0.8", "0.9", "1.0"), { it.postfxBloomThreshold.toString() }, { "%.2f".format(java.util.Locale.US, it.toFloat()) }, "Limiar do bloom"),
+    Overridable(GameSetting.POSTFX_CONTRAST, 0, listOf("0.0", "0.2", "0.4", "0.6", "0.8", "1.0", "1.2", "1.4", "1.6", "1.8", "2.0"), { it.postfxContrast.toString() }, { "%.1f".format(java.util.Locale.US, it.toFloat()) }, "Contraste"),
+    Overridable(GameSetting.POSTFX_TEMPERATURE, 0, listOf("-1.0", "-0.8", "-0.6", "-0.4", "-0.2", "0.0", "0.2", "0.4", "0.6", "0.8", "1.0"), { it.postfxTemperature.toString() }, { "%.1f".format(java.util.Locale.US, it.toFloat()) }, "Temperatura"),
     Overridable(GameSetting.ASYNC_SHADERS, R.string.settings_async_shaders, ON_OFF, { it.asyncShaders.toString() }, { onOff(it) }),
     Overridable(GameSetting.PREBUILD_SHADERS, R.string.settings_prebuild_shaders, ON_OFF, { it.prebuildShaders.toString() }, { onOff(it) }),
   ),
   R.string.settings_section_display to listOf(
     Overridable(GameSetting.UNCAPPED, R.string.settings_uncap, ON_OFF, { it.uncapped.toString() }, { onOff(it) }),
     Overridable(GameSetting.ASPECT, R.string.settings_aspect, ASPECTS, { it.aspectRatio }, { stringResource(aspectLabel(it)) }),
+    Overridable(GameSetting.SHOW_FPS, R.string.settings_show_fps, ON_OFF, { it.showFps.toString() }, { onOff(it) }),
+    Overridable(GameSetting.CONTROLLER_VIBRATION, R.string.controllers_vibration_title, ON_OFF, { it.controllerVibration.toString() }, { onOff(it) }),
   ),
   R.string.settings_section_console to listOfNotNull(
     Overridable(GameSetting.LANGUAGE, R.string.settings_language, LANGUAGES, { it.language }, { languageLabel(it) }),
@@ -116,6 +139,24 @@ fun GameSettingsScreen(gameKey: String, title: String, onBack: () -> Unit, onPla
   // off means this game's own values. Turning it on clears the overrides.
   var useGlobal by remember(gameKey) { mutableStateOf(values.values.all { it == null }) }
   var editing by remember { mutableStateOf<Overridable?>(null) }
+  // Item 7: the recommended profile for this phone (previewed, applied on tap).
+  val recommended = remember { RecommendedSettings.profileFor(context) }
+  var recommendedApplied by remember(gameKey) { mutableStateOf<String?>(null) }
+  // Item 6: the stored driver packages this game can choose from.
+  var drivers by remember { mutableStateOf<List<GpuDriverHelper.DriverMetadata>>(emptyList()) }
+  var driverEditing by remember { mutableStateOf(false) }
+  LaunchedEffect(gameKey) {
+    drivers = withContext(Dispatchers.IO) {
+      GpuDriverHelper.init(context)
+      GpuDriverHelper.getAvailableDrivers()
+    }
+  }
+  fun driverLabel(id: String?): String = when {
+    id == null -> "Global (o driver do app)"
+    id == PerGameDriver.SYSTEM -> "Driver do sistema"
+    else -> drivers.firstOrNull { it.path?.let { path -> File(path).name } == id }
+      ?.let { it.name ?: id.removeSuffix(".zip") } ?: id.removeSuffix(".zip")
+  }
   val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
     if (uri != null) {
       runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
@@ -185,6 +226,42 @@ fun GameSettingsScreen(gameKey: String, title: String, onBack: () -> Unit, onPla
         },
       )
 
+      Section("RECOMENDADO PARA ESTE CELULAR")
+      ListItem(
+        headlineContent = { Text("Usar configurações recomendadas") },
+        supportingContent = {
+          Text(recommendedApplied ?: recommended.summary)
+        },
+      )
+      Button(
+        onClick = {
+          val applied = RecommendedSettings.apply(context, overrides)
+          applied.values.forEach { (setting, value) -> values[setting] = value }
+          useGlobal = false
+          recommendedApplied = "Aplicado neste jogo: " + applied.summary
+        },
+        colors = ButtonDefaults.buttonColors(containerColor = HakuXGreen, contentColor = Color.White),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+      ) { Text("Usar configurações recomendadas", fontWeight = FontWeight.Bold) }
+      Hint("Grava os valores recomendados no perfil deste jogo (resolução, filtro, anisotrópico, LSFG, shaders). O driver e as opções de imagem/console não são alterados; dá para ajustar cada item abaixo depois.")
+
+      Section("DRIVER DA GPU DESTE JOGO")
+      ListItem(
+        headlineContent = { Text("Driver da GPU") },
+        supportingContent = {
+          Text(
+            if (values[GameSetting.GPU_DRIVER] != null) {
+              "Neste jogo: " + driverLabel(values[GameSetting.GPU_DRIVER])
+            } else {
+              driverLabel(null)
+            } + if (drivers.isEmpty()) " · nenhum driver baixado/armazenado ainda" else "",
+          )
+        },
+        modifier = Modifier.clickable { useGlobal = false; driverEditing = true },
+      )
+      Hint("Ao abrir este jogo, o driver escolhido entra em uso; ao abrir um jogo sem escolha própria, o driver global do app volta. Baixar drivers fica em Configurações > Driver da GPU.")
+
       Section("CAPA 3D DO JOGO")
       ListItem(
         headlineContent = { Text("Capa 3D personalizada") },
@@ -226,7 +303,7 @@ fun GameSettingsScreen(gameKey: String, title: String, onBack: () -> Unit, onPla
         for (item in items) {
           val own = values[item.setting]
           ListItem(
-            headlineContent = { Text(stringResource(item.title)) },
+            headlineContent = { Text(item.titleLabel()) },
             supportingContent = {
               if (own != null) {
                 Text(
@@ -254,10 +331,27 @@ fun GameSettingsScreen(gameKey: String, title: String, onBack: () -> Unit, onPla
     }
   }
 
+  if (driverEditing) {
+    ChoiceDialog(
+      title = "Driver da GPU deste jogo",
+      options = listOf<String?>(null).map { it to driverLabel(it) } +
+        listOf<String?>(PerGameDriver.SYSTEM).map { it to driverLabel(it) } +
+        drivers.map { d -> d.path?.let { File(it).name } to driverLabel(d.path?.let { File(it).name }) },
+      current = values[GameSetting.GPU_DRIVER],
+      onPick = { v ->
+        overrides[GameSetting.GPU_DRIVER] = v
+        values[GameSetting.GPU_DRIVER] = v
+        useGlobal = values.values.all { it == null }
+        driverEditing = false
+      },
+      onDismiss = { driverEditing = false },
+    )
+  }
+
   editing?.let { item ->
     val useGlobalLabel = stringResource(R.string.game_settings_use_global, item.label(item.global(prefs)))
     ChoiceDialog(
-      title = stringResource(item.title),
+      title = item.titleLabel(),
       options = listOf<String?>(null).map { it to useGlobalLabel } + item.values.map { it to item.label(it) },
       current = values[item.setting],
       onPick = { v ->

@@ -52,7 +52,7 @@ object ReshadeShaders {
   @Volatile var totalMB: Float = -1f
   @Volatile var error: String? = null
 
-  fun dir(context: Context): File = File(context.filesDir, DIR_NAME)
+  fun dir(context: Context): File = com.rfandango.haku_x.data.DataFolder.file(context, DIR_NAME)
 
   /** Installed means the flag is set and every pack's marker .fx is on disk. */
   fun isInstalled(context: Context): Boolean {

@@ -14,10 +14,10 @@ object LosslessDllStore {
   private const val MAX_DLL_BYTES = 64L * 1024L * 1024L
 
   fun installedFile(context: Context): File =
-    File(File(context.filesDir, "lsfg"), FILE_NAME)
+    File(DataFolder.file(context, "lsfg"), FILE_NAME)
 
   fun import(context: Context, uri: Uri): File {
-    val directory = File(context.filesDir, "lsfg")
+    val directory = DataFolder.file(context, "lsfg")
     check(directory.exists() || directory.mkdirs()) { "Não foi possível criar a pasta LSFG." }
     val destination = File(directory, "$FILE_NAME.importing")
     try {

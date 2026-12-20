@@ -40,7 +40,7 @@ object Logs {
   private const val SESSION = "session.txt"
   private const val START = "start-ms: "
 
-  private fun root(context: Context) = File(context.filesDir, "logs")
+  private fun root(context: Context) = DataFolder.file(context, "logs")
   private fun current(context: Context) = File(root(context), "current")
   private fun sessions(context: Context) = File(root(context), "sessions")
 

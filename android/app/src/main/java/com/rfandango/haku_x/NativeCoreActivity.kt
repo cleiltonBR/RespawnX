@@ -56,6 +56,8 @@ import com.rfandango.haku_x.data.Controllers
 import com.rfandango.haku_x.data.FolderManifest
 import com.rfandango.haku_x.data.FormatoJogo
 import com.rfandango.haku_x.data.GameOverrides
+import com.rfandango.haku_x.data.GameProfileSettings
+import com.rfandango.haku_x.data.PerGameDriver
 import com.rfandango.haku_x.data.Logs
 import com.rfandango.haku_x.data.ModCatalog
 import com.rfandango.haku_x.data.ModChoices
@@ -139,15 +141,16 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       }
       lsfgView?.let { v ->
         val prefs = AppPrefs(this@NativeCoreActivity)
+        val run = RunSettings(prefs, gameOverrides())
         val available = prefs.lsfgDllPath.isNotBlank() && File(prefs.lsfgDllPath).isFile
-        val lsfgStats = if (prefs.lsfgEnabled && available) nativeGetLsfgStats() else null
-        v.text = if (prefs.lsfgEnabled && available) {
+        val lsfgStats = if (run.lsfgEnabled && available) nativeGetLsfgStats() else null
+        v.text = if (run.lsfgEnabled && available) {
           if (lsfgStats != null && lsfgStats.size >= 2 && lsfgStats[0] > 0f && lsfgStats[1] > 0f) {
-            "LSFG: ATIVADO • ${prefs.lsfgMultiplier}×\nENTRADA: ${lsfgStats[0].toInt()} FPS • SAÍDA: ${lsfgStats[1].toInt()} FPS"
+            "LSFG: ATIVADO • ${run.lsfgMultiplier}×\nENTRADA: ${lsfgStats[0].toInt()} FPS • SAÍDA: ${lsfgStats[1].toInt()} FPS"
           } else {
-            "LSFG: ATIVADO • ${prefs.lsfgMultiplier}×\nENTRADA: -- FPS • SAÍDA: -- FPS"
+            "LSFG: ATIVADO • ${run.lsfgMultiplier}×\nENTRADA: -- FPS • SAÍDA: -- FPS"
           }
-        } else if (prefs.lsfgEnabled) {
+        } else if (run.lsfgEnabled) {
           "LSFG: ATIVADO • DLL AUSENTE"
         } else {
           "LSFG: DESATIVADO"
@@ -326,7 +329,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   }
 
   /** The emulated hard disk's folder (the core's <hdd>). */
-  private fun hddDir() = File(filesDir, "native/hdd")
+  private fun hddDir() = com.rfandango.haku_x.data.DataFolder.file(this, "native/hdd")
 
   /** The game from its start again, in a new core process (RelaunchActivity, no frame held). */
   private fun restartGame() {
@@ -380,7 +383,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
           if (!source.exists() || !source.isDirectory) {
             throw IllegalStateException("A pasta PNG foi movida ou renomeada. Selecione o novo diretório nas configurações.")
           }
-          val target = File(filesDir, "custom-textures/${gameKey()}")
+          val target = com.rfandango.haku_x.data.DataFolder.file(this, "custom-textures/${gameKey()}")
           /* SAF folders can contain one or more nested directories. The old
            * top-level-only scan silently imported zero PNGs in that layout. */
           target.deleteRecursively()
@@ -450,9 +453,9 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     }
     /* Native capture is opt-in globally, with a per-game override. */
     if (settings.textureDumpEnabled) {
-      val dumpDir = File(filesDir, "texture-dumps/${gameKey()}").apply { mkdirs() }
+      val dumpDir = com.rfandango.haku_x.data.DataFolder.file(this, "texture-dumps/${gameKey()}").apply { mkdirs() }
       args += "texdump_dir=${dumpDir.absolutePath}"
-      args += "texdump_format=${prefs.textureDumpFormat}"
+      args += "texdump_format=${settings.textureDumpFormat}"
     }
     /* Every frame presented at once, no vblank wait: on by default. */
     if (settings.uncapped) {
@@ -489,15 +492,16 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     args += "reshade_dir=${ReshadeShaders.dir(this).absolutePath}"
     /* LSFG shader resources are read from the user's private app-storage copy.
      * The DLL itself is never loaded as executable code. */
-    val lsfgPrefs = AppPrefs(this)
-    if (lsfgPrefs.lsfgEnabled && lsfgPrefs.lsfgDllPath.isNotBlank()) {
-      args += "lsfg_dll=${lsfgPrefs.lsfgDllPath}"
-      args += "lsfg_multiplier=${lsfgPrefs.lsfgMultiplier}"
-      args += "lsfg_performance=${if (lsfgPrefs.lsfgPerformanceMode) 1 else 0}"
-      args += "lsfg_flow_scale=${lsfgPrefs.lsfgFlowScalePercent}"
+    /* LSFG and anisotropy: the game's profile over the app's (item 6); the
+     * DLL path itself is the app's (the file the user imported). */
+    if (settings.lsfgEnabled && prefs.lsfgDllPath.isNotBlank()) {
+      args += "lsfg_dll=${prefs.lsfgDllPath}"
+      args += "lsfg_multiplier=${settings.lsfgMultiplier}"
+      args += "lsfg_performance=${if (settings.lsfgPerformanceMode) 1 else 0}"
+      args += "lsfg_flow_scale=${settings.lsfgFlowScalePercent}"
     }
-    args += "aniso=${if (AppPrefs(this).anisotropyEnabled) 1 else 0}"
-    args += "aniso_level=${AppPrefs(this).anisotropyLevel}"
+    args += "aniso=${if (settings.anisotropyEnabled) 1 else 0}"
+    args += "aniso_level=${settings.anisotropyLevel}"
     /* The console's video settings (widescreen, 480p/720p/1080i, the cable)
      * and its language. */
     args += "video=%x".format(settings.videoFlags())
@@ -542,6 +546,9 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     args += "pads=%x".format(plugged)
     /* The custom Vulkan driver installed in the settings (Turnip), loaded
      * by the core through adrenotools; none: the system driver. */
+    /* The game's own driver choice, if it has one, put in use first (and
+     * the app's put back for a game without one): PerGameDriver. */
+    PerGameDriver.applyForLaunch(this, settings.gpuDriver)
     GpuDriverHelper.init(this)
     val driverLib = GpuDriverHelper.getInstalledDriverLibrary()
     if (!driverLib.isNullOrEmpty() && GpuDriverHelper.supportsCustomDriverLoading()) {
@@ -577,7 +584,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       this,
       send = { p, o -> nativeSetPad(p, o.buttons, o.packedAnalog(), o.lx, o.ly, o.rx, o.ry) },
       rumbleOf = { p -> nativeGetRumble(p) },
-      vibrationEnabled = { AppPrefs(this).controllerVibration },
+      vibrationEnabled = { RunSettings(AppPrefs(this), gameOverrides()).controllerVibration },
     ).also { it.reassign() }
     (getSystemService(Context.INPUT_SERVICE) as InputManager).registerInputDeviceListener(this, null)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -966,7 +973,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   /** Reloads the per-device choices for the in-game performance/status overlay. */
   private fun reloadOverlayPreferences() {
     val prefs = getSharedPreferences("x1box_prefs", Context.MODE_PRIVATE)
-    fpsOn = prefs.getBoolean("show_fps", true)
+    fpsOn = RunSettings(AppPrefs(this), gameOverrides()).showFps
     ramOn = prefs.getBoolean("overlay_show_ram", false)
     fsrOn = prefs.getBoolean("overlay_show_fsr", true)
     nisOn = prefs.getBoolean("overlay_show_nis", true)
@@ -2198,7 +2205,9 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    * scrolling (#1081 video).
    */
   private fun showQuickPanel() {
-    val prefs = AppPrefs(this)
+    /* The running game's profile, not the global settings (item 6): reads
+     * are the effective values, writes land in this game's overrides. */
+    val prefs = GameProfileSettings(AppPrefs(this), gameOverrides())
     var dialog: AlertDialog? = null
     fun dismissPanel() { dialog?.dismiss() }
 
@@ -2601,22 +2610,30 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       val overlayRows = mutableListOf<SwitchRow>()
       var hitchesRow: SwitchRow? = null
       addQuickRow(container, quickAction("Ativar todas") {
-        overlayChoices.forEach { overlayPrefs.edit().putBoolean(it.key, true).apply() }
+        prefs.showFps = true
+        overlayChoices.filter { it.key != "show_fps" }.forEach { overlayPrefs.edit().putBoolean(it.key, true).apply() }
         if (BuildConfig.DEBUG) overlayPrefs.edit().putBoolean(PREF_SHOW_HITCHES, true).apply()
         overlayRows.forEach { it.setChecked(true) }
         hitchesRow?.setChecked(true)
         reloadOverlayPreferences()
       })
       addQuickRow(container, quickAction("Desativar todas") {
-        overlayChoices.forEach { overlayPrefs.edit().putBoolean(it.key, false).apply() }
+        prefs.showFps = false
+        overlayChoices.filter { it.key != "show_fps" }.forEach { overlayPrefs.edit().putBoolean(it.key, false).apply() }
         if (BuildConfig.DEBUG) overlayPrefs.edit().putBoolean(PREF_SHOW_HITCHES, false).apply()
         overlayRows.forEach { it.setChecked(false) }
         hitchesRow?.setChecked(false)
         reloadOverlayPreferences()
       })
       for (choice in overlayChoices) {
-        val row = quickSwitch(choice.title, overlayPrefs.getBoolean(choice.key, choice.default)) { on ->
-          overlayPrefs.edit().putBoolean(choice.key, on).apply()
+        // "Mostrar FPS" is per game (item 6); the other overlay lines are the app's.
+        val fpsChoice = choice.key == "show_fps"
+        val row = quickSwitch(
+          choice.title,
+          if (fpsChoice) prefs.showFps else overlayPrefs.getBoolean(choice.key, choice.default),
+        ) { on ->
+          if (fpsChoice) prefs.showFps = on
+          else overlayPrefs.edit().putBoolean(choice.key, on).apply()
           reloadOverlayPreferences()
         }
         overlayRows += row

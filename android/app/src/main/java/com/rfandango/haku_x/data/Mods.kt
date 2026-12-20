@@ -68,7 +68,7 @@ object ModCatalog {
   }
 
   private fun localFolder(context: Context, gameKey: String) =
-    File(context.filesDir, "downloaded_mods/${gameKey.uppercase(Locale.ROOT)}")
+    DataFolder.file(context, "downloaded_mods/${gameKey.uppercase(Locale.ROOT)}")
 
   private fun folder(context: Context, gameKey: String) = folders(context)[gameKey.uppercase(Locale.ROOT)]
 
@@ -102,7 +102,7 @@ object ModCatalog {
     if (exact.isDirectory) return exact
     val want = gameKey.substringAfter('.', "").toIntOrNull() ?: return null
     val title = titleIdOf(gameKey)
-    val parent = File(context.filesDir, "downloaded_mods")
+    val parent = DataFolder.file(context, "downloaded_mods")
     val names = parent.list().orEmpty().filter { it.uppercase(Locale.ROOT).startsWith("$title.") }
     return closestFolder(want, names)?.let { File(parent, it) }?.takeIf { it.isDirectory }?.also {
       Log.i(TAG, "$gameKey: usando conteúdo baixado da versão ${it.name}")
@@ -327,7 +327,7 @@ object ModCatalog {
     val dir = folderResolved(context, gameKey) ?: return emptyList()
     val am = context.assets
     val src = "$ROOT/$dir/$mod/files"
-    val dst = File(context.filesDir, "mods/${gameKey.uppercase(Locale.ROOT)}/$mod")
+    val dst = DataFolder.file(context, "mods/${gameKey.uppercase(Locale.ROOT)}/$mod")
     val files = File(dst, "files")
     val stamp = File(dst, ".stamp")
     val app = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime.toString()
@@ -432,7 +432,7 @@ object ModRun {
       lines += "cheat\t${if (choices.cheat(c.name)) 1 else 0}\t${if (c.once) 1 else 0}\t${c.name}"
       for (l in c.code) lines += "code\t$l"
     }
-    val file = File(context.filesDir, "native/mods.txt")
+    val file = File(DataFolder.file(context, "native/hdd").parentFile, "mods.txt")
     file.parentFile?.mkdirs()
     file.writeText(lines.joinToString("\n", postfix = "\n"))
     Log.i(TAG, "$gameKey: ${on.size} of ${game.mods.size} mods on, ${game.cheats.size} cheats")

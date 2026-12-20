@@ -1,0 +1,92 @@
+package com.rfandango.haku_x.data
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
+import java.io.File
+
+/**
+ * Pasta de dados livre, fora de Android/data (pedido do Cleilton): a pessoa
+ * escolhe onde saves, save states, mods, configurações, dump de texturas,
+ * shaders, drivers, logs e jogos ficam, acessível no gerenciador de arquivos.
+ * Sem pasta escolhida (ou sem a permissão), tudo continua no filesDir privado.
+ */
+object DataFolder {
+  private const val PREF = "data_folder_path"
+  val SUBDIRS = listOf("saves", "save-states", "mods", "configurações", "dump-texturas", "shaders", "drivers", "logs", "jogos")
+
+  /** Nome interno -> pasta visível na raiz escolhida. */
+  private val MAP = mapOf(
+    "native/hdd" to "saves", "native/states" to "save-states", "native" to "saves",
+    "mods" to "mods", "downloaded_mods" to "mods/baixados",
+    "texture-dumps" to "dump-texturas", "custom-textures" to "dump-texturas/personalizadas",
+    "reshade-shaders" to "shaders", "gpu_driver" to "drivers", "gpu_drivers" to "drivers/pacotes",
+    "logs" to "logs", "lsfg" to "configurações/lsfg", "console" to "configurações/console",
+  )
+
+  fun hasAllFilesAccess(): Boolean =
+    Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager()
+
+  fun permissionIntent(context: Context): Intent =
+    Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + context.packageName))
+
+  fun rootPath(context: Context): String? =
+    context.getSharedPreferences(AppPrefs.NAME, Context.MODE_PRIVATE).getString(PREF, null)
+
+  fun root(context: Context): File? {
+    val p = rootPath(context) ?: return null
+    if (!hasAllFilesAccess()) return null
+    return File(p).takeIf { it.isDirectory || it.mkdirs() }
+  }
+
+  fun defaultRoot(): File = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "RespawnX")
+
+  /** Arquivo/pasta interna resolvida na pasta livre, ou no filesDir privado. */
+  fun file(context: Context, internal: String): File {
+    val r = root(context) ?: return File(context.filesDir, internal)
+    val head = MAP.keys.filter { internal == it || internal.startsWith("$it/") }.maxByOrNull { it.length }
+    return if (head == null) File(r, "configurações/$internal")
+    else File(r, MAP[head] + internal.removePrefix(head))
+  }
+
+  fun createStructure(root: File): Boolean {
+    if (!root.exists() && !root.mkdirs()) return false
+    return SUBDIRS.all { File(root, it).mkdirs() || File(root, it).isDirectory }
+  }
+
+  /**
+   * Migração segura: copia cada pasta conhecida, verifica o total de bytes e
+   * só então grava a nova raiz. A origem privada é mantida (nada é apagado).
+   */
+  fun migrateTo(context: Context, newRoot: File, onProgress: (String) -> Unit = {}): Result<Unit> = runCatching {
+    check(hasAllFilesAccess()) { "Permissão de acesso a todos os arquivos não concedida." }
+    check(createStructure(newRoot)) { "Não foi possível criar a estrutura em ${newRoot.absolutePath}" }
+    for ((internal, visible) in MAP) {
+      if (internal == "native") continue
+      val src = File(context.filesDir, internal)
+      if (!src.exists()) continue
+      onProgress(visible)
+      val dst = File(newRoot, visible)
+      copyVerified(src, dst)
+    }
+    context.getSharedPreferences(AppPrefs.NAME, Context.MODE_PRIVATE).edit()
+      .putString(PREF, newRoot.absolutePath).apply()
+  }
+
+  private fun copyVerified(src: File, dst: File) {
+    if (src.isDirectory) {
+      dst.mkdirs()
+      src.listFiles()?.forEach { copyVerified(it, File(dst, it.name)) }
+    } else {
+      dst.parentFile?.mkdirs()
+      if (!dst.isFile || dst.length() != src.length() || dst.lastModified() < src.lastModified()) {
+        src.copyTo(dst, overwrite = true)
+        dst.setLastModified(src.lastModified())
+      }
+      check(dst.length() == src.length()) { "Cópia incompleta: ${src.name}" }
+    }
+  }
+}

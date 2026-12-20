@@ -26,7 +26,7 @@ object GpuDriverHelper {
 
   private lateinit var appContext: Context
 
-  val driverInstallDir: String get() = appContext.filesDir.absolutePath + "/gpu_driver/"
+  val driverInstallDir: String get() = com.rfandango.haku_x.data.DataFolder.file(appContext, "gpu_driver").absolutePath + "/"
   val driverStorageDir: String get() = appContext.getExternalFilesDir(null)!!.absolutePath + "/gpu_drivers/"
   val hookLibDir: String get() = appContext.applicationInfo.nativeLibraryDir + "/"
 
@@ -104,6 +104,42 @@ object GpuDriverHelper {
     }
     val added = meta.copy(path = stored.absolutePath)
     return if (useDriver(stored)) AddResult(added) else AddResult(added, AddError.UNPACK)
+  }
+
+  /** The stored package of that file name, or null: not downloaded/added yet. */
+  fun storedPackage(fileName: String): File? =
+    File(driverStorageDir, File(fileName).name).takeIf { it.isFile }
+
+  /**
+   * A package file (a catalogue download) checked as addDriver checks and kept in the store
+   * under fileName, WITHOUT putting it in use: several drivers can be kept side by side and
+   * the person picks one (useDriver). A package of the same file name is replaced; the one
+   * in use is untouched until the person selects another.
+   */
+  fun storeDriverPackage(context: Context, source: File, fileName: String): AddResult {
+    init(context)
+    val meta = readMetadata(source)
+    val error = when {
+      meta == null -> AddError.NOT_A_DRIVER
+      meta.libraryName.isNullOrEmpty() || !hasEntry(source, meta.libraryName) -> AddError.NO_LIBRARY
+      meta.minApi > Build.VERSION.SDK_INT -> AddError.API
+      else -> null
+    }
+    if (meta == null || error != null) {
+      Log.e(TAG, "Not a usable driver package: $error")
+      return AddResult(meta, error)
+    }
+    val stored = File(driverStorageDir, File(fileName).name)
+    return try {
+      source.inputStream().use { input ->
+        FileOutputStream(stored).use { output -> input.copyTo(output) }
+      }
+      AddResult(meta.copy(path = stored.absolutePath))
+    } catch (e: IOException) {
+      Log.e(TAG, "Failed to store driver package", e)
+      stored.delete()
+      AddResult(meta, AddError.UNREADABLE)
+    }
   }
 
   /** A stored package's file name: the document's own (safe characters only), else the driver's name. */

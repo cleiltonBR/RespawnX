@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.rfandango.haku_x.R
 import com.rfandango.haku_x.NativeCoreActivity
 import com.rfandango.haku_x.data.AppPrefs
+import com.rfandango.haku_x.data.DataFolder
 import com.rfandango.haku_x.data.LosslessDllStore
 import com.rfandango.haku_x.data.Storage
 import com.rfandango.haku_x.ui.common.OnboardingCard
@@ -76,6 +77,15 @@ fun SetupScreen(onDone: () -> Unit) {
 
   OnboardingPage(stringResource(R.string.setup_title)) {
     OnboardingLead(stringResource(R.string.setup_subtitle))
+    OnboardingCard("Pasta de dados") {
+      Text("Escolha onde saves, mods, configurações e demais dados ficam — fora de Android/data, acessível no gerenciador de arquivos. É preciso permitir o acesso a todos os arquivos.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      Text(DataFolder.rootPath(context) ?: "Ainda na pasta privada do aplicativo.", style = MaterialTheme.typography.bodyMedium)
+      OutlinedButton(onClick = {
+        if (!DataFolder.hasAllFilesAccess()) context.startActivity(DataFolder.permissionIntent(context))
+        else Thread { val r = DataFolder.migrateTo(context, DataFolder.defaultRoot()); android.os.Handler(android.os.Looper.getMainLooper()).post { Toast.makeText(context, if (r.isSuccess) "Dados em " + DataFolder.defaultRoot().absolutePath else "Falha: " + (r.exceptionOrNull()?.message ?: ""), Toast.LENGTH_LONG).show() } }.start()
+      }) { Text(if (DataFolder.hasAllFilesAccess()) "Usar Download/RespawnX" else "Permitir acesso a todos os arquivos") }
+      Text("Agora não: você pode escolher depois em Configurações > Interface.", style = MaterialTheme.typography.bodySmall)
+    }
     OnboardingCard(stringResource(R.string.setup_disc_title)) {
       Text(
         stringResource(R.string.setup_disc_body),
