@@ -165,7 +165,7 @@ static const char *capture(NcKernel *k, const NcFrame *f, bool idle)
     const uint64_t t0 = mono_ns();
     const char *who = NULL;
     if (!nc_pause_quiesce(500000000ull, &who)) {
-        snprintf(g_req.why, sizeof(g_req.why), "the %s device did not stop", who ? who : "?");
+        snprintf(g_req.why, sizeof(g_req.why), "o dispositivo %s não parou; tente de novo em instantes", who ? who : "?");
         return g_req.why;
     }
     const char *err = nc_io_state_drain(k, 2000000000ull);

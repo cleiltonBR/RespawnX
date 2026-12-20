@@ -94,6 +94,8 @@ typedef struct NcFile {
     char old_path[320];  /* "" = none */
     uint64_t old_size;
     bool wrote;          /* written through this handle: synced when it closes */
+    uint64_t last_write_ns; /* mono_ns of the last write: a handle the game
+                             * keeps open after saving is not still writing */
     /* A directory's enumeration works on a snapshot taken when it starts:
      * XDeleteSaveGame deletes each file as the listing returns it, and a live
      * listing shifted under it and skipped every other file. */
@@ -1865,6 +1867,7 @@ static uint64_t write_runs(NcKernel *k, const uint32_t *a, IoRun *run, unsigned 
     }
     uint32_t st = done == len ? NC_STATUS_SUCCESS : 0xC000007Fu; /* STATUS_DISK_FULL */
     nf->wrote |= done > 0;
+    if (done > 0) nf->last_write_ns = mono_ns();
     if (g_trace_io) {
         uint8_t b[8] = {0};
         if (done >= 8 && nrun && run[0].len >= 8) {
@@ -2090,6 +2093,7 @@ static uint64_t NtSetInformationFile(NcKernel *k, NcFrame *f, const uint32_t *a)
             st = STATUS_ACCESS_DENIED;
         } else {
             nf->wrote = true;
+            nf->last_write_ns = mono_ns();
             if (v > was) {
                 regrow(nf, was, v);
             }
@@ -2960,12 +2964,35 @@ void nc_io_set_disc(const NcDisc *disc)
 
 const char *nc_io_state_drain(NcKernel *k, uint64_t timeout_ns)
 {
-    /* the game's own save on E: half written: not a state to come back to */
+    /* The game's own save on E: only a write moments ago can be a save
+     * still being written. A handle kept open after writing (many games
+     * never close their save/settings file, above all on the first run)
+     * is not writing: wrote alone blocked every state for the session.
+     * The guest is quiesced here, so no new write lands while waiting;
+     * give a just-finished write a short settle, fsync what was written
+     * so the disk holds exactly what the guest sees, and proceed. */
+    for (uint64_t waited = 0;; waited += 1000000) {
+        const uint64_t now = mono_ns();
+        bool recent = false;
+        for (unsigned i = 0; i < MAX_FILES; i++) {
+            const NcFile *nf = &g_files[i];
+            if (nf->used && nf->kind == F_HOST && nf->partition == 1 && nf->wrote &&
+                nf->last_write_ns && now - nf->last_write_ns < 300000000ull) {
+                recent = true;
+            }
+        }
+        if (!recent || waited > timeout_ns) {
+            break;
+        }
+        usleep(1000);
+    }
     for (unsigned i = 0; i < MAX_FILES; i++) {
         const NcFile *nf = &g_files[i];
-        if (nf->used && nf->kind == F_HOST && nf->partition == 1 && nf->wrote) {
-            nc_log("hakuX-native-state", "%s is being written", nf->path);
-            return "the game is writing its save; try again in a moment";
+        if (nf->used && nf->kind == F_HOST && nf->partition == 1 && nf->wrote && nf->fd >= 0) {
+            if (fsync(nf->fd) != 0) {
+                nc_log("hakuX-native-state", "sync %s: %s", nf->path, strerror(errno));
+                return "não foi possível sincronizar o save do jogo; tente de novo em instantes";
+            }
         }
     }
     /* the reads in flight land, and the kernel completes them (the host's
@@ -2980,7 +3007,7 @@ const char *nc_io_state_drain(NcKernel *k, uint64_t timeout_ns)
         }
         if (waited > timeout_ns) {
             __atomic_store_n(&g_reader.hurry, false, __ATOMIC_RELEASE);
-            return "a disc read did not finish";
+            return "uma leitura do disco não terminou; tente de novo em instantes";
         }
         usleep(1000);
     }
@@ -3071,10 +3098,9 @@ bool nc_file_state_load(NcRd *r, unsigned v)
                 nc_log("hakuX-native-state", "%s (%s) can't be opened again: %s", nf->path, nf->host,
                        strerror(errno));
                 if (nf->partition >= 3) {
-                    nc_state_fail("the game's cache file %s is gone: another game has used its cache drive "
-                                  "since this state was saved", nf->path);
+                    nc_state_fail("o arquivo de cache do jogo (%s) não existe mais: outro jogo usou a unidade de cache desde que este estado foi salvo", nf->path);
                 } else {
-                    nc_state_fail("a file the game had open, %s, can't be opened (%s)", nf->path, strerror(errno));
+                    nc_state_fail("um arquivo que o jogo tinha aberto (%s) não pôde ser aberto (%s)", nf->path, strerror(errno));
                 }
                 ok = false;
                 break;
