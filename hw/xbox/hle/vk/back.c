@@ -56,18 +56,6 @@ static struct {
     HleBackStats st;
 } g_back;
 
-/* Relighting por profundidade (swapchain.h HleRelight): candidatos a
- * depth da cena deste frame, anotados em open_pass/draw só com o efeito
- * ligado; a escolha e a conversão acontecem no swap (cmd_swap_present). */
-static void relight_note_pass(void);
-static void relight_note_draw(void);
-static void relight_device_reset(void);
-/* Cache (thread do render) do hle_disp_depth_wanted: atualizado no fim
- * de cada swap e na criação do device, para open_pass/draw não pagarem
- * um load atômico por desenho e o frame inteiro ser anotado (ou não)
- * de forma consistente — ligar no meio do frame vale do próximo. */
-static bool g_rl_wanted_cache;
-
 /* ---- visibility tests (occlusion queries) --------------------------------------
  * A test's draws are counted by one occlusion query per render pass they fall
  * in (a query may not span passes); at VIS_END the test's queries are parked
@@ -668,9 +656,6 @@ static bool open_pass(bool lrz_off)
     g_back.pass_open = true;
     g_back.zeq_wgen = 0;
     g_back.pend_clear = false;
-    if (g_rl_wanted_cache) {
-        relight_note_pass();
-    }
     return true;
 }
 
@@ -887,7 +872,6 @@ static void cmd_device(const HleCmdDevice *c, bool reset)
     g_back.disp_h = c->disp_h;
     g_back.present_id = c->present_id;
     hle_disp_init(hle_scale2_extent(c->disp_w, scale2), hle_scale2_extent(c->disp_h, scale2));
-    relight_device_reset();             /* jogo/device novo: candidatos e cache do zero */
     hle_log("hakuX-hle-back", "DEVICE_%s %ux%u surfaces=%u present=%u scale=%u",
             reset ? "RESET" : "CREATE", c->disp_w, c->disp_h, c->nsurf, c->present_id,
             scale);
@@ -2006,299 +1990,6 @@ static void back_props_poll(uint64_t swap)
 #endif
 }
 
-/* ---- relighting: qual depth é o da cena -----------------------------------
- * O presenter precisa do depth alinhado com a cor apresentada, mas o
- * guest pareia vários ds com vários rt num frame: shadow map, HUD,
- * reflexo, composição offscreen. Heurística conservadora, anotada só
- * com o efeito ligado (cache g_rl_wanted_cache): candidato é um par
- * (rt, ds) que desenhou neste frame.
- *
- * Preferência forte, em camadas: (0) rt é a superfície apresentada
- * neste swap, (1) rt é a superfície do display (present_id), (2) rt
- * offscreen com o tamanho do display — a camada 2 só entra se NENHUM
- * candidato apresentado (0/1) for elegível, para um reflexo/shadow do
- * tamanho da tela com muitos desenhos nunca roubar o depth da cena
- * apresentada; ela existe para a cena composta offscreen e apresentada
- * por um quad (aí o apresentado não tem desenhos/ds de cena e cai fora
- * da elegibilidade). Dentro da camada, ganha quem mais desenhou (a
- * cena desenha ordens de magnitude mais que o HUD).
- *
- * Elegível: ds dono da imagem (sem parent/view), com aspecto depth,
- * formato amostrável (SAMPLED), mesmo tamanho guest do rt, viewport
- * dos desenhos cobrindo pelo menos 1/4 do rt, pelo menos 4 desenhos,
- * sem W-buffer (ZENABLE=2 grava w, não z: a escala do depth não é a
- * que o passe espera) e range de viewport são. minz/maxz são os da
- * MAIOR viewport desenhada do candidato (não os do último pass: um
- * HUD pequeno depois da cena não pode reescrever o range dela);
- * range válido dentro de 0..1 mas diferente de 0..1 é normalizado na
- * conversão (relight.c) e nomeado no log; range degenerado/invertido/
- * fora de 0..1/NaN recusa o candidato. Sem elegível: nenhum depth é
- * copiado, o efeito não atua no frame e o motivo vai ao log (mudança
- * de estado, sem inundar). A superfície escolhida também é logada
- * quando muda: é o primeiro lugar para olhar se o efeito parecer
- * aplicado no lugar errado. */
-#define RL_CANDS 8
-typedef struct RlCand {
-    uint32_t rt, ds;
-    uint32_t vp_w, vp_h;                /* maior viewport desenhada (px do rt) */
-    uint32_t draws;
-    uint32_t wbuf_draws;                /* desenhos com ZENABLE=2 (W-buffer) */
-    float minz, maxz;                   /* range DA maior viewport acima */
-} RlCand;
-static struct {
-    RlCand c[RL_CANDS];
-    unsigned n;
-    int logged_state;                   /* 0 nada, 1 escolhido, 2 recusado */
-    uint32_t logged_rt, logged_ds;
-    float logged_minz, logged_maxz;
-    int logged_reason;
-    VkFormat fmt_cache;                 /* último formato de ds checado */
-    bool fmt_sampled, fmt_cache_valid;
-} g_rlcand;
-
-static void relight_device_reset(void)
-{
-    g_rlcand.n = 0;
-    g_rlcand.logged_state = 0;
-    g_rlcand.fmt_cache_valid = false;
-    g_rl_wanted_cache = hle_disp_depth_wanted();
-}
-
-static RlCand *relight_cand(uint32_t rt, uint32_t ds, bool make)
-{
-    for (unsigned i = 0; i < g_rlcand.n; i++) {
-        if (g_rlcand.c[i].rt == rt && g_rlcand.c[i].ds == ds) {
-            return &g_rlcand.c[i];
-        }
-    }
-    if (!make) {
-        return NULL;
-    }
-    if (g_rlcand.n >= RL_CANDS) {
-        /* tabela cheia: um par novo (a cena pode vir depois de shadow
-         * maps/reflexos) expulsa o candidato com menos desenhos, se ele
-         * ainda não provou ser cena; o rt do display nunca é expulso
-         * (é o candidato preferido) */
-        int worst = -1;
-        for (unsigned i = 0; i < g_rlcand.n; i++) {
-            if (g_rlcand.c[i].rt == g_back.present_id) {
-                continue;
-            }
-            if (worst < 0 || g_rlcand.c[i].draws < g_rlcand.c[worst].draws) {
-                worst = (int)i;
-            }
-        }
-        if (worst < 0 || g_rlcand.c[worst].draws >= 4) {
-            return NULL;
-        }
-        RlCand *c = &g_rlcand.c[worst];
-        *c = (RlCand){ .rt = rt, .ds = ds, .minz = 0.0f, .maxz = 1.0f };
-        return c;
-    }
-    RlCand *c = &g_rlcand.c[g_rlcand.n++];
-    *c = (RlCand){ .rt = rt, .ds = ds, .minz = 0.0f, .maxz = 1.0f };
-    return c;
-}
-
-static void relight_note_pass(void)
-{
-    if (!g_back.rt || !g_back.ds) {
-        return;
-    }
-    /* Só garante o candidato na tabela; viewport/minz/maxz só contam
-     * de desenho de verdade (um pass de clear com viewport cheia não
-     * faz o par ser a cena nem define o range dela). */
-    (void)relight_cand(g_back.rt, g_back.ds, true);
-}
-
-static void relight_note_draw(void)
-{
-    if (!g_back.rt || !g_back.ds) {
-        return;
-    }
-    RlCand *c = relight_cand(g_back.rt, g_back.ds, true);
-    if (!c) {
-        return;
-    }
-    c->draws++;
-    if (hle_draw_zenable() == 2) {
-        c->wbuf_draws++;
-    }
-    /* minz/maxz só da maior viewport desenhada: viewport menor depois
-     * (HUD, mira) não reescreve o range da cena; empate fica com a
-     * primeira maior vista. */
-    if ((uint64_t)g_back.vp.w * g_back.vp.h > (uint64_t)c->vp_w * c->vp_h) {
-        c->vp_w = g_back.vp.w;
-        c->vp_h = g_back.vp.h;
-        c->minz = g_back.vp.minz;
-        c->maxz = g_back.vp.maxz;
-    }
-}
-
-enum {
-    RL_OK, RL_NONE, RL_RT_SIZE, RL_DS_SIZE, RL_VIEWPORT, RL_DRAWS, RL_DEPTH_FMT,
-    RL_DS_PARENT, RL_DS_SAMPLED, RL_WBUF, RL_ZRANGE
-};
-static const char *const k_rl_reasons[] = {
-    "ok",
-    "nenhum par rt/ds desenhou neste frame",
-    "rt não é a superfície apresentada nem tem o tamanho do display (shadow map/reflexo?)",
-    "ds com tamanho diferente do rt",
-    "viewport cobre menos de 1/4 do rt",
-    "desenhos de menos para ser a cena (só clear/HUD?)",
-    "ds sem imagem de depth utilizável",
-    "ds é view de outra superfície (parent), não o dono do depth",
-    "formato do ds sem SAMPLED_IMAGE neste driver",
-    "W-buffer (ZENABLE=2): o depth guardado é w, não z",
-    "range de depth da viewport inválido (minz/maxz fora de 0..1 ou degenerado)",
-};
-
-/* O formato do ds pode ser amostrado como textura de depth? (cache de
- * um formato: a escolha roda por swap, o formato da cena repete). */
-static bool relight_ds_sampled(VkFormat fmt)
-{
-    if (!g_rlcand.fmt_cache_valid || g_rlcand.fmt_cache != fmt) {
-        VkFormatProperties fp;
-        vkGetPhysicalDeviceFormatProperties(g_hvk.phys, fmt, &fp);
-        g_rlcand.fmt_cache = fmt;
-        g_rlcand.fmt_sampled =
-            (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0;
-        g_rlcand.fmt_cache_valid = true;
-    }
-    return g_rlcand.fmt_sampled;
-}
-
-/* O candidato escolhido para o swap que apresenta swap_surf, ou NULL
- * com *reason dizendo por que nenhum serviu. */
-static RlCand *relight_choose(uint32_t swap_surf, int *reason)
-{
-    RlCand *best = NULL;
-    int best_tier = 3;
-    float best_score = -1.0f;
-    int why = g_rlcand.n ? RL_RT_SIZE : RL_NONE;
-    int why_presented = RL_NONE;
-    bool any_presented = false;
-    for (unsigned i = 0; i < g_rlcand.n; i++) {
-        RlCand *c = &g_rlcand.c[i];
-        HleVkSurf *rt = hle_surf_get(c->rt), *ds = hle_surf_get(c->ds);
-        const int tier = c->rt == swap_surf ? 0
-                         : c->rt == g_back.present_id ? 1 : 2;
-        if (tier < 2) {
-            any_presented = true;
-        }
-        int fail = RL_OK;
-        float area = 1.0f;
-        if (!rt || !ds || !ds->img || ds->general ||
-            !(ds->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) ||
-            ds->layout == VK_IMAGE_LAYOUT_UNDEFINED) {
-            fail = RL_DEPTH_FMT;
-        } else if (ds->d.parent) {
-            fail = RL_DS_PARENT;
-        } else if (!relight_ds_sampled(ds->fmt)) {
-            fail = RL_DS_SAMPLED;
-        } else if (tier == 2 &&
-                   !(rt->d.w == g_back.disp_w && rt->d.h == g_back.disp_h)) {
-            fail = RL_RT_SIZE;
-        } else if (ds->d.w != rt->d.w || ds->d.h != rt->d.h) {
-            fail = RL_DS_SIZE;
-        } else if (c->wbuf_draws > 0) {
-            fail = RL_WBUF;
-        } else if (!isfinite(c->minz) || !isfinite(c->maxz) ||
-                   c->minz < 0.0f || c->maxz > 1.0f || c->maxz <= c->minz) {
-            fail = RL_ZRANGE;
-        } else {
-            /* viewport desconhecida (0x0: nunca veio comando) conta como
-             * cheia; conhecida e pequena é shadow map/HUD parcial */
-            if (c->vp_w && c->vp_h) {
-                area = (float)((uint64_t)c->vp_w * c->vp_h) /
-                       (float)MAX((uint64_t)rt->d.w * rt->d.h, 1u);
-                if (area < 0.25f) {
-                    fail = RL_VIEWPORT;
-                }
-                area = MIN(area, 1.0f);
-            }
-            if (fail == RL_OK && c->draws < 4) {
-                fail = RL_DRAWS;
-            }
-        }
-        if (fail != RL_OK) {
-            if (tier < 2) {
-                why_presented = fail;
-            } else if (!any_presented) {
-                why = fail;
-            }
-            continue;
-        }
-        const float score = MIN(c->draws, 512u) / 512.0f + area;
-        if (tier < best_tier || (tier == best_tier && score > best_score)) {
-            best_tier = tier;
-            best_score = score;
-            best = c;
-        }
-    }
-    /* Camada 2 (tamanho do display) só sem candidato apresentado
-     * elegível: se best é da camada 2, é porque nenhum 0/1 passou. */
-    *reason = best ? RL_OK : any_presented ? why_presented : why;
-    return best;
-}
-
-/* No swap, antes do submit: converte o depth escolhido para o slot do
- * display (mesmo command buffer do frame de cor) e marca a validade.
- * Sem depth confiável, o frame sai como sempre saiu. Exige o cache do
- * frame (anotação completa) E o wanted atual (não desligou no meio). */
-static void relight_swap_depth(VkCommandBuffer cb, int slot, uint32_t swap_surf,
-                               uint32_t sw, uint32_t sh, uint32_t dw, uint32_t dh)
-{
-    if (!g_rl_wanted_cache || !hle_disp_depth_wanted() || slot < 0) {
-        return;
-    }
-    int reason = RL_NONE;
-    RlCand *c = relight_choose(swap_surf, &reason);
-    if (!c) {
-        if (g_rlcand.logged_state != 2 || g_rlcand.logged_reason != reason) {
-            g_rlcand.logged_state = 2;
-            g_rlcand.logged_reason = reason;
-            hle_log("hakuX-hle-back",
-                    "relighting: sem depth válido neste frame (%s); efeito não atua, imagem normal",
-                    k_rl_reasons[reason]);
-        }
-        return;
-    }
-    HleVkSurf *ds = hle_surf_get(c->ds);
-    if (g_rlcand.logged_state != 1 || g_rlcand.logged_rt != c->rt ||
-        g_rlcand.logged_ds != c->ds || g_rlcand.logged_minz != c->minz ||
-        g_rlcand.logged_maxz != c->maxz) {
-        g_rlcand.logged_state = 1;
-        g_rlcand.logged_rt = c->rt;
-        g_rlcand.logged_ds = c->ds;
-        g_rlcand.logged_minz = c->minz;
-        g_rlcand.logged_maxz = c->maxz;
-        hle_log("hakuX-hle-back",
-                "relighting: depth da cena escolhido rt=%u ds=%u %ux%u (guest) "
-                "viewport %ux%u draws=%u minz=%.3f maxz=%.3f%s",
-                c->rt, c->ds, ds->d.w, ds->d.h, c->vp_w, c->vp_h, c->draws,
-                c->minz, c->maxz,
-                (c->minz != 0.0f || c->maxz != 1.0f)
-                    ? " (range normalizado na conversão)" : "");
-    }
-    VkImageView dv = VK_NULL_HANDLE;
-    VkImage dst = hle_disp_depth_image(slot, &dv);
-    if (!dst) {
-        return;                         /* display.c já logou o motivo */
-    }
-    if (hle_relight_depth_convert(cb, g_back.cur, ds, MIN(sw, ds->w), MIN(sh, ds->h),
-                                  dst, dv, dw, dh, c->minz,
-                                  1.0f / (c->maxz - c->minz))) {
-        hle_disp_mark_depth(slot, true);
-    }
-}
-
-static void relight_frame_end(void)
-{
-    g_rlcand.n = 0;                     /* candidatos são deste frame */
-    g_rl_wanted_cache = hle_disp_depth_wanted();
-}
-
 static void cmd_swap_present(const HleCmdSwap *c)
 {
     close_pass_why(PE_SWAP);
@@ -2320,12 +2011,10 @@ static void cmd_swap_present(const HleCmdSwap *c)
         const uint32_t sh = c->src_h ? MIN(src->h, hle_scale2_ceil(c->src_h, src->scale2)) : src->h;
         if (!g_gamma.identity && !g_gamma.off && !hle_disp_gamma_consumer() &&
             hle_gamma_pass(cb, g_back.cur, g_gamma.rgb, src, sw, sh, dst, dw, dh)) {
-            relight_swap_depth(cb, slot, c->surf, sw, sh, dw, dh);
             overlay_blit(cb, dst, dw, dh);
             fh_copy(cb, dst, dw, dh);
             submit(c->value);           /* through the ramp instead of the blit */
             g_back.st.swaps++;
-            relight_frame_end();
             return;
         }
         hle_surf_transition(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -2346,13 +2035,11 @@ static void cmd_swap_present(const HleCmdSwap *c)
         hle_img_barrier(cb, dst, VK_IMAGE_ASPECT_COLOR_BIT,
                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        relight_swap_depth(cb, slot, c->surf, sw, sh, dw, dh);
         overlay_blit(cb, dst, dw, dh);
         fh_copy(cb, dst, dw, dh);
     }
     submit(c->value);
     g_back.st.swaps++;
-    relight_frame_end();
 }
 
 /* A GPU-rendered texture subresource the CPU locks (swizzled textures,
@@ -2871,9 +2558,6 @@ static void dispatch(const HleCmdHdr *h)
             g_hle_zeq = zv ? zq : 0;
             hle_draw_cmd_draw(p, g_back.fr[g_back.cur].cb, g_back.rt, g_back.ds, &g_back.vp);
             g_back.st.draws++;
-            if (g_rl_wanted_cache) {
-                relight_note_draw();
-            }
             if (g_pix.active) {
                 pix_after(p);
             }

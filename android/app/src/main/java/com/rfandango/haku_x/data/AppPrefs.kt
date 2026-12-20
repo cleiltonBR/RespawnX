@@ -311,75 +311,6 @@ class AppPrefs(context: Context) {
     get() = sp.getString(KEY_LSFG_DLL_PATH, "") ?: ""
     set(value) = sp.edit { if (value.isBlank()) remove(KEY_LSFG_DLL_PATH) else putString(KEY_LSFG_DLL_PATH, value) }
 
-  /** Relighting por profundidade (experimental): sombras de contato, AO e
-   * bloom seletivo a partir do depth da cena, em espaço de tela (não é
-   * ray tracing). Desligado por padrão; desligado, nenhum passe extra. */
-  var relightEnabled: Boolean
-    get() = sp.getBoolean(KEY_RELIGHT_ENABLED, false)
-    set(value) = sp.edit { putBoolean(KEY_RELIGHT_ENABLED, value) }
-
-  /** Intensidade do relighting, 0-100 por cento (0 = imagem original). */
-  var relightIntensityPercent: Int
-    get() = RelightMath.clampPercent(sp.getInt(KEY_RELIGHT_INTENSITY, RelightMath.DEFAULT_PERCENT))
-    set(value) = sp.edit { putInt(KEY_RELIGHT_INTENSITY, RelightMath.clampPercent(value)) }
-
-  /** Neural rendering (experimental): off by default; embedded models need no import. */
-  var neuralEnabled: Boolean
-    get() = sp.getBoolean(KEY_NEURAL_ENABLED, false)
-    set(value) = sp.edit { putBoolean(KEY_NEURAL_ENABLED, value) }
-
-  /** Selected neural model: luz-cor / detalhe / combinado / importado. */
-  var neuralModelChoice: String
-    get() = sp.getString(KEY_NEURAL_MODEL_CHOICE, "luz-cor") ?: "luz-cor"
-    set(value) = sp.edit { putString(KEY_NEURAL_MODEL_CHOICE, value) }
-
-  /** Blend of the neural result over the game picture, 0-100 percent. */
-  var neuralIntensityPercent: Int
-    // 50% default: the light/colour LUT posterizes bright game scenes
-    // above ~50% blend (device-proven); the slider still goes to 100.
-    get() = sp.getInt(KEY_NEURAL_INTENSITY, 50).coerceIn(0, 100)
-    set(value) = sp.edit { putInt(KEY_NEURAL_INTENSITY, value.coerceIn(0, 100)) }
-
-  /**
-   * Neural grid width: 320, 384, 512 or 640 (height follows the picture).
-   * Default 320: at 640 the embedded Combined measured 297.6 ms/frame on
-   * device, mostly per-pixel CPU work the detail bucket does not need;
-   * the user can still raise it.
-   */
-  var neuralGridWidth: Int
-    get() = sp.getInt(KEY_NEURAL_GRID, 320).takeIf { it in NEURAL_GRIDS } ?: 320
-    set(value) = sp.edit { putInt(KEY_NEURAL_GRID, value.takeIf { it in NEURAL_GRIDS } ?: 320) }
-
-  /** true: correct at half rate (performance); false: every capture (quality). */
-  var neuralPerformanceMode: Boolean
-    get() = sp.getBoolean(KEY_NEURAL_PERFORMANCE, true)
-    set(value) = sp.edit { putBoolean(KEY_NEURAL_PERFORMANCE, value) }
-
-  /** The neural model file the user imported (private storage copy). */
-  var neuralModelPath: String
-    get() = sp.getString(KEY_NEURAL_MODEL_PATH, "") ?: ""
-    set(value) = sp.edit { if (value.isBlank()) remove(KEY_NEURAL_MODEL_PATH) else putString(KEY_NEURAL_MODEL_PATH, value) }
-
-  /** Display name/size/contract of the imported model, for the settings line. */
-  var neuralModelInfo: String
-    get() = sp.getString(KEY_NEURAL_MODEL_INFO, "") ?: ""
-    set(value) = sp.edit { if (value.isBlank()) remove(KEY_NEURAL_MODEL_INFO) else putString(KEY_NEURAL_MODEL_INFO, value) }
-
-  /** The DLSS 5 DLL the user imported (recognised and kept, never executed). */
-  var neuralDllPath: String
-    get() = sp.getString(KEY_NEURAL_DLL_PATH, "") ?: ""
-    set(value) = sp.edit { if (value.isBlank()) remove(KEY_NEURAL_DLL_PATH) else putString(KEY_NEURAL_DLL_PATH, value) }
-
-  /** Display name/size/version of the imported DLL, for the settings line. */
-  var neuralDllInfo: String
-    get() = sp.getString(KEY_NEURAL_DLL_INFO, "") ?: ""
-    set(value) = sp.edit { if (value.isBlank()) remove(KEY_NEURAL_DLL_INFO) else putString(KEY_NEURAL_DLL_INFO, value) }
-
-  /** Last measured neural state (backend, ms, fps, fallback), PT-BR, for settings. */
-  var neuralStatus: String
-    get() = sp.getString(KEY_NEURAL_STATUS, "") ?: ""
-    set(value) = sp.edit { if (value.isBlank()) remove(KEY_NEURAL_STATUS) else putString(KEY_NEURAL_STATUS, value) }
-
   // The console's video settings, as its dashboard keeps them (EEPROM video
   // flags and the AV cable): games choose their display modes from these.
 
@@ -557,19 +488,6 @@ class AppPrefs(context: Context) {
     private const val KEY_LSFG_MULTIPLIER = "lsfg_multiplier"
     private const val KEY_LSFG_PERFORMANCE = "lsfg_performance"
     private const val KEY_LSFG_FLOW_SCALE = "lsfg_flow_scale"
-    private const val KEY_RELIGHT_ENABLED = "relight_enabled"
-    private const val KEY_RELIGHT_INTENSITY = "relight_intensity"
-    private const val KEY_NEURAL_ENABLED = "neural_enabled"
-    private const val KEY_NEURAL_MODEL_CHOICE = "neural_model_choice"
-    private const val KEY_NEURAL_INTENSITY = "neural_intensity"
-    private const val KEY_NEURAL_GRID = "neural_grid_width"
-    private const val KEY_NEURAL_PERFORMANCE = "neural_performance"
-    private const val KEY_NEURAL_MODEL_PATH = "neural_model_path"
-    private const val KEY_NEURAL_MODEL_INFO = "neural_model_info"
-    private const val KEY_NEURAL_DLL_PATH = "neural_dll_path"
-    private const val KEY_NEURAL_DLL_INFO = "neural_dll_info"
-    private const val KEY_NEURAL_STATUS = "neural_status"
-    val NEURAL_GRIDS = setOf(320, 384, 512, 640)
     private const val KEY_CONSOLE_TIMING = "console_timing"
     private const val KEY_THEME = "app_theme"
     private const val KEY_TURNIP_NOTE = "turnip_note_shown"

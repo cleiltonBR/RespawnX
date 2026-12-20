@@ -1,6 +1,7 @@
 package com.rfandango.haku_x
 
 import android.app.Application
+import android.content.Context
 import com.rfandango.haku_x.data.Logs
 import java.io.File
 
@@ -13,8 +14,28 @@ class HakuXApplication : Application() {
     if (getProcessName() == packageName) {
       Logs.startApp(this)
       dropPerfMaps()
+      dropRemovedNeural()
     }
   }
+
+  /* The neural-rendering experiment (removed 2026-12-20 at the owner's
+   * request) kept imported model copies and the QNN context cache under
+   * filesDir/neural — hundreds of MB in the app's private data. Delete
+   * that folder and the experiment's orphaned preference keys once; the
+   * user's originals outside the app, saves and other settings are not
+   * touched. Cheap no-op once gone. */
+  private fun dropRemovedNeural() = Thread {
+    File(filesDir, "neural").deleteRecursively()
+    for (name in listOf("x1box_prefs", "per_game_settings")) {
+      val sp = getSharedPreferences(name, Context.MODE_PRIVATE)
+      val orphaned = sp.all.keys.filter { it.contains("neural") || it.contains("relight") }
+      if (orphaned.isNotEmpty()) {
+        val editor = sp.edit()
+        orphaned.forEach { editor.remove(it) }
+        editor.apply()
+      }
+    }
+  }.start()
 
   /* Earlier cores wrote a JIT symbol map (perf-<pid>.map, tens of MB) into
    * the files folder at every launch and never removed it: 3.3 GB on one

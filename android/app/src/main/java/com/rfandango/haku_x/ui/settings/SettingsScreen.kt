@@ -59,9 +59,6 @@ import com.rfandango.haku_x.R
 import com.rfandango.haku_x.data.AppPrefs
 import com.rfandango.haku_x.data.Logs
 import com.rfandango.haku_x.data.LosslessDllStore
-import com.rfandango.haku_x.data.NeuralBenchmark
-import com.rfandango.haku_x.data.NeuralModelChoice
-import com.rfandango.haku_x.data.NeuralModelStore
 import com.rfandango.haku_x.data.PreviousVersion
 import com.rfandango.haku_x.data.Storage
 import com.rfandango.haku_x.HakuXTaskScope
@@ -137,17 +134,6 @@ fun SettingsScreen(
   var lsfgMultiplier by remember { mutableIntStateOf(prefs.lsfgMultiplier) }
   var lsfgPerformance by remember { mutableStateOf(prefs.lsfgPerformanceMode) }
   var lsfgFlowScale by remember { mutableIntStateOf(prefs.lsfgFlowScalePercent) }
-  var relightEnabled by remember { mutableStateOf(prefs.relightEnabled) }
-  var relightIntensity by remember { mutableIntStateOf(prefs.relightIntensityPercent) }
-  var neuralEnabled by remember { mutableStateOf(prefs.neuralEnabled) }
-  var neuralIntensity by remember { mutableIntStateOf(prefs.neuralIntensityPercent) }
-  var neuralGrid by remember { mutableIntStateOf(prefs.neuralGridWidth) }
-  var neuralPerformance by remember { mutableStateOf(prefs.neuralPerformanceMode) }
-  var neuralChoice by remember { mutableStateOf(NeuralModelChoice.fromKey(prefs.neuralModelChoice)) }
-  var neuralModelInfo by remember { mutableStateOf(prefs.neuralModelInfo) }
-  var neuralDllInfo by remember { mutableStateOf(prefs.neuralDllInfo) }
-  var neuralStatus by remember { mutableStateOf(prefs.neuralStatus) }
-  var neuralBusy by remember { mutableStateOf(false) }
   var anisotropyEnabled by remember { mutableStateOf(prefs.anisotropyEnabled) }
   var anisotropyLevel by remember { mutableIntStateOf(prefs.anisotropyLevel) }
   var aspect by remember { mutableStateOf(prefs.aspectRatio) }
@@ -262,33 +248,6 @@ fun SettingsScreen(
         .onFailure { error ->
           Toast.makeText(context, error.message ?: "Falha ao importar Lossless.dll.", Toast.LENGTH_LONG).show()
         }
-    }
-  }
-  val pickNeuralModel = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-    if (uri != null && !neuralBusy) {
-      neuralBusy = true
-      neuralStatus = "Importando e validando o modelo… a primeira compilação na NPU pode levar minutos."
-      scope.launch {
-        val result = runCatching {
-          withContext(Dispatchers.IO) { NeuralModelStore.import(context, uri) }
-        }
-        neuralBusy = false
-        neuralModelInfo = prefs.neuralModelInfo
-        neuralDllInfo = prefs.neuralDllInfo
-        neuralStatus = prefs.neuralStatus
-        result.onSuccess { imported ->
-          Toast.makeText(
-            context,
-            if (imported.executable) "Modelo neural importado e validado."
-            else "Arquivo reconhecido e guardado. Veja o estado na seção neural.",
-            Toast.LENGTH_LONG,
-          ).show()
-        }.onFailure { error ->
-          neuralStatus = "Falha ao importar: ${error.message ?: error.javaClass.simpleName}"
-          prefs.neuralStatus = neuralStatus
-          Toast.makeText(context, neuralStatus, Toast.LENGTH_LONG).show()
-        }
-      }
     }
   }
   /* The folder the logs' ZIP goes to (data/Logs.kt). */
@@ -775,158 +734,6 @@ fun SettingsScreen(
         },
         modifier = Modifier.clickable { pickLsfgDll.launch(arrayOf("*/*")) },
       )
-      Section("ILUMINAÇÃO POR PROFUNDIDADE")
-      Hint(
-        "Protótipo em espaço de tela: sombras de contato, oclusão ambiente (cantos e " +
-          "contato de objetos com o chão) e bloom seletivo, calculados da profundidade " +
-          "real da cena no presenter. Não é ray tracing. Se o custo do passe passar do " +
-          "teto, ele recua sozinho (menos amostras, depois desliga) e o motivo fica no log. " +
-          "Sem profundidade confiável num jogo, o efeito simplesmente não atua.",
-      )
-      SwitchItem(
-        title = "Iluminação por profundidade (experimental)",
-        summary = if (relightEnabled) {
-          "Ligada · intensidade $relightIntensity% · vale a partir da próxima vez que o jogo iniciar"
-        } else {
-          "Desligada por padrão · nenhum passe extra com ela desligada"
-        },
-        checked = relightEnabled,
-        onChange = { relightEnabled = it; prefs.relightEnabled = it },
-      )
-      GraphicsSlider(
-        title = "Intensidade",
-        valueLabel = "$relightIntensity%",
-        value = relightIntensity.toFloat(),
-        valueRange = 0f..100f,
-        steps = 19,
-        startLabel = "0%",
-        endLabel = "100%",
-        onValueChange = { relightIntensity = it.toInt().coerceIn(0, 100); prefs.relightIntensityPercent = relightIntensity },
-        enabled = relightEnabled,
-      )
-      Section("RENDERIZAÇÃO NEURAL")
-      Hint(
-        "Protótipo de realce neural estilo DLSS 5, rodando na NPU Hexagon (QNN) quando o modelo permite. " +
-          "Modelos livres já vêm embutidos: Luz e cor (LUTwithBGrid), Detalhe (Real-ESRGAN) e Combinado. " +
-          "Você também pode importar um .onnx seu; a DLL nvngx_dlssnr.dll é reconhecida e guardada, mas a " +
-          "conversão para execução ainda não está ligada. Se a inferência falhar ou ficar lenta demais, " +
-          "o jogo volta sozinho para a imagem normal.",
-      )
-      SwitchItem(
-        title = "Renderização neural (experimental)",
-        summary = when {
-          neuralEnabled -> "Ligada · ${neuralChoice.label} · vale a partir da próxima vez que o jogo iniciar"
-          else -> "Desligada por padrão · ${neuralChoice.label} pronto para usar"
-        },
-        checked = neuralEnabled,
-        onChange = { neuralEnabled = it; prefs.neuralEnabled = it },
-      )
-      val neuralChoices = NeuralModelChoice.entries
-      GraphicsSlider(
-        title = "Modelo neural",
-        valueLabel = neuralChoice.label,
-        value = neuralChoices.indexOf(neuralChoice).coerceAtLeast(0).toFloat(),
-        valueRange = 0f..(neuralChoices.lastIndex).toFloat(),
-        steps = neuralChoices.size - 2,
-        startLabel = "Luz e cor",
-        endLabel = "Importado",
-        onValueChange = {
-          neuralChoice = neuralChoices[it.toInt().coerceIn(0, neuralChoices.lastIndex)]
-          prefs.neuralModelChoice = neuralChoice.key
-        },
-      )
-      GraphicsSlider(
-        title = "Intensidade",
-        valueLabel = "$neuralIntensity%",
-        value = neuralIntensity.toFloat(),
-        valueRange = 0f..100f,
-        steps = 19,
-        startLabel = "0%",
-        endLabel = "100%",
-        onValueChange = { neuralIntensity = it.toInt().coerceIn(0, 100); prefs.neuralIntensityPercent = neuralIntensity },
-        enabled = neuralEnabled,
-      )
-      val neuralGrids = listOf(320, 384, 512, 640)
-      GraphicsSlider(
-        title = "Resolução interna neural",
-        valueLabel = "${neuralGrid}px de largura",
-        value = neuralGrids.indexOf(neuralGrid).coerceAtLeast(0).toFloat(),
-        valueRange = 0f..3f,
-        steps = 2,
-        startLabel = "320px",
-        endLabel = "640px",
-        onValueChange = { neuralGrid = neuralGrids[it.toInt().coerceIn(0, 3)]; prefs.neuralGridWidth = neuralGrid },
-        enabled = neuralEnabled,
-      )
-      SwitchItem(
-        title = "Modo desempenho neural",
-        summary = if (neuralPerformance) "Ativado · correção em meia taxa, menor custo" else "Desativado · qualidade, corrige com mais frequência",
-        checked = neuralPerformance,
-        onChange = { neuralPerformance = it; prefs.neuralPerformanceMode = it },
-      )
-      ListItem(
-        headlineContent = { Text("Importar modelo neural (.onnx, bundle .zip ou DLL do DLSS 5)") },
-        supportingContent = {
-          Text(
-            when {
-              neuralBusy -> "Trabalhando… a primeira compilação na NPU pode levar minutos"
-              neuralModelInfo.isNotBlank() && neuralDllInfo.isNotBlank() ->
-                "$neuralModelInfo\nDLL: $neuralDllInfo"
-              neuralModelInfo.isNotBlank() -> neuralModelInfo
-              neuralDllInfo.isNotBlank() -> "DLL: $neuralDllInfo"
-              else -> "Nenhum arquivo importado · os modelos embutidos funcionam sem importar"
-            },
-          )
-        },
-        modifier = Modifier.clickable(enabled = !neuralBusy) { pickNeuralModel.launch(arrayOf("*/*")) },
-      )
-      ListItem(
-        headlineContent = { Text("Benchmark do modelo neural") },
-        supportingContent = {
-          Text(
-            when {
-              neuralBusy -> "Executando…"
-              neuralStatus.isNotBlank() -> neuralStatus
-              else -> "Mede ms/quadro e confirma se roda na NPU ou caiu para CPU"
-            },
-          )
-        },
-        modifier = Modifier.clickable(enabled = !neuralBusy) {
-          if (neuralChoice == NeuralModelChoice.IMPORTADO &&
-            !(File(prefs.neuralModelPath).isFile &&
-              File(prefs.neuralModelPath).extension.equals("onnx", true))) {
-            neuralStatus = "Benchmark do modelo importado precisa de um .onnx importado; " +
-              "bundle .zip e DLL ainda não executam direto. Escolha um modelo embutido para medir agora."
-            prefs.neuralStatus = neuralStatus
-          } else {
-            neuralBusy = true
-            neuralStatus = "Benchmark rodando… a primeira compilação na NPU pode levar minutos."
-            scope.launch {
-              val result = runCatching {
-                withContext(Dispatchers.IO) { NeuralBenchmark.run(context, neuralChoice, neuralGrid) }
-              }
-              neuralBusy = false
-              neuralStatus = result.fold(
-                onSuccess = { it.status },
-                onFailure = { "Benchmark falhou: ${it.message ?: it.javaClass.simpleName}" },
-              )
-              prefs.neuralStatus = neuralStatus
-            }
-          }
-        },
-      )
-      if (neuralModelInfo.isNotBlank() || neuralDllInfo.isNotBlank()) {
-        ListItem(
-          headlineContent = { Text("Remover arquivos neurais importados") },
-          supportingContent = { Text("Apaga a cópia guardada nos dados privados do HakuX") },
-          modifier = Modifier.clickable(enabled = !neuralBusy) {
-            NeuralModelStore.remove(context)
-            neuralModelInfo = ""
-            neuralDllInfo = ""
-            neuralStatus = prefs.neuralStatus
-          },
-        )
-      }
       Section("OUTROS")
       SwitchItem(
         title = stringResource(R.string.settings_async_shaders),

@@ -61,12 +61,8 @@ import com.rfandango.haku_x.data.ModCatalog
 import com.rfandango.haku_x.data.ModChoices
 import com.rfandango.haku_x.data.ModRun
 import com.rfandango.haku_x.data.Network
-import com.rfandango.haku_x.data.GameSetting
-import com.rfandango.haku_x.data.NeuralModelChoice
-import com.rfandango.haku_x.data.NeuralOverlay
 import com.rfandango.haku_x.data.PastaJogoException
 import com.rfandango.haku_x.data.PlayerSlot
-import com.rfandango.haku_x.data.RelightMath
 import com.rfandango.haku_x.data.RunSettings
 import com.rfandango.haku_x.data.SaveStateStore
 import com.rfandango.haku_x.data.XboxDisc
@@ -94,8 +90,6 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   private var nisView: TextView? = null
   private var lsfgView: TextView? = null
   private var texView: TextView? = null
-  /* Neural rendering prototype overlay; null while the option is off. */
-  private var neuralOverlay: NeuralOverlay? = null
   /* the settings' overlays, read as the game comes back (onResume) */
   private var fpsOn = false
   private var ramOn = false
@@ -191,15 +185,6 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
           if (nisOn) status += if (n[1] == 1) "NIS: $nisState • ${n[4]}x${n[5]} → ${n[6]}x${n[7]}" else "NIS: OFF"
           if (casOn) status += "CAS: $casState • nitidez $sharpness"
           if (gpuOn) status += "GPU: ${if (n[0] == 1) "OK" else "INDISPONÍVEL"} • motivo: $reason"
-          val rl = nativeGetRelightStatus()
-          if (rl != null && rl.size >= 5 && rl[0] > 0f) {
-            status += if (rl[1] > 0f) {
-              "ILUMINAÇÃO: DESLIGADA POR CUSTO (religue no menu)"
-            } else {
-              val custo = if (rl[3] >= 0f) "%.2f ms".format(java.util.Locale.US, rl[3]) else "-- ms"
-              "ILUMINAÇÃO: qualidade ${rl[2].toInt()} • $custo • depth ${if (rl[4] > 0f) "ok" else "sem"}"
-            }
-          }
           v.text = status.joinToString("\n")
         } else {
           v.text = ""
@@ -499,10 +484,6 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     args += "postfx_contrast=${settings.postfxContrast}"
     args += "postfx_temperature=${settings.postfxTemperature}"
     args += "postfx_vignette=${settings.postfxVignette}"
-    /* Iluminação por profundidade (relighting em espaço de tela, sem
-     * ray tracing): o passe roda no presenter antes de FXAA/LSFG. */
-    args += "relight_enabled=${if (settings.relightEnabled) 1 else 0}"
-    args += "relight_intensity=${RelightMath.intensityFraction(settings.relightIntensityPercent)}"
     /* ReShade FX runtime: the folder holding the downloaded shader packs
      * (the runtime is created from it when the swapchain is created). */
     args += "reshade_dir=${ReshadeShaders.dir(this).absolutePath}"
@@ -764,39 +745,6 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       fpsHandler.removeCallbacks(rumbleRunnable)
       fpsHandler.postDelayed(rumbleRunnable, RUMBLE_INTERVAL_MS)
     }
-    startNeuralOverlay()
-  }
-
-  /**
-   * Neural rendering (experimental): starts the async overlay only when the
-   * option is on for this game. Off means nothing is created, captured or
-   * loaded — the current picture path is untouched.
-   */
-  private fun startNeuralOverlay() {
-    if (neuralOverlay != null) return
-    val prefs = AppPrefs(this)
-    val settings = RunSettings(prefs, gameOverrides())
-    if (!settings.neuralEnabled) return
-    neuralOverlay = NeuralOverlay(
-      activity = this,
-      surface = { mSurface },
-      layout = { mLayout },
-      intensityPercent = settings.neuralIntensityPercent,
-      gridWidth = settings.neuralGridWidth,
-      performanceMode = prefs.neuralPerformanceMode,
-      choice = NeuralModelChoice.fromKey(settings.neuralModelChoice),
-    ).also { it.start() }
-  }
-
-  private fun stopNeuralOverlay() {
-    neuralOverlay?.stop()
-    neuralOverlay = null
-  }
-
-  /** Quick-menu neural changes apply live: rebuild the overlay in place. */
-  private fun restartNeuralOverlay() {
-    stopNeuralOverlay()
-    startNeuralOverlay()
   }
 
   /**
@@ -823,7 +771,6 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   }
 
   override fun onPause() {
-    stopNeuralOverlay()
     fpsHandler.removeCallbacks(fpsRunnable)
     fpsHandler.removeCallbacks(fatalRunnable)
     fpsHandler.removeCallbacks(rumbleRunnable)
@@ -834,7 +781,6 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   }
 
   override fun onDestroy() {
-    stopNeuralOverlay()
     fpsHandler.removeCallbacks(fpsRunnable)
     fpsHandler.removeCallbacks(fatalRunnable)
     fpsHandler.removeCallbacks(rumbleRunnable)
@@ -954,7 +900,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
       letterSpacing = 0.025f
       setPadding(0, 0, 0, 0)
-      maxLines = 7
+      maxLines = 6
     }
     val nisParams = RelativeLayout.LayoutParams(
       RelativeLayout.LayoutParams.WRAP_CONTENT,
@@ -2582,88 +2528,6 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         onDragEnd = { setMenuDimmed(false, null) },
       )
       addQuickRow(container, anisoRow.view)
-      // Neural rendering: same global/per-game preferences as the main
-      // settings (no separate quick-menu state); import and benchmark stay
-      // in Configurações. Changes apply live by rebuilding the overlay.
-      val neuralSettings = RunSettings(prefs, gameOverrides())
-      fun writeNeural(setting: GameSetting, value: String, global: () -> Unit) {
-        global()
-        gameOverrides()?.set(setting, value)
-      }
-      lateinit var neuralIntensityRow: SliderRow
-      lateinit var neuralModelRow: CycleRow
-      addQuickRow(container, quickSwitch(
-        "Renderização neural (experimental)",
-        neuralSettings.neuralEnabled,
-      ) { on ->
-        writeNeural(GameSetting.NEURAL, on.toString()) { prefs.neuralEnabled = on }
-        neuralIntensityRow.setEnabled(on)
-        restartNeuralOverlay()
-      }.view)
-      val neuralChoices = NeuralModelChoice.entries
-      neuralModelRow = quickCycle(
-        "Modelo neural",
-        NeuralModelChoice.fromKey(neuralSettings.neuralModelChoice).label,
-      ) {
-        val current = NeuralModelChoice.fromKey(
-          RunSettings(prefs, gameOverrides()).neuralModelChoice)
-        val next = neuralChoices[(neuralChoices.indexOf(current) + 1) % neuralChoices.size]
-        writeNeural(GameSetting.NEURAL_MODEL, next.key) { prefs.neuralModelChoice = next.key }
-        neuralModelRow.valueView.text = next.label
-        restartNeuralOverlay()
-      }
-      addQuickRow(container, neuralModelRow.view)
-      neuralIntensityRow = makeSliderRow(
-        title = "Intensidade neural",
-        initial = neuralSettings.neuralIntensityPercent.coerceIn(0, 100),
-        max = 100,
-        valueLabel = { "$it%" },
-        startLabel = "0%",
-        endLabel = "100%",
-        enabled = neuralSettings.neuralEnabled,
-        onValueChange = {
-          writeNeural(GameSetting.NEURAL_INTENSITY, it.toString()) {
-            prefs.neuralIntensityPercent = it
-          }
-          neuralOverlay?.setIntensity(it)
-        },
-        onDragStart = { setMenuDimmed(true, neuralIntensityRow.view) },
-        onDragEnd = { setMenuDimmed(false, null) },
-      )
-      addQuickRow(container, neuralIntensityRow.view)
-      // Iluminação por profundidade: mesmo padrão global+por jogo do
-      // neural, aplicada ao vivo pelo JNI do presenter.
-      fun applyRelightLive() {
-        val current = RunSettings(prefs, gameOverrides())
-        nativeSetRelight(current.relightEnabled, RelightMath.intensityFraction(current.relightIntensityPercent))
-      }
-      lateinit var relightIntensityRow: SliderRow
-      addQuickRow(container, quickSwitch(
-        "Iluminação por profundidade (experimental)",
-        neuralSettings.relightEnabled,
-      ) { on ->
-        writeNeural(GameSetting.RELIGHT, on.toString()) { prefs.relightEnabled = on }
-        relightIntensityRow.setEnabled(on)
-        applyRelightLive()
-      }.view)
-      relightIntensityRow = makeSliderRow(
-        title = "Intensidade da iluminação",
-        initial = neuralSettings.relightIntensityPercent.coerceIn(0, 100),
-        max = 100,
-        valueLabel = { "$it%" },
-        startLabel = "0%",
-        endLabel = "100%",
-        enabled = neuralSettings.relightEnabled,
-        onValueChange = {
-          writeNeural(GameSetting.RELIGHT_INTENSITY, it.toString()) {
-            prefs.relightIntensityPercent = it
-          }
-          applyRelightLive()
-        },
-        onDragStart = { setMenuDimmed(true, relightIntensityRow.view) },
-        onDragEnd = { setMenuDimmed(false, null) },
-      )
-      addQuickRow(container, relightIntensityRow.view)
     }
 
     fun lsfgRows(container: LinearLayout) {
@@ -2764,7 +2628,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         add(MenuEntry("showControls", MenuIconKind.DIAMOND, "Mostrar controles", if (shown) "Ocultar os controles na tela" else "Mostrar os controles na tela"))
         add(MenuEntry("players", MenuIconKind.GEAR_PLUS, getString(R.string.overlay_menu_controllers), "Configurar jogadores conectados"))
         add(MenuEntry("overlay", MenuIconKind.INFO, "Informações na tela", "FPS, RAM, FSR, NIS, CAS, GPU e texturas"))
-        add(MenuEntry("graphics", MenuIconKind.MONITOR, "Imagem e gráficos", "FSR 1.0, CAS, NIS, neural, resolução e filtros"))
+        add(MenuEntry("graphics", MenuIconKind.MONITOR, "Imagem e gráficos", "FSR 1.0, CAS, NIS, resolução e filtros"))
         add(MenuEntry("postfx", MenuIconKind.SPARKLE, "Pós-processamento", "ReShade: efeitos .fx com parâmetros"))
         add(MenuEntry("lsfg", MenuIconKind.TEXT_LSFG, "LSFG • Geração de quadros", "Multiplicador, desempenho e Flow Scale"))
         if (nativeStatesAvailable()) {
@@ -3886,15 +3750,6 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       vibrance: Boolean, vibranceStrength: Float,
       color: Boolean, saturation: Float, contrast: Float, temperature: Float, vignette: Float,
     )
-
-    /** Iluminação por profundidade ao vivo (intensidade 0-1). */
-    @JvmStatic
-    external fun nativeSetRelight(enabled: Boolean, intensity: Float)
-
-    /** Estado do relighting: [ligado, desligadoPorCusto, qualidade 2/1/0,
-     * custo médio ms (-1 sem medição), depth válido] como 0/1 e valores. */
-    @JvmStatic
-    external fun nativeGetRelightStatus(): FloatArray?
 
     /** ReShade FX runtime (native/reshade_hakux.cpp): the real .fx effects.
      * list() returns the effects/techniques/uniforms as JSON; when the

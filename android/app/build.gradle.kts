@@ -173,30 +173,6 @@ android {
     )
     jniLibs.useLegacyPackaging = true
     jniLibs.keepDebugSymbols += setOf("**/*.so")
-    /* Neural prototype: keep only the Hexagon V79 (Snapdragon 8 Elite)
-     * QNN runtime. The qnn-runtime AAR also carries every other Hexagon
-     * generation plus GPU/DSP backends (~260 MB uncompressed); shipping
-     * those would bloat the APK for hardware this build never targets.
-     * libQnnHtpPrepare stays: without it the QNN EP cannot compile an
-     * imported ONNX graph on-device. */
-    jniLibs.excludes += setOf(
-      "**/libQnnDsp.so",
-      "**/libQnnDspV66Skel.so",
-      "**/libQnnDspV66Stub.so",
-      "**/libQnnGpu.so",
-      "**/libQnnHtpV68Skel.so",
-      "**/libQnnHtpV68Stub.so",
-      "**/libQnnHtpV69Skel.so",
-      "**/libQnnHtpV69Stub.so",
-      "**/libQnnHtpV73Skel.so",
-      "**/libQnnHtpV73Stub.so",
-      "**/libQnnHtpV75Skel.so",
-      "**/libQnnHtpV75Stub.so",
-      "**/libQnnHtpV81Skel.so",
-      "**/libQnnHtpV81Stub.so",
-      "**/libQnnHtpV85Skel.so",
-      "**/libQnnHtpV85Stub.so",
-    )
   }
 
   compileOptions {
@@ -230,12 +206,6 @@ dependencies {
   implementation("org.apache.commons:commons-compress:1.28.0")
   implementation("org.tukaani:xz:1.10")
   implementation("org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-39")
-  /* Neural rendering prototype: ONNX Runtime with the QNN execution
-   * provider (Hexagon NPU) + the Qualcomm QNN runtime. Versions are a
-   * matched pair (ORT 1.29 / QAIRT 2.53); do not bump one alone. The
-   * model itself is never bundled: the user imports their own file. */
-  implementation("com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0")
-  implementation("com.qualcomm.qti:qnn-runtime:2.53.0")
 
   // The UI: Jetpack Compose with Material 3.
   implementation(platform("androidx.compose:compose-bom:2025.06.00"))

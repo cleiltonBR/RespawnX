@@ -31,14 +31,6 @@
     android:supportsRtl="true"
     android:theme="@style/Theme.HakuX">
 
-    <!-- Neural prototype: the Hexagon HTP stub links the vendor FastRPC
-         library; since Android 12 a vendor library is only visible to the
-         app when declared here. Without it the QNN backend never starts
-         and every model silently falls back to CPU. -->
-    <uses-native-library
-      android:name="libcdsprpc.so"
-      android:required="false" />
-
     <!-- The app's screens (Compose) and the entry for frontends' launches.
          singleTop: a frontend's launch while the library is open comes to
          it (onNewIntent); Android would otherwise only bring it forward

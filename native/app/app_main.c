@@ -318,16 +318,6 @@ EXPORT JNIEXPORT void JNICALL Java_com_rfandango_haku_1x_NativeCoreActivity_nati
     nc_present_set_postfx(&postfx);
 }
 
-/* Relighting por profundidade do menu rápido (clamp no presenter). */
-EXPORT JNIEXPORT void JNICALL Java_com_rfandango_haku_1x_NativeCoreActivity_nativeSetRelight(JNIEnv *env, jclass cls,
-        jboolean enabled, jfloat intensity)
-{
-    HleRelight relight = { 0 };
-    relight.enabled = enabled != JNI_FALSE;
-    relight.intensity = intensity;
-    nc_present_set_relight(&relight);
-}
-
 EXPORT JNIEXPORT void JNICALL Java_com_rfandango_haku_1x_NativeCoreActivity_nativeSetRenderScale(JNIEnv *env, jclass cls, jint scale)
 {
     nc_hle_set_render_scale(scale);
@@ -476,22 +466,6 @@ EXPORT JNIEXPORT jintArray JNICALL Java_com_rfandango_haku_1x_NativeCoreActivity
     nc_present_nis_status((int *)values);
     jintArray result = (*env)->NewIntArray(env, 14);
     if (result) (*env)->SetIntArrayRegion(env, result, 0, 14, values);
-    return result;
-}
-
-/* Relighting status for the in-game overlay: [0] enabled, [1] cost_off
- * (desligado pelo teto de custo), [2] quality (2/1/0), [3] avg pass ms
- * (-1: sem medição), [4] last frame had valid depth. */
-EXPORT JNIEXPORT jfloatArray JNICALL Java_com_rfandango_haku_1x_NativeCoreActivity_nativeGetRelightStatus(JNIEnv *env, jclass cls)
-{
-    bool enabled = false, cost_off = false, depth_valid = false;
-    int quality = 0;
-    float avg_ms = -1.0f;
-    hle_present_relight_status(&enabled, &cost_off, &quality, &avg_ms, &depth_valid);
-    float values[5] = { enabled ? 1.0f : 0.0f, cost_off ? 1.0f : 0.0f,
-                        (float)quality, avg_ms, depth_valid ? 1.0f : 0.0f };
-    jfloatArray result = (*env)->NewFloatArray(env, 5);
-    if (result) (*env)->SetFloatArrayRegion(env, result, 0, 5, values);
     return result;
 }
 
@@ -806,8 +780,6 @@ EXPORT int SDL_main(int argc, char *argv[])
     HlePostFx postfx_args = { .bloom_threshold = 0.75f, .bloom_strength = 0.6f, .bloom_radius = 2.0f,
                               .vibrance_strength = 0.5f, .saturation = 1.0f, .contrast = 1.0f };
     bool postfx_seen = false;
-    HleRelight relight_args = { .intensity = 0.5f };
-    bool relight_seen = false;
     const char *lsfg_dll_path = NULL;
     int lsfg_multiplier = 2, lsfg_performance = 1, lsfg_flow_scale = 100;
     for (int i = 3; i < argc; i++) {
@@ -873,8 +845,6 @@ EXPORT int SDL_main(int argc, char *argv[])
         if (!strncmp(argv[i], "postfx_contrast=", 16)) { postfx_args.contrast = strtof(argv[i] + 16, NULL); postfx_seen = true; }
         if (!strncmp(argv[i], "postfx_temperature=", 19)) { postfx_args.temperature = strtof(argv[i] + 19, NULL); postfx_seen = true; }
         if (!strncmp(argv[i], "postfx_vignette=", 16)) { postfx_args.vignette = strtof(argv[i] + 16, NULL); postfx_seen = true; }
-        if (!strncmp(argv[i], "relight_enabled=", 16)) { relight_args.enabled = atoi(argv[i] + 16) != 0; relight_seen = true; }
-        if (!strncmp(argv[i], "relight_intensity=", 18)) { relight_args.intensity = strtof(argv[i] + 18, NULL); relight_seen = true; }
 #ifdef CONFIG_VULKAN
         if (!strncmp(argv[i], "lsfg_dll=", 9)) lsfg_dll_path = argv[i] + 9;
         if (!strncmp(argv[i], "lsfg_multiplier=", 16)) lsfg_multiplier = atoi(argv[i] + 16);
@@ -908,12 +878,6 @@ EXPORT int SDL_main(int argc, char *argv[])
     }
     nc_present_set_nis(nis_enabled, nis_sharpness);
     if (postfx_seen) nc_present_set_postfx(&postfx_args);
-    if (relight_seen) {
-        nc_present_set_relight(&relight_args);
-        /* Jogo novo (mesmo processo): o recuo por custo da sessão
-         * anterior não segue valendo, mesmo com opções idênticas. */
-        nc_present_relight_reset_cost();
-    }
     nc_present_set_lsfg(lsfg_dll_path, lsfg_multiplier, lsfg_performance != 0, lsfg_flow_scale);
     nc_options_apply(&opt);
     nc_present_set_widescreen(opt.video >= 0 && (opt.video & NC_VIDEO_WIDESCREEN));

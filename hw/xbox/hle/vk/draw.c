@@ -1244,11 +1244,6 @@ void hle_draw_counts(uint64_t *verts, uint64_t *pipes)
     *pipes = g_dr.emits[EM_PIPE];
 }
 
-int hle_draw_zenable(void)
-{
-    return g_dr.st_valid ? (int)g_dr.st.rs[RS_ZENABLE] : 0;
-}
-
 void hle_draw_rs_brief(uint32_t out[9])
 {
     const uint32_t *rs = g_dr.st.rs;

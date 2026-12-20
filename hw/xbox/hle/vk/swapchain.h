@@ -30,9 +30,8 @@ void hle_present_set_lsfg(int multiplier, bool performance, int flow_scale);
  * automatically by the app on first use (see ReshadeShaders.kt); v1 runs
  * native GLSL equivalents of the curated color effects below — the .fx
  * files themselves are not compiled yet (a real FX compiler is future
- * work). Depth-buffer effects (MXAO, depth of field) are out of scope
- * here: the depth reaches the present stage only for the relighting
- * pass below (HleRelight), not for this chain or the ReShade runtime. */
+ * work). Depth-buffer effects (MXAO, depth of field) are out of scope: the
+ * depth buffer does not reach the present stage. */
 typedef struct HlePostFx {
     bool enabled;           /* master switch */
     bool bloom;             /* bloom: bright-pass + blur + add, one pass */
@@ -48,31 +47,6 @@ typedef struct HlePostFx {
     float vignette;         /* 0..1, default 0 */
 } HlePostFx;
 void hle_present_set_postfx(const HlePostFx *postfx);
-
-/* Relighting por profundidade (protótipo, espaço de tela): sombras de
- * contato, oclusão ambiente e bloom seletivo a partir do depth real da
- * cena (convertido para R32F no slot do display no swap, vk/relight.c),
- * com normais reconstruídas do depth. Não é ray tracing: nenhum raio é
- * traçado. Roda na resolução do frame, antes de FXAA/LSFG, para o depth
- * ficar 1:1 com a cor; desligado, nenhum passe ou cópia extra existe.
- * Se o custo médio do passe passar do teto, o presenter recua sozinho
- * (menos amostras, depois desliga) e nomeia o recuo no log em PT-BR. */
-typedef struct HleRelight {
-    bool enabled;           /* liga/desliga (padrão: desligado) */
-    float intensity;        /* 0..1, padrão 0.5; 0 = identidade */
-} HleRelight;
-void hle_present_set_relight(const HleRelight *relight);
-/* Reaplicação pelos args de lançamento (jogo novo no mesmo processo):
- * esquece o recuo por custo da sessão anterior mesmo se as opções forem
- * idênticas — qualidade cheia, custo medido de novo, log se havia recuo.
- * Sem efeito com o relighting desligado. */
-void hle_present_relight_reset_cost(void);
-/* Estado para diagnóstico: ligado, recuado por custo, qualidade atual
- * (2/1/0 amostras), custo médio do passe em ms (-1: ainda sem medição)
- * e se o último frame tinha depth válido. Qualquer ponteiro pode ser
- * NULL. */
-void hle_present_relight_status(bool *enabled, bool *cost_off, int *quality,
-                                float *avg_ms, bool *depth_valid);
 /* Measured rates: real input frames and total successfully presented output frames. */
 void hle_present_lsfg_stats(float *input_fps, float *output_fps);
 

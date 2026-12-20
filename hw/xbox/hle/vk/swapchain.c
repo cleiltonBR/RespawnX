@@ -112,8 +112,6 @@ typedef struct PsFrame {
     /* One immutable descriptor set per dispatch recorded in this command buffer:
      * real frame plus up to three LSFG-generated frames. */
     VkDescriptorSet nis_set[4];
-    VkDescriptorSet rl_set;     /* relighting (own layout: cor + depth) */
-    bool rl_timed;              /* its last submit timed the relight pass */
     uint64_t value;             /* its last submit's on the timeline */
     bool ramp_stale;            /* its share of the ramp buffer is behind */
 } PsFrame;
@@ -179,8 +177,6 @@ static struct {
     bool lsfg_mipmap_descriptors_ready, lsfg_mipmap_sets_ready;
     int lsfg_constants_flow_scale;
     uint64_t lsfg_history_last_serial;
-    uint32_t lsfg_history_rl_key; /* geração relight da captura (0: sem relight) */
-    bool lsfg_history_rl_key_valid;
     uint32_t lsfg_history_count;
     bool lsfg_history_ready, lsfg_history_failed;
     bool lsfg_modules_ready, lsfg_modules_failed, lsfg_pipelines_ready, lsfg_pipelines_failed;
@@ -238,7 +234,6 @@ static struct {
     VkImageView fx_view;
     uint32_t fx_w, fx_h;
     uint64_t fx_serial;         /* the frame it holds */
-    uint32_t fx_rl_gen;         /* relight generation it was made from */
     /* FSR's EASU image, at the frame's place in the window */
     VkImage fs_img;
     VkDeviceMemory fs_mem;
@@ -246,32 +241,12 @@ static struct {
     uint32_t fs_w, fs_h;
     uint64_t fs_serial;         /* the frame it holds */
     bool fs_fxaa;               /* ... made from FXAA's image */
-    uint32_t fs_rl_gen;         /* relight generation it was made from */
     /* the post chain's intermediate, window-sized RGBA8 (its other half is
      * fs_img: the chain ping-pongs between the two) */
     VkImage pp_img;
     VkDeviceMemory pp_mem;
     VkImageView pp_view;
     uint32_t pp_w, pp_h;
-    /* Relighting por profundidade: layout/pipeline próprios (binding 2
-     * seria o depth; aqui cor=0, depth=1, sem gamma), imagem na
-     * resolução do frame com cache por serial+geração+qualidade, e o
-     * pool de timestamps do passe (2 por PsFrame). */
-    bool rl_init_tried;         /* relight_init já rodou (preguiçoso) */
-    VkDescriptorSetLayout rl_dsl;
-    VkPipelineLayout rl_pl;
-    VkPipeline rl_pipe;
-    VkSampler rl_smp;           /* nearest: depth não se interpola */
-    VkQueryPool rl_qpool;       /* só com timestampPeriod/validBits válidos */
-    uint64_t rl_ts_mask;        /* bits válidos do timestamp da fila */
-    double rl_ts_period;        /* ns por tick (limits.timestampPeriod) */
-    VkImage rl_img;
-    VkDeviceMemory rl_mem;
-    VkImageView rl_view;
-    uint32_t rl_w, rl_h;
-    uint64_t rl_serial;         /* o frame que rl_img guarda */
-    uint32_t rl_gen;            /* ... com esta geração de opções */
-    int rl_quality;             /* ... e esta qualidade (amostras) */
     /* the display's gamma ramp */
     uint8_t ramp[3][256];
     uint32_t ramp_gen;
@@ -358,166 +333,6 @@ void hle_present_set_postfx(const HlePostFx *postfx)
                 next.color, next.saturation, next.contrast, next.temperature, next.vignette);
     }
     g_postfx = next;
-}
-
-/* Relighting por profundidade (swapchain.h HleRelight): estado vindo do
- * app (args de lançamento e menu rápido), qualidade/recuo por custo
- * medido no presenter. A geração sobe a cada mudança e entra nos caches
- * de FXAA/EASU/relight/histórico LSFG: sem ela, um frame parado reusaria
- * a imagem de antes do ajuste. Teto de custo: média móvel do passe acima
- * de RL_COST_LIMIT_MS sustentada recua a qualidade (menos amostras) e,
- * no mínimo, desliga com o motivo nomeado no log; religar pelo menu ou
- * reaplicar pelos args de lançamento (jogo novo, mesmo processo:
- * hle_present_relight_reset_cost) recomeça na qualidade cheia.
- *
- * Concorrência: o setter roda na thread do JNI/args, o passe e a coleta
- * de custo na do presenter, o status em qualquer uma. NENHUM campo
- * abaixo é acessado sem __atomic_*: as opções vão empacotadas num
- * uint64 (bit 32 = ligado, bits baixos = intensidade) para o presenter
- * nunca ler um par rasgado (ligado novo com intensidade velha), e os
- * contadores da média são atômicos — uma coleta concorrente com um
- * reset pode no máximo somar uma amostra velha ao estado novo, nunca
- * corromper o contador. Desligado, o presenter faz um único load
- * relaxed deste pacote por present e mais nada. */
-#define RL_COST_LIMIT_MS 6.0f
-#define RL_COST_SAMPLES 30              /* amostras p/ julgar o custo */
-static struct {
-    uint64_t opt;                       /* ligado<<32 | bits da intensidade */
-    uint32_t gen;
-    int quality;                        /* 2/1/0: amostras do passe */
-    bool cost_off;                      /* desligado pelo teto de custo */
-    uint32_t ema_bits;                  /* custo médio móvel do passe (ms) */
-    unsigned samples;                   /* amostras desde o último recuo */
-    unsigned total_samples;
-    bool depth_valid;                   /* último frame tinha depth */
-    int logged_state;   /* 0 nada, 1 atuando, 2 sem depth, 3 sem pipeline */
-} g_relight = { .quality = 2 };
-
-static uint64_t rl_opt_pack(bool enabled, float intensity)
-{
-    uint32_t bits;
-    __builtin_memcpy(&bits, &intensity, sizeof(bits));
-    return ((uint64_t)(enabled != 0) << 32) | bits;
-}
-static bool rl_opt_enabled(uint64_t opt) { return (opt >> 32) != 0; }
-static float rl_opt_intensity(uint64_t opt)
-{
-    const uint32_t bits = (uint32_t)opt;
-    float v;
-    __builtin_memcpy(&v, &bits, sizeof(v));
-    return v;
-}
-static float rl_ema_load(void)
-{
-    const uint32_t bits = __atomic_load_n(&g_relight.ema_bits, __ATOMIC_RELAXED);
-    float v;
-    __builtin_memcpy(&v, &bits, sizeof(v));
-    return v;
-}
-static void rl_ema_store(float v)
-{
-    uint32_t bits;
-    __builtin_memcpy(&bits, &v, sizeof(bits));
-    __atomic_store_n(&g_relight.ema_bits, bits, __ATOMIC_RELAXED);
-}
-/* O backend só copia depth com o efeito de fato atuando. */
-static void rl_depth_wanted_refresh(uint64_t opt)
-{
-    const bool cost_off = __atomic_load_n(&g_relight.cost_off, __ATOMIC_RELAXED);
-    hle_disp_set_depth_wanted(rl_opt_enabled(opt) &&
-                              rl_opt_intensity(opt) > 0.001f && !cost_off);
-}
-
-/* Esquece o recuo por custo: qualidade cheia, média zerada, geração
- * nova (os caches refazem o frame parado já com o efeito de volta).
- * Loga só quando havia algo para esquecer — reaplicar num lançamento
- * limpo não suja o log. Devolve se algo foi esquecido. */
-static bool rl_cost_reset(const char *why)
-{
-    const bool cost_off = __atomic_exchange_n(&g_relight.cost_off, false,
-                                              __ATOMIC_RELAXED);
-    const int quality = __atomic_exchange_n(&g_relight.quality, 2,
-                                            __ATOMIC_RELAXED);
-    const unsigned samples = __atomic_exchange_n(&g_relight.samples, 0,
-                                                 __ATOMIC_RELAXED);
-    __atomic_store_n(&g_relight.total_samples, 0, __ATOMIC_RELAXED);
-    rl_ema_store(0.0f);
-    __atomic_store_n(&g_relight.logged_state, 0, __ATOMIC_RELAXED);
-    const bool had = cost_off || quality < 2 || samples > 0;
-    if (had) {
-        __atomic_add_fetch(&g_relight.gen, 1, __ATOMIC_RELAXED);
-        hle_log("hakuX-hle-back",
-                "relighting: teto de custo esquecido (%s); qualidade cheia (2), "
-                "custo será medido de novo", why);
-    }
-    return had;
-}
-
-/* Args de lançamento reaplicados (jogo novo no mesmo processo, ou o
- * mesmo jogo relançado): mesmo com as opções idênticas às da sessão
- * anterior, o recuo por custo daquela sessão não pode seguir valendo
- * calado. O setter sozinho não sabe distinguir isso de um slider
- * parado no menu, por isso o reset é explícito aqui. */
-void hle_present_relight_reset_cost(void)
-{
-    const uint64_t opt = __atomic_load_n(&g_relight.opt, __ATOMIC_ACQUIRE);
-    if (!rl_opt_enabled(opt)) {
-        return;                         /* desligado: nada a esquecer */
-    }
-    rl_cost_reset("reaplicado no lançamento");
-    rl_depth_wanted_refresh(opt);
-}
-
-void hle_present_set_relight(const HleRelight *relight)
-{
-    if (!relight) return;
-    float intensity = relight->intensity;
-    if (!(intensity >= 0.0f)) intensity = 0.0f;   /* NaN inclusive */
-    if (intensity > 1.0f) intensity = 1.0f;
-    const uint64_t next = rl_opt_pack(relight->enabled, intensity);
-    const uint64_t was = __atomic_load_n(&g_relight.opt, __ATOMIC_ACQUIRE);
-    if (next == was) {
-        return;                         /* sem mudança: sem log, sem geração */
-    }
-    if (!rl_opt_enabled(next) && !rl_opt_enabled(was)) {
-        /* desligado -> desligado (só a intensidade guardada mudou, ex.:
-         * args de lançamento de toda sessão): guarda calado, sem log de
-         * "desligado" repetido nem geração nova. Religar manda a
-         * intensidade junto, então nada se perde. */
-        __atomic_store_n(&g_relight.opt, next, __ATOMIC_RELEASE);
-        return;
-    }
-    __atomic_store_n(&g_relight.opt, next, __ATOMIC_RELEASE);
-    __atomic_add_fetch(&g_relight.gen, 1, __ATOMIC_RELAXED);
-    if (rl_opt_enabled(next) &&
-        (!rl_opt_enabled(was) ||
-         __atomic_load_n(&g_relight.cost_off, __ATOMIC_RELAXED))) {
-        /* religar (ou mexer no menu com o efeito desligado por custo)
-         * recomeça: qualidade cheia, teto esquecido */
-        rl_cost_reset(rl_opt_enabled(was) ? "ajuste no menu" : "religado");
-    }
-    if (!rl_opt_enabled(next)) {
-        __atomic_store_n(&g_relight.depth_valid, false, __ATOMIC_RELAXED);
-    }
-    rl_depth_wanted_refresh(next);
-    hle_log("hakuX-hle-back", "relighting: %s, intensidade %.0f%%",
-            rl_opt_enabled(next) ? "ligado" : "desligado", intensity * 100.0f);
-}
-
-void hle_present_relight_status(bool *enabled, bool *cost_off, int *quality,
-                                float *avg_ms, bool *depth_valid)
-{
-    if (enabled) {
-        *enabled = rl_opt_enabled(__atomic_load_n(&g_relight.opt,
-                                                  __ATOMIC_RELAXED));
-    }
-    if (cost_off) *cost_off = __atomic_load_n(&g_relight.cost_off, __ATOMIC_RELAXED);
-    if (quality) *quality = __atomic_load_n(&g_relight.quality, __ATOMIC_RELAXED);
-    if (avg_ms) {
-        *avg_ms = __atomic_load_n(&g_relight.total_samples, __ATOMIC_RELAXED)
-                      ? rl_ema_load() : -1.0f;
-    }
-    if (depth_valid) *depth_valid = __atomic_load_n(&g_relight.depth_valid, __ATOMIC_RELAXED);
 }
 
 /* Used by temporal capture before the presenter's helper implementation. */
@@ -916,8 +731,6 @@ static void lsfg_history_drop(void)
     }
     g_ps.lsfg_history_w = g_ps.lsfg_history_h = 0;
     g_ps.lsfg_history_last_serial = 0;
-    g_ps.lsfg_history_rl_key = 0;
-    g_ps.lsfg_history_rl_key_valid = false;
     g_ps.lsfg_history_count = 0;
     g_ps.lsfg_history_ready = false;
     g_ps.lsfg_mipmap_sets_ready = false;
@@ -1321,22 +1134,14 @@ static bool lsfg_mipmap_dispatch(VkCommandBuffer cb, unsigned history_slot)
  * display slots are RGBA8 and already include the guest render/gamma work.
  * Capture runs in the presenter's command buffer, on the same queue, while
  * hle_disp_use_begin keeps the source slot alive. */
-/* rl_key: a geração do relighting com que src_img foi produzida (0 =
- * cor original). A chave da captura é serial+rl_key: religar/ajustar o
- * relighting num frame parado (mesmo serial) recaptura o mesmo slot,
- * senão os frames gerados seguiriam com a cor de antes do ajuste. */
-static bool lsfg_history_capture(VkCommandBuffer cb, VkImage src_img,
-                                 uint32_t rl_key)
+static bool lsfg_history_capture(VkCommandBuffer cb)
 {
-    if (!g_ps.have || !g_ps.lsfg_history_ready) return false;
-    const bool same_frame = g_ps.lsfg_history_last_serial == g_ps.serial &&
-                            g_ps.lsfg_history_rl_key_valid;
-    if (same_frame && g_ps.lsfg_history_rl_key == rl_key) return false;
-    const bool recapture = same_frame;  /* mesmo frame, outra geração relight */
+    if (!g_ps.have || !g_ps.lsfg_history_ready ||
+        g_ps.lsfg_history_last_serial == g_ps.serial) return false;
 
     const unsigned index = (unsigned)(g_ps.serial % ARRAY_SIZE(g_ps.lsfg_history));
     const VkImageLayout old_layout = g_ps.lsfg_history_layout[index];
-    barrier(cb, src_img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+    barrier(cb, g_ps.f.img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
             VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
             VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
@@ -1349,24 +1154,22 @@ static bool lsfg_history_capture(VkCommandBuffer cb, VkImage src_img,
         .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
         .extent = { g_ps.f.w, g_ps.f.h, 1 }
     };
-    T.vkCmdCopyImage(cb, src_img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+    T.vkCmdCopyImage(cb, g_ps.f.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                      g_ps.lsfg_history[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
     barrier(cb, g_ps.lsfg_history[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-    barrier(cb, src_img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+    barrier(cb, g_ps.f.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
             VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 
     g_ps.lsfg_history_layout[index] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     g_ps.lsfg_history_last_serial = g_ps.serial;
-    g_ps.lsfg_history_rl_key = rl_key;
-    g_ps.lsfg_history_rl_key_valid = true;
-    const bool first_pair = !recapture && g_ps.lsfg_history_count == 1;
-    if (!recapture && g_ps.lsfg_history_count < ARRAY_SIZE(g_ps.lsfg_history))
-        g_ps.lsfg_history_count++;      /* recaptura não é um frame novo */
+    const bool first_pair = g_ps.lsfg_history_count == 1;
+    if (g_ps.lsfg_history_count < ARRAY_SIZE(g_ps.lsfg_history))
+        g_ps.lsfg_history_count++;
     if (first_pair)
         hle_log("hakuX-lsfg", "temporal capture active: two distinct RGBA8 frames available (%ux%u)",
                 g_ps.f.w, g_ps.f.h);
@@ -3080,91 +2883,6 @@ static const char k_fs_rcas[] =
     "  o = ramp(pix);\n"
     "}\n";
 
-/* Relighting por profundidade (protótipo em espaço de tela; não é ray
- * tracing): normais reconstruídas do depth, AO e sombra de contato por
- * amostras ao redor (geometria invadindo o hemisfério da normal) e
- * bloom seletivo por limiar de brilho, no mesmo passe, na resolução do
- * frame e antes do gamma. Espelha workspace/hakux-neural/
- * relight-harness.py, onde a matemática é verificada em depth
- * sintético. pc.extra: x intensidade 0..1, y qualidade (2 = 8 direções
- * x 2 raios, 1 = 8x1, 0 = 4x1; o recuo por custo), z raio em px.
- * Depth 0 = perto, 1 = longe; céu/HUD no far não recebe AO/contato. */
-static const char k_fs_rl_head[] =
-    "#version 450\n"
-    "layout(push_constant) uniform P { vec4 rect; vec4 extra; vec4 rot; } pc;\n"
-    "layout(set = 0, binding = 0) uniform sampler2D u_tex;\n"
-    "layout(set = 0, binding = 1) uniform sampler2D u_depth;\n"
-    "layout(location = 0) in vec2 v_uv;\n"
-    "layout(location = 0) out vec4 o;\n";
-static const char k_fs_relight[] =
-    "const float FAR_MASK = 0.9995;\n"
-    "const vec2 DIRS[8] = vec2[8](vec2(1,0), vec2(-1,0), vec2(0,1), vec2(0,-1),\n"
-    "                             vec2(1,1), vec2(1,-1), vec2(-1,1), vec2(-1,-1));\n"
-    "/* depth projetivo -> distancia proxy (perto ~1, longe ~1000) */\n"
-    "float lin(float d) { return 1.0 / (1.001 - 0.999 * clamp(d, 0.0, 1.0)); }\n"
-    "vec3 pos_at(ivec2 q, float d, vec2 size) {\n"
-    "  float z = lin(d);\n"
-    "  vec2 uv = (vec2(q) + 0.5) / size;\n"
-    "  vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);\n"
-    "  return vec3(ndc * vec2(size.x / size.y, 1.0) * 0.577 * z, -z);\n"
-    "}\n"
-    "float occlusion(ivec2 c, vec3 pc3, vec3 n, float z, vec2 size,\n"
-    "                float radius, float band, int quality) {\n"
-    "  float total = 0.0;\n"
-    "  int count = 0;\n"
-    "  ivec2 top = ivec2(size) - 1;\n"
-    "  for (int i = 0; i < 8; i++) {\n"
-    "    if (quality < 1 && i >= 4) break;\n"
-    "    for (int s = 0; s < 2; s++) {\n"
-    "      if (quality < 2 && s == 1) break;\n"
-    "      ivec2 off = ivec2(round(DIRS[i] * radius * (s == 0 ? 1.0 : 0.5)));\n"
-    "      if (off == ivec2(0)) continue;\n"
-    "      count++;\n"
-    "      ivec2 q = clamp(c + off, ivec2(0), top);\n"
-    "      float ds = texelFetch(u_depth, q, 0).r;\n"
-    "      if (ds >= FAR_MASK) continue;    /* céu não oclui */\n"
-    "      vec3 dir = pos_at(q, ds, size) - pc3;\n"
-    "      float dist = length(dir);\n"
-    "      float height = dot(n, dir);\n"
-    "      float bias = z * 1.73 / size.y;  /* ~1.5 px em mundo */\n"
-    "      float intrusion = clamp((height - bias) / (band * z + 0.02), 0.0, 1.0);\n"
-    "      float falloff = clamp(1.0 - dist / (1.2 * z), 0.0, 1.0);\n"
-    "      total += intrusion * falloff;\n"
-    "    }\n"
-    "  }\n"
-    "  return count > 0 ? clamp(total / (float(count) * 0.35), 0.0, 1.0) : 0.0;\n"
-    "}\n"
-    "void main() {\n"
-    "  vec2 size = vec2(textureSize(u_tex, 0));\n"
-    "  ivec2 c = clamp(ivec2(gl_FragCoord.xy), ivec2(0), ivec2(size) - 1);\n"
-    "  vec3 col = texelFetch(u_tex, c, 0).rgb;\n"
-    "  float intensity = pc.extra.x;\n"
-    "  int quality = int(pc.extra.y + 0.5);\n"
-    "  float radius = pc.extra.z;\n"
-    "  float d = texelFetch(u_depth, c, 0).r;\n"
-    "  float factor = 1.0;\n"
-    "  if (d < FAR_MASK) {\n"
-    "    vec3 pc3 = pos_at(c, d, size);\n"
-    "    vec3 n = normalize(cross(dFdx(pc3), dFdy(pc3)));\n"
-    "    if (n.z < 0.0) n = -n;\n"
-    "    float z = lin(d);\n"
-    "    float ao = occlusion(c, pc3, n, z, size, radius, 0.10, quality);\n"
-    "    float contact = occlusion(c, pc3, n, z, size, radius * 0.45, 0.05, quality);\n"
-    "    factor = clamp(1.0 - intensity * (0.45 * ao + 0.35 * contact), 0.45, 1.0);\n"
-    "  }\n"
-    "  /* bloom seletivo: só brilho acima do limiar, borrão curto */\n"
-    "  vec2 ts = 1.0 / size;\n"
-    "  vec3 blur = vec3(0.0);\n"
-    "  for (int y = -1; y <= 1; y++) {\n"
-    "    for (int x = -1; x <= 1; x++) {\n"
-    "      float wgt = (x == 0 && y == 0) ? 4.0 : 2.0;\n"
-    "      vec3 b = texture(u_tex, v_uv + vec2(x, y) * ts * 2.0).rgb;\n"
-    "      blur += wgt * max(b - 0.8, 0.0);\n"
-    "    }\n"
-    "  }\n"
-    "  o = vec4(clamp(col * factor + intensity * 0.35 * blur / 20.0, 0.0, 1.0), 1.0);\n"
-    "}\n";
-
 static VkShaderModule module(HleShaderStage stage, const char *head, const char *body)
 {
     g_autofree char *src = g_strdup_printf("%s%s", head, body);
@@ -3408,8 +3126,7 @@ static bool nis_compute_pipeline_init(void)
     return nis_upload_coefficients();
 }
 
-static VkPipeline pipeline(VkShaderModule fs, VkFormat fmt, const char *name,
-                           VkPipelineLayout layout)
+static VkPipeline pipeline(VkShaderModule fs, VkFormat fmt, const char *name)
 {
     if (!g_ps.vs || !fs) {
         hle_log("hakuX-hle-back", "present: %s pipeline skipped (vertex shader %s, fragment shader %s)",
@@ -3450,7 +3167,7 @@ static VkPipeline pipeline(VkShaderModule fs, VkFormat fmt, const char *name,
         .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &rci,
         .stageCount = 2, .pStages = st, .pVertexInputState = &vi, .pInputAssemblyState = &ia,
         .pViewportState = &vp, .pRasterizationState = &rs, .pMultisampleState = &ms,
-        .pColorBlendState = &cb, .pDynamicState = &ds, .layout = layout };
+        .pColorBlendState = &cb, .pDynamicState = &ds, .layout = g_ps.pl };
     VkPipeline p = VK_NULL_HANDLE;
     const VkResult result = T.vkCreateGraphicsPipelines(g_hvk.dev, VK_NULL_HANDLE, 1, &gci, NULL, &p);
     if (result != VK_SUCCESS) {
@@ -3491,14 +3208,14 @@ static bool init(void)
         .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
         .pSetLayouts = &g_ps.dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr };
     VkDescriptorPoolSize ps[5] = {
-        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, PS_FRAMES * (PS_SET_COUNT + 2) },
+        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, PS_FRAMES * PS_SET_COUNT },
         { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, PS_FRAMES * (PS_SET_COUNT + 4) },
         { VK_DESCRIPTOR_TYPE_SAMPLER, PS_FRAMES * 4 },
         { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, PS_FRAMES * 12 },
         { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, PS_FRAMES * 4 }
     };
     VkDescriptorPoolCreateInfo pci = {
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = PS_FRAMES * (PS_SET_COUNT + 5),
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = PS_FRAMES * (PS_SET_COUNT + 4),
         .poolSizeCount = ARRAY_SIZE(ps), .pPoolSizes = ps };
     VkBufferCreateInfo bci = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = PS_FRAMES * PS_RAMP,
                                .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT };
@@ -3559,14 +3276,11 @@ static bool init(void)
     for (unsigned i = 0; i < P_COUNT; i++) {
         g_ps.fs[i] = module(HLE_SHADER_FRAGMENT, k_fs_head, body[i]);
     }
-    g_ps.pipe[P_FXAA] = pipeline(g_ps.fs[P_FXAA], VK_FORMAT_R8G8B8A8_UNORM, "FXAA", g_ps.pl);
-    g_ps.pipe[P_EASU] = pipeline(g_ps.fs[P_EASU], VK_FORMAT_R8G8B8A8_UNORM, "FSR EASU", g_ps.pl);
-    g_ps.pipe[P_PP_BLOOM] = pipeline(g_ps.fs[P_PP_BLOOM], VK_FORMAT_R8G8B8A8_UNORM, "post bloom", g_ps.pl);
-    g_ps.pipe[P_PP_VIBRANCE] = pipeline(g_ps.fs[P_PP_VIBRANCE], VK_FORMAT_R8G8B8A8_UNORM, "post vibrance", g_ps.pl);
-    g_ps.pipe[P_PP_COLOR] = pipeline(g_ps.fs[P_PP_COLOR], VK_FORMAT_R8G8B8A8_UNORM, "post color", g_ps.pl);
-    /* Relighting: nada aqui — o passe é preguiçoso (relight_init, no
-     * primeiro frame com o efeito ligado): sessão com o efeito desligado
-     * não compila o shader, não aloca set/pool e não loga a linha dele. */
+    g_ps.pipe[P_FXAA] = pipeline(g_ps.fs[P_FXAA], VK_FORMAT_R8G8B8A8_UNORM, "FXAA");
+    g_ps.pipe[P_EASU] = pipeline(g_ps.fs[P_EASU], VK_FORMAT_R8G8B8A8_UNORM, "FSR EASU");
+    g_ps.pipe[P_PP_BLOOM] = pipeline(g_ps.fs[P_PP_BLOOM], VK_FORMAT_R8G8B8A8_UNORM, "post bloom");
+    g_ps.pipe[P_PP_VIBRANCE] = pipeline(g_ps.fs[P_PP_VIBRANCE], VK_FORMAT_R8G8B8A8_UNORM, "post vibrance");
+    g_ps.pipe[P_PP_COLOR] = pipeline(g_ps.fs[P_PP_COLOR], VK_FORMAT_R8G8B8A8_UNORM, "post color");
     hle_log("hakuX-hle-back", "present: shader modules (RCAS=%d EASU=%d)",
             g_ps.fs[P_RCAS] != VK_NULL_HANDLE, g_ps.fs[P_EASU] != VK_NULL_HANDLE);
     hle_log("hakuX-hle-back", "present: NIS compute pipeline %s", nis_ready ? "ready (coefficients and compute resources uploaded)" : "unavailable (existing filters retained)");
@@ -3808,7 +3522,7 @@ static bool make_swapchain(uint32_t w, uint32_t h)
                 T.vkDestroyPipeline(g_hvk.dev, g_ps.pipe[i], NULL);
                 g_ps.pipe[i] = VK_NULL_HANDLE;
             }
-            g_ps.pipe[i] = pipeline(g_ps.fs[i], fmt.format, names[i], g_ps.pl);
+            g_ps.pipe[i] = pipeline(g_ps.fs[i], fmt.format, names[i]);
         }
         g_ps.pipe_fmt = fmt.format;
         hle_log("hakuX-hle-back",
@@ -4143,348 +3857,6 @@ static bool pp_target(uint32_t w, uint32_t h)
     }
     g_ps.pp_w = w;
     g_ps.pp_h = h;
-    return true;
-}
-
-/* A imagem do relighting, na resolução do frame (como a do FXAA). */
-static bool rl_target(uint32_t w, uint32_t h)
-{
-    if (g_ps.rl_img && g_ps.rl_w == w && g_ps.rl_h == h) {
-        return true;
-    }
-    if (g_ps.rl_img) {
-        wait_value(g_ps.submitted);
-        if (g_ps.rl_view) T.vkDestroyImageView(g_hvk.dev, g_ps.rl_view, NULL);
-        T.vkDestroyImage(g_hvk.dev, g_ps.rl_img, NULL);
-        if (g_ps.rl_mem) T.vkFreeMemory(g_hvk.dev, g_ps.rl_mem, NULL);
-        g_ps.rl_img = VK_NULL_HANDLE;
-        g_ps.rl_view = VK_NULL_HANDLE;
-        g_ps.rl_mem = VK_NULL_HANDLE;
-    }
-    VkImageCreateInfo ici = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
-        .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = { w, h, 1 }, .mipLevels = 1, .arrayLayers = 1,
-        .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
-        .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
-    if (T.vkCreateImage(g_hvk.dev, &ici, NULL, &g_ps.rl_img) != VK_SUCCESS) {
-        g_ps.rl_img = VK_NULL_HANDLE;
-        return false;
-    }
-    VkMemoryRequirements mr;
-    T.vkGetImageMemoryRequirements(g_hvk.dev, g_ps.rl_img, &mr);
-    int mt = hle_vk_memtype(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
-    VkMemoryAllocateInfo mai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-                                 .allocationSize = mr.size, .memoryTypeIndex = (uint32_t)mt };
-    VkImageViewCreateInfo vci = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = g_ps.rl_img,
-        .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = VK_FORMAT_R8G8B8A8_UNORM,
-        .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
-    if (mt < 0 || T.vkAllocateMemory(g_hvk.dev, &mai, NULL, &g_ps.rl_mem) != VK_SUCCESS ||
-        T.vkBindImageMemory(g_hvk.dev, g_ps.rl_img, g_ps.rl_mem, 0) != VK_SUCCESS ||
-        T.vkCreateImageView(g_hvk.dev, &vci, NULL, &g_ps.rl_view) != VK_SUCCESS) {
-        hle_log("hakuX-hle-back",
-                "relighting: sem imagem %ux%u para o passe; efeito não atua neste frame", w, h);
-        if (g_ps.rl_view) T.vkDestroyImageView(g_hvk.dev, g_ps.rl_view, NULL);
-        if (g_ps.rl_mem) T.vkFreeMemory(g_hvk.dev, g_ps.rl_mem, NULL);
-        T.vkDestroyImage(g_hvk.dev, g_ps.rl_img, NULL);
-        g_ps.rl_img = VK_NULL_HANDLE;
-        g_ps.rl_view = VK_NULL_HANDLE;
-        g_ps.rl_mem = VK_NULL_HANDLE;
-        return false;
-    }
-    g_ps.rl_w = w;
-    g_ps.rl_h = h;
-    g_ps.rl_serial = 0;
-    return true;
-}
-
-/* O passe de relighting, criado preguiçosamente no primeiro frame com o
- * efeito ligado (thread do presenter, como todo o g_ps): layout próprio
- * (cor + depth, sem gamma), sampler nearest p/ o depth, um set por
- * PsFrame (a capacidade já está reservada no pool g_ps.dp desde o init)
- * e o pool de timestamps do custo. Tudo opcional: qualquer falha aqui
- * só desliga o efeito, nunca o presenter. A medição só é afirmada com
- * timestampPeriod finito > 0 E timestampValidBits > 0 na fila usada —
- * sem isso os ticks não significam tempo e o teto não é medido (o log
- * diz o motivo, uma vez, só com o efeito ligado). */
-static bool relight_init(void)
-{
-    if (g_ps.rl_init_tried) {
-        return g_ps.rl_pipe != VK_NULL_HANDLE;
-    }
-    g_ps.rl_init_tried = true;
-    VkDescriptorSetLayoutBinding rb[2] = {
-        { 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL },
-        { 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL } };
-    VkDescriptorSetLayoutCreateInfo rdci = {
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-        .bindingCount = 2, .pBindings = rb };
-    VkPushConstantRange rpcr = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 48 };
-    VkSamplerCreateInfo rsci = {
-        .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-        .magFilter = VK_FILTER_NEAREST, .minFilter = VK_FILTER_NEAREST,
-        .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
-        .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-        .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-        .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .maxLod = 0.0f };
-    if (T.vkCreateDescriptorSetLayout(g_hvk.dev, &rdci, NULL, &g_ps.rl_dsl) == VK_SUCCESS) {
-        VkPipelineLayoutCreateInfo rlci = {
-            .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
-            .pSetLayouts = &g_ps.rl_dsl, .pushConstantRangeCount = 1,
-            .pPushConstantRanges = &rpcr };
-        T.vkCreatePipelineLayout(g_hvk.dev, &rlci, NULL, &g_ps.rl_pl);
-    }
-    T.vkCreateSampler(g_hvk.dev, &rsci, NULL, &g_ps.rl_smp);
-    if (g_ps.rl_dsl && g_ps.rl_pl && g_ps.rl_smp) {
-        VkDescriptorSetLayout rl[PS_FRAMES];
-        VkDescriptorSet rsets[PS_FRAMES];
-        for (unsigned i = 0; i < PS_FRAMES; i++) rl[i] = g_ps.rl_dsl;
-        VkDescriptorSetAllocateInfo rdai = {
-            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-            .descriptorPool = g_ps.dp, .descriptorSetCount = PS_FRAMES, .pSetLayouts = rl };
-        if (T.vkAllocateDescriptorSets(g_hvk.dev, &rdai, rsets) == VK_SUCCESS) {
-            for (unsigned i = 0; i < PS_FRAMES; i++) g_ps.fr[i].rl_set = rsets[i];
-            VkShaderModule rfs = module(HLE_SHADER_FRAGMENT, k_fs_rl_head, k_fs_relight);
-            g_ps.rl_pipe = pipeline(rfs, VK_FORMAT_R8G8B8A8_UNORM, "relighting", g_ps.rl_pl);
-            if (rfs) T.vkDestroyShaderModule(g_hvk.dev, rfs, NULL);
-        }
-    }
-    const double period = g_hvk.props.limits.timestampPeriod;
-    uint32_t valid_bits = 0;
-    uint32_t nq = 0;
-    vkGetPhysicalDeviceQueueFamilyProperties(g_hvk.phys, &nq, NULL);
-    if (nq > g_hvk.qfam) {
-        VkQueueFamilyProperties *qf = g_new(VkQueueFamilyProperties, nq);
-        vkGetPhysicalDeviceQueueFamilyProperties(g_hvk.phys, &nq, qf);
-        if (nq > g_hvk.qfam) {
-            valid_bits = qf[g_hvk.qfam].timestampValidBits;
-        }
-        g_free(qf);
-    }
-    const bool ts_ok = !hle_quirk(HLE_QUIRK_NO_TIMESTAMPS) &&
-                       isfinite(period) && period > 0.0 && valid_bits > 0;
-    if (ts_ok) {
-        VkQueryPoolCreateInfo rqi = { .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
-                                      .queryType = VK_QUERY_TYPE_TIMESTAMP,
-                                      .queryCount = 2 * PS_FRAMES };
-        if (T.vkCreateQueryPool(g_hvk.dev, &rqi, NULL, &g_ps.rl_qpool) == VK_SUCCESS) {
-            g_ps.rl_ts_period = period;
-            g_ps.rl_ts_mask = valid_bits >= 64 ? UINT64_MAX
-                                               : ((1ull << valid_bits) - 1ull);
-        } else {
-            g_ps.rl_qpool = VK_NULL_HANDLE;
-        }
-    }
-    if (g_ps.rl_qpool) {
-        hle_log("hakuX-hle-back",
-                "relighting: passe %s, medição de custo por timestamps GPU "
-                "(timestampPeriod %.3f ns, validBits %u)",
-                g_ps.rl_pipe ? "pronto" : "indisponível (efeito não atua)",
-                period, valid_bits);
-    } else {
-        hle_log("hakuX-hle-back",
-                "relighting: passe %s, medição de custo indisponível "
-                "(timestampPeriod %.3f ns, validBits %u%s; sem teto medido)",
-                g_ps.rl_pipe ? "pronto" : "indisponível (efeito não atua)",
-                period, valid_bits,
-                hle_quirk(HLE_QUIRK_NO_TIMESTAMPS) ? ", quirk sem timestamps" : "");
-    }
-    return g_ps.rl_pipe != VK_NULL_HANDLE;
-}
-
-/* Coleta o custo do passe gravado no submit anterior deste PsFrame
- * (hle_present_begin já esperou o timeline dele: resultado pronto, sem
- * esperar aqui) e aplica o teto: média sustentada acima do limite
- * recua a qualidade; no mínimo, desliga nomeando o motivo. Os
- * contadores são atômicos (o reset do JNI pode cair no meio): aqui só
- * a thread do presenter soma, o reset só zera — sem UB, no máximo uma
- * amostra velha entra no estado novo. */
-static void relight_collect(PsFrame *f, unsigned cur)
-{
-    if (!f->rl_timed) {
-        return;
-    }
-    f->rl_timed = false;
-    if (!g_ps.rl_qpool || g_ps.rl_ts_period <= 0.0 || !g_ps.rl_ts_mask) {
-        return;                         /* sem medição válida afirmada */
-    }
-    uint64_t t[2];
-    if (T.vkGetQueryPoolResults(g_hvk.dev, g_ps.rl_qpool, 2 * cur, 2, sizeof(t), t,
-                                sizeof(t[0]), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) {
-        return;
-    }
-    /* Só os validBits baixos significam tempo; a diferença mascarada
-     * também resolve o wrap do contador nesses bits. */
-    const uint64_t ticks = (t[1] - t[0]) & g_ps.rl_ts_mask;
-    const float ms = (float)((double)ticks * g_ps.rl_ts_period / 1e6);
-    if (!isfinite(ms) || ms < 0.0f || ms > 1000.0f) {
-        return;                         /* tick absurdo não vira média */
-    }
-    const unsigned samples = __atomic_add_fetch(&g_relight.samples, 1,
-                                                __ATOMIC_RELAXED);
-    const unsigned total = __atomic_add_fetch(&g_relight.total_samples, 1,
-                                              __ATOMIC_RELAXED);
-    const float ema = samples <= 1 ? ms : rl_ema_load() * 0.9f + ms * 0.1f;
-    rl_ema_store(ema);
-    if (total % 120 == 0) {
-        hle_log("hakuX-hle-back",
-                "relighting: passe %.2f ms (média %.2f ms, qualidade %d, %ux%u)",
-                ms, ema,
-                __atomic_load_n(&g_relight.quality, __ATOMIC_RELAXED),
-                g_ps.rl_w, g_ps.rl_h);
-    }
-    if (samples >= RL_COST_SAMPLES && ema > RL_COST_LIMIT_MS) {
-        const int quality = __atomic_load_n(&g_relight.quality, __ATOMIC_RELAXED);
-        if (quality > 0) {
-            __atomic_store_n(&g_relight.quality, quality - 1, __ATOMIC_RELAXED);
-            __atomic_add_fetch(&g_relight.gen, 1, __ATOMIC_RELAXED);
-            hle_log("hakuX-hle-back",
-                    "relighting: recuo por custo — média de %.2f ms acima do teto de %.0f ms; "
-                    "amostras reduzidas (qualidade %d)",
-                    ema, RL_COST_LIMIT_MS, quality - 1);
-        } else {
-            __atomic_store_n(&g_relight.cost_off, true, __ATOMIC_RELAXED);
-            __atomic_add_fetch(&g_relight.gen, 1, __ATOMIC_RELAXED);
-            __atomic_store_n(&g_relight.depth_valid, false, __ATOMIC_RELAXED);
-            hle_disp_set_depth_wanted(false);
-            hle_log("hakuX-hle-back",
-                    "relighting: desligado por custo — média de %.2f ms acima do teto de %.0f ms "
-                    "mesmo com amostras mínimas; religue no menu para tentar de novo",
-                    ema, RL_COST_LIMIT_MS);
-        }
-        rl_ema_store(0.0f);
-        __atomic_store_n(&g_relight.samples, 0, __ATOMIC_RELAXED);
-        __atomic_store_n(&g_relight.logged_state, 0, __ATOMIC_RELAXED);
-    }
-}
-
-/* Log de estado do passe, só na mudança (atômico: o reset do JNI zera). */
-static void rl_logged(int state, const char *msg)
-{
-    if (__atomic_exchange_n(&g_relight.logged_state, state,
-                            __ATOMIC_RELAXED) != state) {
-        hle_log("hakuX-hle-back", "%s", msg);
-    }
-}
-
-/* O passe de relighting sobre o frame atual, antes de LSFG/FXAA: a cor
- * sai em rl_img (SHADER_READ_ONLY) e vira a fonte do resto da cadeia —
- * inclusive do histórico do LSFG, para os frames gerados herdarem a cor
- * relit em vez de piscar. Cache por serial+geração+qualidade: refresh
- * do mesmo frame parado não repete o passe. false = não atuou (desligado,
- * sem depth válido, sem pipeline/imagem): a cadeia segue com a cor
- * original, intacta. *gen_out recebe a geração lida aqui (0 quando
- * desligado/recuado) para os caches de FXAA/FSR/histórico do chamador
- * não relerem o atômico nem divergirem do que o passe usou.
- * Desligado: um load relaxed do pacote de opções e retorno — sem init,
- * sem log, sem store. */
-static bool relight_run(VkCommandBuffer cb, PsFrame *f, unsigned cur,
-                        uint32_t *gen_out)
-{
-    const uint64_t opt = __atomic_load_n(&g_relight.opt, __ATOMIC_RELAXED);
-    *gen_out = 0;                       /* desligado: chave 0 p/ os caches */
-    const float intensity = rl_opt_intensity(opt);
-    if (!rl_opt_enabled(opt) || intensity <= 0.001f) {
-        return false;
-    }
-    if (__atomic_load_n(&g_relight.cost_off, __ATOMIC_RELAXED)) {
-        return false;                   /* o log do desligamento já saiu */
-    }
-    const uint32_t gen = __atomic_load_n(&g_relight.gen, __ATOMIC_RELAXED);
-    *gen_out = gen;
-    const bool depth_ok = g_ps.have && g_ps.f.depth_valid &&
-                          g_ps.f.depth_view != VK_NULL_HANDLE;
-    __atomic_store_n(&g_relight.depth_valid, depth_ok, __ATOMIC_RELAXED);
-    if (!g_ps.have) {
-        return false;
-    }
-    if (!relight_init() || !f->rl_set) {
-        rl_logged(3, "relighting: ligado, mas o passe está indisponível; efeito não atua");
-        return false;
-    }
-    if (!depth_ok) {
-        rl_logged(2, "relighting: sem depth válido do frame; efeito não atua, imagem normal");
-        return false;
-    }
-    if (!rl_target(g_ps.f.w, g_ps.f.h)) {
-        return false;
-    }
-    const int quality = __atomic_load_n(&g_relight.quality, __ATOMIC_RELAXED);
-    if (g_ps.rl_serial == g_ps.serial && g_ps.rl_gen == gen &&
-        g_ps.rl_quality == quality) {
-        return true;                    /* rl_img já guarda este frame relit */
-    }
-    if (g_ps.rl_qpool) {
-        T.vkCmdResetQueryPool(cb, g_ps.rl_qpool, 2 * cur, 2);
-        T.vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                              g_ps.rl_qpool, 2 * cur);
-        f->rl_timed = true;
-    }
-    /* rl_img é lida depois por fragment (FXAA/filtro/post), compute
-     * (NIS) e transfer (captura do histórico LSFG): as duas barreiras
-     * cobrem os três estágios e os dois acessos de leitura, senão a
-     * leitura compute/transfer do frame anterior não é ordenada contra
-     * esta escrita (hazard que o validation layer aponta). */
-    const VkPipelineStageFlags2 rl_read_stages =
-        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
-        VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-    const VkAccessFlags2 rl_read_access =
-        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT;
-    barrier(cb, g_ps.rl_img, VK_IMAGE_LAYOUT_UNDEFINED,
-            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-            rl_read_stages, rl_read_access,
-            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-    rendering(cb, g_ps.rl_view, g_ps.f.w, g_ps.f.h, false);
-    VkDescriptorImageInfo ii[2] = {
-        { g_ps.smp, g_ps.f.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
-        { g_ps.rl_smp, g_ps.f.depth_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL } };
-    VkWriteDescriptorSet wr[2] = {
-        { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = f->rl_set,
-          .dstBinding = 0, .descriptorCount = 1,
-          .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii[0] },
-        { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = f->rl_set,
-          .dstBinding = 1, .descriptorCount = 1,
-          .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii[1] } };
-    T.vkUpdateDescriptorSets(g_hvk.dev, 2, wr, 0, NULL);
-    float radius = (float)g_ps.f.h * 0.035f;
-    radius = radius < 6.0f ? 6.0f : radius > 32.0f ? 32.0f : radius;
-    const float pc[12] = { -1.0f, -1.0f, 1.0f, 1.0f,
-                           intensity, (float)quality, radius, 0.0f,
-                           1.0f, 0.0f, 0.0f, 1.0f };
-    VkViewport vp = { 0, 0, (float)g_ps.f.w, (float)g_ps.f.h, 0.0f, 1.0f };
-    VkRect2D sc = { { 0, 0 }, { g_ps.f.w, g_ps.f.h } };
-    T.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_ps.rl_pipe);
-    T.vkCmdSetViewport(cb, 0, 1, &vp);
-    T.vkCmdSetScissor(cb, 0, 1, &sc);
-    T.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_ps.rl_pl, 0, 1,
-                              &f->rl_set, 0, NULL);
-    T.vkCmdPushConstants(cb, g_ps.rl_pl,
-                         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                         0, 48, pc);
-    T.vkCmdDraw(cb, 4, 1, 0, 0);
-    T.vkCmdEndRendering(cb);
-    barrier(cb, g_ps.rl_img, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-            rl_read_stages, rl_read_access);
-    if (g_ps.rl_qpool) {
-        T.vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                              g_ps.rl_qpool, 2 * cur + 1);
-    }
-    g_ps.rl_serial = g_ps.serial;
-    g_ps.rl_gen = gen;
-    g_ps.rl_quality = quality;
-    if (__atomic_exchange_n(&g_relight.logged_state, 1,
-                            __ATOMIC_RELAXED) != 1) {
-        hle_log("hakuX-hle-back",
-                "relighting: atuando %ux%u, intensidade %.0f%%, qualidade %d (AO/contato/bloom seletivo)",
-                g_ps.f.w, g_ps.f.h, intensity * 100.0f, quality);
-    }
     return true;
 }
 
@@ -4839,19 +4211,7 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, b
     VkCommandBuffer cb = f->cb;
     VkCommandBufferBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                     .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
-    relight_collect(f, g_ps.cur);
     T.vkBeginCommandBuffer(cb, &bi);
-    /* Relighting primeiro, na resolução do frame: o que vem depois
-     * (histórico LSFG, FXAA, NIS, FSR, filtro final, post/ReShade)
-     * consome a cor relit sem saber do depth. Desligado ou sem depth
-     * válido, src continua sendo o frame original, caminho intacto. */
-    uint32_t relight_gen = 0;
-    const bool relight_done = relight_run(cb, f, g_ps.cur, &relight_gen);
-    /* Chave dos caches a jusante (FXAA/FSR/histórico LSFG): a geração do
-     * relighting quando ele atuou, 0 quando a fonte é a cor original —
-     * assim religar, ajustar ou perder o depth num frame parado refaz
-     * FXAA/FSR e recaptura o histórico com a cor certa. */
-    const uint32_t relight_key = relight_done ? relight_gen : 0;
     bool lsfg_capture_ready = g_ps.have && g_ps.lsfg_extra_budget > 0 &&
         hle_lsfg_shader_count() == ARRAY_SIZE(k_lsfg_passes) &&
         lsfg_modules_init() && lsfg_pipelines_init() &&
@@ -4860,14 +4220,11 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, b
         lsfg_mipmap_descriptors_update() &&
         lsfg_alpha_ensure() && lsfg_beta_ensure() && lsfg_gamma_ensure() &&
         lsfg_delta_ensure() && lsfg_generate_ensure(g_ps.f.w, g_ps.f.h);
-    VkImageView src = relight_done ? g_ps.rl_view
-                                   : g_ps.have ? g_ps.f.view : VK_NULL_HANDLE;
+    VkImageView src = g_ps.have ? g_ps.f.view : VK_NULL_HANDLE;
     uint32_t lsfg_acquired_indices[3] = { 0, 0, 0 };
     bool lsfg_generated_ready[3] = { false, false, false };
     unsigned lsfg_acquired_count = 0;
-    if (lsfg_capture_ready &&
-        lsfg_history_capture(cb, relight_done ? g_ps.rl_img : g_ps.f.img,
-                             relight_key) &&
+    if (lsfg_capture_ready && lsfg_history_capture(cb) &&
         g_ps.lsfg_history_count >= 3 &&
         lsfg_mipmap_dispatch(cb, (unsigned)(g_ps.serial % ARRAY_SIZE(g_ps.lsfg_mipmap_sets))) &&
         lsfg_alpha_dispatch(cb, g_ps.serial) && lsfg_beta_dispatch(cb, g_ps.serial)) {
@@ -4918,20 +4275,19 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, b
      * a slow path on Qualcomm's driver (Halo 2 at 30 fps, Adreno 830). */
     if (g_ps.have) {
         if (fxaa && g_ps.pipe[P_FXAA] && fxaa_target(g_ps.f.w, g_ps.f.h)) {
-            if (g_ps.fx_serial != g_ps.serial || g_ps.fx_rl_gen != relight_key) {
+            if (g_ps.fx_serial != g_ps.serial) {
                 barrier(cb, g_ps.fx_img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                         VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
                         VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
                 rendering(cb, g_ps.fx_view, g_ps.f.w, g_ps.f.h, false);
                 static const float whole[12] = { -1.0f, -1.0f, 1.0f, 1.0f, 0, 0, 0, 0, 1.0f, 0, 0, 1.0f };
-                quad(cb, f, 1, g_ps.pipe[P_FXAA], src, whole, g_ps.f.w, g_ps.f.h);
+                quad(cb, f, 1, g_ps.pipe[P_FXAA], g_ps.f.view, whole, g_ps.f.w, g_ps.f.h);
                 T.vkCmdEndRendering(cb);
                 barrier(cb, g_ps.fx_img, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                         VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                         VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
                 g_ps.fx_serial = g_ps.serial;
-                g_ps.fx_rl_gen = relight_key;
             }
             src = g_ps.fx_view;
             fxaa_done = true;
@@ -5010,8 +4366,7 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, b
         if (!fdown) {
             use_fsr = true;
             if (fup && ow >= 2 && oh >= 2 && ow <= 8192 && oh <= 8192 && fsr_target(ow, oh)) {
-                if (g_ps.fs_serial != g_ps.serial || g_ps.fs_fxaa != fxaa_done ||
-                    g_ps.fs_rl_gen != relight_key) {
+                if (g_ps.fs_serial != g_ps.serial || g_ps.fs_fxaa != fxaa_done) {
                     barrier(cb, g_ps.fs_img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                             VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
                             VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
@@ -5028,7 +4383,6 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, b
                             VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
                     g_ps.fs_serial = g_ps.serial;
                     g_ps.fs_fxaa = fxaa_done;
-                    g_ps.fs_rl_gen = relight_key;
                 }
                 fsr_easu = true;
             }

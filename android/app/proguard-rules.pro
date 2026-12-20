@@ -24,8 +24,3 @@
 -keep class * extends org.libsdl.app.SDLActivity { *; }
 
 -keep class org.libtorrent4j.swig.libtorrent_jni { *; }
-
-# ONNX Runtime's Java side is called from its native library by name
-# (JNI registration, telemetry, tensor buffers). Shrinking/renaming it
-# breaks session creation at runtime, the same trap as FolderDiscBridge.
--keep class ai.onnxruntime.** { *; }

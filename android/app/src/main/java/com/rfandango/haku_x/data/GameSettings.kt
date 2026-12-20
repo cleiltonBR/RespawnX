@@ -29,12 +29,6 @@ enum class GameSetting(val key: String) {
   POSTFX_COLOR("postfx_color"),
   POSTFX_SATURATION("postfx_saturation"),
   POSTFX_VIGNETTE("postfx_vignette"),
-  RELIGHT("relight"),
-  RELIGHT_INTENSITY("relight_intensity"),
-  NEURAL("neural"),
-  NEURAL_INTENSITY("neural_intensity"),
-  NEURAL_GRID("neural_grid_width"),
-  NEURAL_MODEL("neural_model_choice"),
   LANGUAGE("language"),
   SCREEN_FORMAT("screen_format"),
   VIDEO_480P("480p"),
@@ -142,15 +136,6 @@ class RunSettings(private val app: AppPrefs, private val game: GameOverrides?) {
   val postfxContrast get() = app.postfxContrast
   val postfxTemperature get() = app.postfxTemperature
   val postfxVignette get() = game?.get(GameSetting.POSTFX_VIGNETTE)?.toFloatOrNull()?.coerceIn(0.0f, 1.0f) ?: app.postfxVignette
-  val relightEnabled get() = bool(GameSetting.RELIGHT, app.relightEnabled)
-  val relightIntensityPercent get() =
-    RelightMath.percentFromOverride(game?.get(GameSetting.RELIGHT_INTENSITY), app.relightIntensityPercent)
-  val neuralEnabled get() = bool(GameSetting.NEURAL, app.neuralEnabled)
-  val neuralIntensityPercent get() =
-    game?.get(GameSetting.NEURAL_INTENSITY)?.toIntOrNull()?.coerceIn(0, 100) ?: app.neuralIntensityPercent
-  val neuralGridWidth get() =
-    game?.get(GameSetting.NEURAL_GRID)?.toIntOrNull()?.takeIf { it in AppPrefs.NEURAL_GRIDS } ?: app.neuralGridWidth
-  val neuralModelChoice get() = text(GameSetting.NEURAL_MODEL, app.neuralModelChoice)
   val language get() = text(GameSetting.LANGUAGE, app.language)
   val screenFormat get() = text(GameSetting.SCREEN_FORMAT, app.screenFormat)
   val video480p get() = bool(GameSetting.VIDEO_480P, app.video480p)
