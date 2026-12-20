@@ -63,7 +63,7 @@ internal fun TorrentDownloadsScreen(onBack: () -> Unit, vm: StoreViewModel) {
           } ?: error("Não foi possível ler o arquivo selecionado.")
           TorrentDownloadManager.addTorrentFile(context, target)
         }
-        message = "Torrent adicionado à fila interna do HakuX."
+        message = "Torrent adicionado à fila interna do RespawnX."
       } catch (error: Exception) {
         message = error.message ?: "Não foi possível adicionar o torrent."
       } finally { busy = false }
@@ -99,7 +99,7 @@ internal fun TorrentDownloadsScreen(onBack: () -> Unit, vm: StoreViewModel) {
             try {
               withContext(Dispatchers.IO) { TorrentDownloadManager.addMagnet(context, magnet) }
               magnet = ""
-              message = "Magnet adicionado à fila do HakuX."
+              message = "Magnet adicionado à fila do RespawnX."
             } catch (error: Exception) {
               message = error.message ?: "Magnet inválido."
             } finally { busy = false }

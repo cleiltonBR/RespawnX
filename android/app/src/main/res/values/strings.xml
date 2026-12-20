@@ -1,5 +1,5 @@
 <resources>
-  <string name="app_name">hakuX</string>
+  <string name="app_name">RespawnX</string>
   <string name="setup_title">Bem-vindo ao hakuX</string>
   <string name="setup_subtitle">Aponte o hakuX para os seus jogos. Não é preciso BIOS nem imagem de disco rígido.</string>
   <string name="setup_not_set">Não definido</string>

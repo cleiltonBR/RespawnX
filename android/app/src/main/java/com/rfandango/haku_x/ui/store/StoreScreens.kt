@@ -492,7 +492,7 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
               totalBytes = contentLength,
             )
           }.onSuccess {
-            customPageError = "Download adicionado à fila do HakuX. Acompanhe na tela Downloads."
+            customPageError = "Download adicionado à fila do RespawnX. Acompanhe na tela Downloads."
           }.onFailure { failure ->
             customPageError = failure.message ?: "Não foi possível iniciar este download."
           }

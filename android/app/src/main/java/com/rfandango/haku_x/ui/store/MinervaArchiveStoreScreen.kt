@@ -59,7 +59,7 @@ internal fun MinervaArchiveStoreScreen(onOpenDownloads: () -> Unit, vm: StoreVie
   var busy by vm::minervaBusy
 
   fun enqueueMagnet(magnet: String) {
-    message = "Para evitar baixar a coleção Xbox inteira, use “Download Torrent”. O HakuX abrirá a seleção dos jogos."
+    message = "Para evitar baixar a coleção Xbox inteira, use “Download Torrent”. O RespawnX abrirá a seleção dos jogos."
   }
 
   fun enqueueTorrent(torrentUrl: String) {
@@ -77,7 +77,7 @@ internal fun MinervaArchiveStoreScreen(onOpenDownloads: () -> Unit, vm: StoreVie
           connection.connectTimeout = 20000
           connection.readTimeout = 60000
           connection.instanceFollowRedirects = true
-          connection.setRequestProperty("User-Agent", "HakuX-Android/1.0")
+          connection.setRequestProperty("User-Agent", "RespawnX-Android/1.0")
           try {
             check(connection.responseCode in 200..299) { "MiNERVA respondeu HTTP ${connection.responseCode}." }
             check(connection.contentLengthLong <= 64L * 1024L * 1024L) { "O arquivo torrent excede o limite de 64 MiB." }
@@ -149,7 +149,7 @@ internal fun MinervaArchiveStoreScreen(onOpenDownloads: () -> Unit, vm: StoreVie
               busy = true
               try {
                 withContext(Dispatchers.IO) { TorrentDownloadManager.addTorrentFile(context, torrent, chosen) }
-                message = "${chosen.size} arquivo(s) selecionado(s). O HakuX baixará somente esses ZIPs."
+                message = "${chosen.size} arquivo(s) selecionado(s). O RespawnX baixará somente esses ZIPs."
                 selecting = false
                 pendingTorrent = null
                 onOpenDownloads()

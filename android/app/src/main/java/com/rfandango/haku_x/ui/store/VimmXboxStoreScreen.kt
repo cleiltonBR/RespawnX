@@ -116,7 +116,7 @@ internal fun VimmXboxNativeCatalog() {
     verticalArrangement = Arrangement.spacedBy(9.dp),
   ) {
     Text("Vimm's Lair · Xbox Vault", color = Color.White, style = MaterialTheme.typography.titleLarge)
-    Text("Catálogo nativo HakuX · resultados e capas por jogo", color = Color(0xFFB9C5BC), style = MaterialTheme.typography.labelSmall)
+    Text("Catálogo nativo RespawnX · resultados e capas por jogo", color = Color(0xFFB9C5BC), style = MaterialTheme.typography.labelSmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
       OutlinedTextField(
         value = query,
@@ -137,7 +137,7 @@ internal fun VimmXboxNativeCatalog() {
     }
     cloudflareGame?.let { game ->
       Text(
-        "A página oficial foi aberta no navegador. Conclua a verificação do Cloudflare e volte ao HakuX.",
+        "A página oficial foi aberta no navegador. Conclua a verificação do Cloudflare e volte ao RespawnX.",
         color = Color(0xFFFFD27A),
         style = MaterialTheme.typography.bodySmall,
       )
