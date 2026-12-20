@@ -51,10 +51,12 @@ import kotlinx.coroutines.launch
 
 /**
  * A newer release: its notes, scrolled, and its download and install (the system installer asks
- * the user then). The download shows its progress and can be cancelled.
+ * the user then). The download shows its progress and can be cancelled. As the app opens
+ * ([startupPrompt]) it asks "Nova atualização disponível. Deseja instalar?" with only
+ * "Instalar agora" / "Atualizar depois"; installing is the same download-and-install.
  */
 @Composable
-fun UpdateDialog(release: Updates.Release, onDismiss: () -> Unit) {
+fun UpdateDialog(release: Updates.Release, startupPrompt: Boolean = false, onDismiss: () -> Unit) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   var job by remember { mutableStateOf<Job?>(null) }
@@ -67,7 +69,12 @@ fun UpdateDialog(release: Updates.Release, onDismiss: () -> Unit) {
   AlertDialog(
     onDismissRequest = { if (!downloading) onDismiss() },
     properties = DialogProperties(dismissOnClickOutside = !downloading),
-    title = { Text(stringResource(R.string.update_title, release.version)) },
+    title = {
+      Text(
+        if (startupPrompt) stringResource(R.string.update_startup_title)
+        else stringResource(R.string.update_title, release.version)
+      )
+    },
     text = {
       Column {
         Text(

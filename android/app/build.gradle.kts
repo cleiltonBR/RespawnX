@@ -29,17 +29,15 @@ val hasCiKeystore = ciKeystoreFile.exists() &&
   !ciStorePassword.isNullOrBlank() &&
   !ciKeyAlias.isNullOrBlank() &&
   !ciKeyPassword.isNullOrBlank()
-/* The versionCode is deliberately fixed, never the CI run number: Android
- * refuses to install an APK whose versionCode is lower than the installed
- * one, so a run-number versionCode made it impossible to go back to an
- * older build without uninstalling first (and losing data). With one
- * fixed code, every CI build installs over every other, newer or older,
- * as long as the signing key matches (the permanent CI keystore). The
- * value must stay above every run-number versionCode ever shipped
- * (about 1079 when this was fixed), or the first fixed build would
- * itself be a downgrade. The workflow still passes -PciVersionCode; it
- * is intentionally ignored. */
-val fixedVersionCode = 1000000
+/* Definitive RespawnX identity (from 1.4.0): applicationId
+ * com.rfandango.haku_x (standard flavor, no suffix), always signed with
+ * the permanent CI keystore, and a versionCode that only ever increases
+ * (never the CI run number, never lower than any shipped build: the old
+ * fixed code was 1000000). Every future release MUST bump both
+ * versionName and this code, so each new version installs over the
+ * previous one preserving data. The workflow still passes
+ * -PciVersionCode; it is intentionally ignored. */
+val fixedVersionCode = 1000001
 
 android {
   namespace = "com.rfandango.haku_x"
@@ -53,7 +51,7 @@ android {
     targetSdk = 36
 
     versionCode = fixedVersionCode
-    versionName = "1.3.0"
+    versionName = "1.4.0"
 
     ndk {
       abiFilters += listOf("arm64-v8a")
@@ -159,8 +157,12 @@ android {
         getDefaultProguardFile("proguard-android-optimize.txt"),
         "proguard-rules.pro"
       )
+      // Definitive builds use the permanent CI keystore (same key as every
+      // shipped build) unless a local release keystore is configured.
       if (hasReleaseKeystore) {
         signingConfig = signingConfigs.getByName("release")
+      } else if (hasCiKeystore) {
+        signingConfig = signingConfigs.getByName("ci")
       }
     }
   }

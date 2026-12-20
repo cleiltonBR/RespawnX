@@ -641,7 +641,7 @@ internal fun GameDetailsScreen(
               Text("Nenhuma captura verificada da versão Xbox foi encontrada nas fontes gratuitas. Não exibimos imagens de outras plataformas como se fossem do Xbox.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Text("Fonte: ${info?.sourceLabel ?: if (loading) "consultando" else "catálogo HakuX"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Fonte: ${info?.sourceLabel ?: if (loading) "consultando" else "catálogo RespawnX"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
           }
         }
         "gallery" -> {

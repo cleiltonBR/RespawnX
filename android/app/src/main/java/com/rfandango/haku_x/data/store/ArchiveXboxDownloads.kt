@@ -569,9 +569,12 @@ object ArchiveXboxDownloads {
     if (extension in ARCHIVE_EXTENSIONS) {
       // Keep the original archive in the user-selected folder as well as the
       // extracted game, so torrent payloads are not hidden in app-private storage.
-      val archivesFolder = root.findFile("HakuX - Arquivos Torrent")
+      // New installs get the RespawnX folder; an existing HakuX-named one
+      // keeps being used, so nothing already downloaded is orphaned.
+      val archivesFolder = (root.findFile("RespawnX - Arquivos Torrent")
+        ?: root.findFile("HakuX - Arquivos Torrent"))
         ?.takeIf { it.isDirectory }
-        ?: root.createDirectory("HakuX - Arquivos Torrent")
+        ?: root.createDirectory("RespawnX - Arquivos Torrent")
         ?: error("Não foi possível criar a pasta para guardar os arquivos originais dos torrents.")
       val archiveName = uniqueName(archivesFolder, source.name)
       val savedArchive = archivesFolder.createFile("application/octet-stream", archiveName)

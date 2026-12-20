@@ -42,8 +42,8 @@ object ModCatalog {
   private const val ROOT = "mods"
   private const val TAG = "RespawnX-mods"
   /** The branch the catalog downloads from: the branch this work happens on. */
-  private const val CATALOG_BRANCH = "feature/sgsr2-build420"
-  private const val CATALOG_BRANCH_ENCODED = "feature%2Fsgsr2-build420"
+  private const val CATALOG_BRANCH = "RespawnX-FSR1-LosslessScaling"
+  private const val CATALOG_BRANCH_ENCODED = "RespawnX-FSR1-LosslessScaling"
 
   /** Why a catalog download ended the way it did. */
   enum class DownloadResult {

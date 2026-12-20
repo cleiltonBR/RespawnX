@@ -1,5 +1,6 @@
 package com.rfandango.haku_x.ui.common
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
@@ -54,6 +56,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,8 +97,19 @@ fun SubScreen(
         ),
         title = {
           Column {
-            Text("HAKUX FSR", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            // RespawnX metallic wordmark (cropped from the home banner art),
+            // above the screen title.
+            Image(
+              painterResource(R.drawable.respawnx_wordmark),
+              contentDescription = "RespawnX",
+              contentScale = ContentScale.Fit,
+              modifier = Modifier.height(24.dp).width(125.dp),
+            )
+            Text(
+              title,
+              style = if (subtitle == null) MaterialTheme.typography.titleLarge
+                else MaterialTheme.typography.titleMedium,
+            )
             if (subtitle != null) {
               Text(
                 subtitle,

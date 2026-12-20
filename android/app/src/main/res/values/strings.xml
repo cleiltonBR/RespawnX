@@ -1,7 +1,7 @@
 <resources>
   <string name="app_name">RespawnX</string>
-  <string name="setup_title">Bem-vindo ao hakuX</string>
-  <string name="setup_subtitle">Aponte o hakuX para os seus jogos. Não é preciso BIOS nem imagem de disco rígido.</string>
+  <string name="setup_title">Bem-vindo ao RespawnX</string>
+  <string name="setup_subtitle">Aponte o RespawnX para os seus jogos. Não é preciso BIOS nem imagem de disco rígido.</string>
   <string name="setup_not_set">Não definido</string>
   <string name="setup_finish">Concluir</string>
 
@@ -43,8 +43,8 @@
   <string name="insignia_job_failed">Falhou: %1$s</string>
   <string name="insignia_intro">O Insignia é uma recriação gratuita do Xbox Live original: os jogos do Live entram, encontram partidas e jogam online como antes. Aqui se configura o que ele precisa, um passo após o outro. Um passo concluído mostra um visto, e você pode voltar a qualquer um deles.</string>
   <string name="insignia_intro_needs">O que você precisa</string>
-  <string name="insignia_intro_needs_list">• O dashboard do Xbox 5960, em um zip com os arquivos dele (xboxdash.xbe e suas pastas): o seu, o hakuX não tem nenhum.\n• Uma conta do Insignia, ou um código de convite para criar uma, em insignia.live.\n• Uma conexão com a Internet.</string>
-  <string name="insignia_intro_note">O Insignia não faz parte do hakuX: o serviço dele segue os próprios termos (insignia.live/terms).</string>
+  <string name="insignia_intro_needs_list">• O dashboard do Xbox 5960, em um zip com os arquivos dele (xboxdash.xbe e suas pastas): o seu, o RespawnX não tem nenhum.\n• Uma conta do Insignia, ou um código de convite para criar uma, em insignia.live.\n• Uma conexão com a Internet.</string>
+  <string name="insignia_intro_note">O Insignia não faz parte do RespawnX: o serviço dele segue os próprios termos (insignia.live/terms).</string>
   <string name="insignia_connection">O console acessa a Internet pela conexão do celular, e o servidor DNS do Insignia envia o tráfego do Xbox Live dele para o Insignia.</string>
   <string name="insignia_connection_done">O console se conecta pelo Insignia</string>
   <string name="insignia_connection_todo">O console ainda não está no Insignia</string>
@@ -54,7 +54,7 @@
   <string name="insignia_dashboard_done">O dashboard está instalado</string>
   <string name="insignia_dashboard_todo">O dashboard não está instalado</string>
   <string name="insignia_dashboard_again">Instalar novamente</string>
-  <string name="insignia_register">O Insignia conhece cada console pelo número de série (o hakuX deu um próprio a este). O Assistente de Configuração do Insignia o registra, uma vez só.</string>
+  <string name="insignia_register">O Insignia conhece cada console pelo número de série (o RespawnX deu um próprio a este). O Assistente de Configuração do Insignia o registra, uma vez só.</string>
   <string name="insignia_register_get">1. O Assistente de Configuração</string>
   <string name="insignia_register_have">O Assistente de Configuração está aqui</string>
   <string name="insignia_register_need">Baixe-o na página de lançamentos do Insignia ou escolha a ISO que você já tem</string>
@@ -116,7 +116,7 @@
   <string name="settings_gpu_driver_custom">Driver personalizado</string>
   <string name="settings_gpu_driver_active_version">%1$s (%2$s)</string>
   <string name="settings_gpu_driver_not_supported">Driver do sistema. Outros drivers só podem ser carregados em celulares com GPU Adreno ou Mali.</string>
-  <string name="gpu_driver_desc">O driver Vulkan com o qual o hakuX desenha os gráficos do Xbox. Um driver Turnip (o driver da Mesa para GPUs Adreno) pode ser mais preciso e mais rápido do que o que veio com o celular. A mudança vale a partir da próxima vez que o jogo iniciar.</string>
+  <string name="gpu_driver_desc">O driver Vulkan com o qual o RespawnX desenha os gráficos do Xbox. Um driver Turnip (o driver da Mesa para GPUs Adreno) pode ser mais preciso e mais rápido do que o que veio com o celular. A mudança vale a partir da próxima vez que o jogo iniciar.</string>
   <string name="gpu_driver_section">Drivers</string>
   <string name="gpu_driver_system_choice">Driver do sistema</string>
   <string name="gpu_driver_system_desc">O driver que veio com o celular</string>
@@ -127,7 +127,7 @@
   <string name="gpu_driver_add_desc">Um pacote de driver: um ZIP com um meta.json, como um lançamento do Turnip. Um pacote com o mesmo nome de arquivo é substituído.</string>
   <string name="gpu_driver_delete">Excluir driver</string>
   <string name="gpu_driver_delete_text">%1$s será excluído do celular.</string>
-  <string name="gpu_driver_delete_text_in_use">%1$s será excluído do celular, e o hakuX volta a usar o driver do sistema.</string>
+  <string name="gpu_driver_delete_text_in_use">%1$s será excluído do celular, e o RespawnX volta a usar o driver do sistema.</string>
   <string name="gpu_driver_selected">%1$s selecionado. Vale a partir da próxima vez que o jogo iniciar.</string>
   <string name="gpu_driver_system_selected">Driver do sistema selecionado. Vale a partir da próxima vez que o jogo iniciar.</string>
   <string name="gpu_driver_added">%1$s adicionado e selecionado. Vale a partir da próxima vez que o jogo iniciar.</string>
@@ -139,19 +139,19 @@
   <string name="gpu_driver_err_api">Esse driver precisa do nível de API do Android %1$d. Este celular tem %2$d.</string>
   <string name="gpu_driver_err_unpack">Não foi possível descompactar %1$s. O driver em uso continua.</string>
   <string name="turnip_note_title">Recomenda-se um driver Turnip</string>
-  <string name="turnip_note_text">O driver de gráficos deste celular é mais antigo que o Vulkan 1.3, então o hakuX roda os jogos pelo caminho de compatibilidade, que pode ser mais lento. Um driver Turnip (o driver da Mesa para GPUs Adreno 6xx e mais novas) é o que o hakuX foi feito para usar. Você pode adicionar um em Configurações → Driver da GPU.\n\nEsta nota não será mostrada novamente.</string>
+  <string name="turnip_note_text">O driver de gráficos deste celular é mais antigo que o Vulkan 1.3, então o RespawnX roda os jogos pelo caminho de compatibilidade, que pode ser mais lento. Um driver Turnip (o driver da Mesa para GPUs Adreno 6xx e mais novas) é o que o RespawnX foi feito para usar. Você pode adicionar um em Configurações → Driver da GPU.\n\nEsta nota não será mostrada novamente.</string>
   <string name="turnip_note_open">Driver da GPU</string>
   <string name="turnip_note_later">Agora não</string>
   <string name="native_fatal_title">Este jogo não roda com este driver da GPU</string>
-  <string name="native_fatal_gpu">O driver de gráficos %1$s, do qual a GPU do Xbox do hakuX precisa.\n\nEscolha um driver Turnip em Configurações → Driver da GPU e inicie o jogo novamente.</string>
-  <string name="native_fatal_gpu_system">O driver de gráficos %1$s, do qual a GPU do Xbox do hakuX precisa.\n\nUma atualização do sistema pode trazer um driver mais novo.</string>
+  <string name="native_fatal_gpu">O driver de gráficos %1$s, do qual a GPU do Xbox do RespawnX precisa.\n\nEscolha um driver Turnip em Configurações → Driver da GPU e inicie o jogo novamente.</string>
+  <string name="native_fatal_gpu_system">O driver de gráficos %1$s, do qual a GPU do Xbox do RespawnX precisa.\n\nUma atualização do sistema pode trazer um driver mais novo.</string>
   <string name="native_gpu_lost_title">O driver da GPU parou</string>
   <string name="native_gpu_lost">O driver de gráficos %1$s, então o jogo não pode continuar.\n\nInicie o jogo novamente. Se continuar acontecendo, tente outro driver da GPU em Configurações → Driver da GPU.</string>
   <string name="native_gpu_lost_system">O driver de gráficos %1$s, então o jogo não pode continuar.\n\nInicie o jogo novamente.</string>
   <string name="native_boot_failed_title">Este jogo não pode iniciar</string>
   <string name="native_boot_failed">%1$s\n\nConfigurações → Exportar registros salva os detalhes, para relatar o problema.</string>
   <string name="native_incompatible_title">Este jogo ainda não é compatível</string>
-  <string name="native_incompatible">O hakuX ainda não oferece suporte a este jogo, então ele não pode rodar.</string>
+  <string name="native_incompatible">O RespawnX ainda não oferece suporte a este jogo, então ele não pode rodar.</string>
 
   <string name="settings_show_fps">Mostrar contador de FPS</string>
 
@@ -231,7 +231,7 @@
   <string name="settings_upscale_desc">Para uma imagem menor que a tela.</string>
   <string name="settings_upscale_bilinear">Bilinear</string>
   <string name="settings_upscale_sgsr">Snapdragon GSR (bordas mais nítidas)</string>\n  <string name="settings_upscale_fsr">AMD FidelityFX Super Resolution 1.0</string>
-  <string name="settings_upscale_nve">HakuX NVE (experimental · detalhes com detecção de bordas)</string>
+  <string name="settings_upscale_nve">RespawnX NVE (experimental · detalhes com detecção de bordas)</string>
   <string name="settings_section_console">Console</string>
   <string name="settings_language">Idioma</string>
   <string name="settings_language_desc">Os jogos mostram texto e fala nele quando o têm; os outros mantêm o deles. Alguns jogos fecham ao iniciar se o disco não tiver o idioma escolhido — nesses, escolha outro idioma nas opções do jogo. Vale a partir da próxima vez que o jogo iniciar.</string>
@@ -240,21 +240,22 @@
   <string name="settings_console_timing_desc">As leituras do disco e do disco rígido levam tempo, um quarto do tempo do console no mais rápido, para que as outras threads do jogo rodem enquanto ele carrega, como os jogos esperam (desligado, alguns podem travar: Morrowind ao sair de um prédio). Os carregamentos ficam mais lentos.</string>
   <string name="settings_section_updates">Atualizações</string>
   <string name="settings_update_check">Verificar atualizações</string>
-  <string name="settings_update_check_desc">hakuX %1$s. Procura uma versão mais nova no GitHub, como o app também faz toda vez que inicia.</string>
+  <string name="settings_update_check_desc">RespawnX %1$s. Procura uma versão mais nova no GitHub, como o app também faz toda vez que inicia.</string>
   <string name="settings_update_checking">Verificando…</string>
-  <string name="update_title">hakuX %1$s está disponível</string>
-  <string name="update_installed">Esta é a versão hakuX %1$s.</string>
+  <string name="update_title">RespawnX %1$s está disponível</string>
+  <string name="update_startup_title">Nova atualização disponível. Deseja instalar?</string>
+  <string name="update_installed">Esta é a versão RespawnX %1$s.</string>
   <string name="update_no_notes">Sem notas de lançamento.</string>
-  <string name="update_download">Baixar e instalar</string>
-  <string name="update_later">Depois</string>
+  <string name="update_download">Instalar agora</string>
+  <string name="update_later">Atualizar depois</string>
   <string name="update_retry">Tentar novamente</string>
   <string name="update_downloading">Baixando…</string>
   <string name="update_downloading_percent">Baixando… %1$d%%</string>
   <string name="update_download_failed">Não foi possível baixar a atualização: %1$s</string>
   <string name="update_install_failed">Não foi possível instalar a atualização: %1$s</string>
-  <string name="update_toast">hakuX %1$s está disponível</string>
+  <string name="update_toast">RespawnX %1$s está disponível</string>
   <string name="update_available_icon">Atualização disponível</string>
-  <string name="update_none">hakuX %1$s é a versão mais recente.</string>
+  <string name="update_none">RespawnX %1$s é a versão mais recente.</string>
   <string name="update_check_failed">Não foi possível verificar atualizações: %1$s</string>
   <string name="settings_clock">Relógio</string>
   <string name="settings_clock_desc">Os jogos datam os saves por ele, e alguns têm eventos em dias determinados. Vale a partir da próxima vez que o jogo iniciar; um savestate continua a partir do horário em que foi feito.</string>
@@ -354,8 +355,8 @@
   <string name="mods_section_cheats">Cheats</string>
   <string name="mods_cheats_desc">Os cheats também podem ser ligados e desligados no menu dentro do jogo.</string>
   <string name="overlay_menu_cheats">Cheats</string>
-  <string name="migrate_title">O hakuX tem um novo núcleo</string>
-  <string name="migrate_subtitle">Os jogos agora rodam no núcleo próprio do hakuX em vez do núcleo do xemu. O que a versão anterior guardava vem junto.</string>
+  <string name="migrate_title">O RespawnX tem um novo núcleo</string>
+  <string name="migrate_subtitle">Os jogos agora rodam no núcleo próprio do RespawnX em vez do núcleo do xemu. O que a versão anterior guardava vem junto.</string>
   <string name="migrate_hdd_title">Disco rígido do Xbox</string>
   <plurals name="migrate_hdd_saves">
     <item quantity="one">O disco da versão anterior (%3$s) tem %1$d save de jogo, de %2$d jogos.</item>
@@ -400,21 +401,21 @@
   <string name="hdd_space_states">Savestates</string>
   <string name="hdd_backup">Backup</string>
   <string name="hdd_backup_make">Fazer backup de tudo</string>
-  <string name="hdd_backup_make_desc">Um só zip com todos os dados deste console: saves de jogo, dados de jogo, arquivos do sistema e configurações, e os savestates. Para guardar ou restaurar em outro hakuX.</string>
+  <string name="hdd_backup_make_desc">Um só zip com todos os dados deste console: saves de jogo, dados de jogo, arquivos do sistema e configurações, e os savestates. Para guardar ou restaurar em outro RespawnX.</string>
   <string name="hdd_backup_states">Savestates (%1$s)</string>
   <string name="hdd_backup_caches">Unidades de cache (%1$s)</string>
   <string name="hdd_backup_caches_desc">Os jogos as preenchem novamente quando precisam.</string>
   <string name="hdd_backup_go">Fazer backup</string>
-  <string name="hdd_backup_file">Backup do hakuX %1$s</string>
+  <string name="hdd_backup_file">Backup do RespawnX %1$s</string>
   <string name="hdd_restore">Restaurar um backup</string>
-  <string name="hdd_restore_desc">Repõe tudo o que um backup do hakuX contém, no lugar do que está neste console agora.</string>
+  <string name="hdd_restore_desc">Repõe tudo o que um backup do RespawnX contém, no lugar do que está neste console agora.</string>
   <string name="hdd_restore_title">Restaurar este backup?</string>
   <string name="hdd_restore_confirm">Tudo no disco deste console é substituído pelo backup feito em %1$s.</string>
   <string name="hdd_restore_states">Os savestates dele substituem os daqui.</string>
   <string name="hdd_restore_no_states">Ele não tem savestates: os daqui ficam.</string>
   <string name="hdd_restore_caches">Ele não tem unidades de cache: as daqui ficam.</string>
   <string name="hdd_restore_go">Restaurar</string>
-  <string name="hdd_backup_not">Este arquivo não é um backup do hakuX.</string>
+  <string name="hdd_backup_not">Este arquivo não é um backup do RespawnX.</string>
   <string name="hdd_backing_up">Fazendo backup</string>
   <string name="hdd_backup_done">Backup feito</string>
   <string name="hdd_backup_failed">Não foi possível fazer o backup</string>
@@ -490,7 +491,7 @@
   <string name="hdd_states_delete">Excluir estes savestates?</string>
   <string name="hdd_states_delete_desc">Todos os savestates de %1$s serão excluídos.</string>
   <string name="hdd_xbox">De um Xbox ou do xemu</string>
-  <string name="hdd_xbox_desc">Os saves de um console ou do xemu são assinados com as chaves daquele console. O hakuX os assina novamente para si mesmo com as chaves lidas dos seus próprios dumps, que ficam neste app: a ROM de boot MCPX e a BIOS, e a EEPROM daquele console (o eeprom.bin do xemu).</string>
+  <string name="hdd_xbox_desc">Os saves de um console ou do xemu são assinados com as chaves daquele console. O RespawnX os assina novamente para si mesmo com as chaves lidas dos seus próprios dumps, que ficam neste app: a ROM de boot MCPX e a BIOS, e a EEPROM daquele console (o eeprom.bin do xemu).</string>
   <string name="hdd_console_mcpx">MCPX 1.0 boot ROM</string>
   <string name="hdd_console_bios">BIOS</string>
   <string name="hdd_console_eeprom">EEPROM</string>
@@ -504,18 +505,18 @@
   <string name="hdd_import_needs">Precisa dos três arquivos do console acima.</string>
   <string name="hdd_resigning">Assinando os saves novamente</string>
   <plurals name="hdd_resigned">
-    <item quantity="one">%1$d arquivo assinado novamente para o hakuX.</item>
-    <item quantity="other">%1$d arquivos assinados novamente para o hakuX.</item>
+    <item quantity="one">%1$d arquivo assinado novamente para o RespawnX.</item>
+    <item quantity="other">%1$d arquivos assinados novamente para o RespawnX.</item>
   </plurals>
   <plurals name="hdd_resign_unsigned">
-    <item quantity="one">%1$d arquivo não tem assinatura que o hakuX saiba onde encontrar: ele é mantido como está.</item>
-    <item quantity="other">%1$d arquivos não têm assinatura que o hakuX saiba onde encontrar: eles são mantidos como estão.</item>
+    <item quantity="one">%1$d arquivo não tem assinatura que o RespawnX saiba onde encontrar: ele é mantido como está.</item>
+    <item quantity="other">%1$d arquivos não têm assinatura que o RespawnX saiba onde encontrar: eles são mantidos como estão.</item>
   </plurals>
   <string name="hdd_resign_nokey">Não foram assinados novamente, pois os jogos deles não estão na biblioteca: %1$s.</string>
-  <string name="hdd_saves_import_foreign">Eles vêm de um console ou do xemu: são assinados novamente para o hakuX.</string>
+  <string name="hdd_saves_import_foreign">Eles vêm de um console ou do xemu: são assinados novamente para o RespawnX.</string>
   <string name="hdd_saves_import_foreign_nokeys">Eles vêm de um console ou do xemu. Sem os arquivos do console (De um Xbox ou do xemu), eles entram como estão, e os jogos que verificam assinaturas os relatam como danificados.</string>
   <string name="hdd_import">Importar uma imagem de disco</string>
-  <string name="hdd_import_desc">Do xemu (qcow2) ou um dump bruto. Ela substitui os saves, os dados de jogo, os caches e os arquivos do sistema deste console; os saves dela são assinados novamente para o hakuX.</string>
+  <string name="hdd_import_desc">Do xemu (qcow2) ou um dump bruto. Ela substitui os saves, os dados de jogo, os caches e os arquivos do sistema deste console; os saves dela são assinados novamente para o RespawnX.</string>
   <string name="hdd_dashboard">Dashboard</string>
   <string name="hdd_dashboard_install">Instalar o dashboard</string>
   <string name="hdd_dashboard_desc">Os arquivos do dashboard do Xbox (5960) de um zip, para a unidade C:. As contas do Xbox Live, as do Insignia, são criadas nele: o botão Dashboard da biblioteca o inicia.</string>

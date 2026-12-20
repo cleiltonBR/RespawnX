@@ -1,7 +1,6 @@
 package com.rfandango.haku_x.ui
 
 import android.net.Uri
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -89,6 +88,7 @@ import com.rfandango.haku_x.ui.store.StoreScreen
 import com.rfandango.haku_x.ui.mods.ModsScreen
 import com.rfandango.haku_x.ui.settings.GameSettingsScreen
 import com.rfandango.haku_x.ui.settings.SettingsScreen
+import com.rfandango.haku_x.ui.update.UpdateDialog
 import com.rfandango.haku_x.ui.setup.MigrateScreen
 import com.rfandango.haku_x.ui.setup.SetupScreen
 import kotlinx.coroutines.Dispatchers
@@ -149,14 +149,14 @@ fun HakuXApp(
   openInsignia: Boolean = false,
 ) {
   val nav = rememberNavController()
-  // A newer release on GitHub, looked for once as the app's screens start: told in a toast, the
-  // library's update button then shows it (Updates).
+  // A newer release on GitHub, looked for once as the app's screens start: offered in the
+  // "Nova atualização disponível. Deseja instalar?" pop-up (Instalar agora / Atualizar
+  // depois); the library's update button keeps showing it too (Updates).
   val context = LocalContext.current
   val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+  var startupUpdate by remember { mutableStateOf<Updates.Release?>(null) }
   LaunchedEffect(Unit) {
-    Updates.checkAtStart(context)?.let {
-      Toast.makeText(context, context.getString(R.string.update_toast, it.version), Toast.LENGTH_LONG).show()
-    }
+    startupUpdate = Updates.checkAtStart(context)
   }
   val start = when {
     needsMigration -> Routes.MIGRATE
@@ -382,16 +382,19 @@ fun HakuXApp(
             XboxSphere(size = 40.dp)
             Spacer(Modifier.width(12.dp))
             Column {
-              Text("RespawnX FSR", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+              Text("RespawnX", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
               Text("Emulador de Xbox Clássico", style = MaterialTheme.typography.bodySmall, color = Color(0xFF9AA5B1))
             }
           }
-          Text("Build 420 SGSR2 · versão ${BuildConfig.VERSION_NAME}")
+          Text("Versão ${BuildConfig.VERSION_NAME}")
           Text("Reviva os clássicos. Com qualidade ainda maior.", color = HakuXGreen, fontWeight = FontWeight.Medium)
         }
       },
       confirmButton = { TextButton(onClick = { aboutDialog = false }) { Text("OK") } },
     )
+  }
+  startupUpdate?.let { release ->
+    UpdateDialog(release, startupPrompt = true, onDismiss = { startupUpdate = null })
   }
 }
 
@@ -502,7 +505,7 @@ private fun BluishSidebar(
     }
     Spacer(Modifier.weight(1f))
     Text(
-      "RespawnX FSR · Build 420 SGSR2",
+      "RespawnX",
       fontSize = 10.sp,
       color = Color(0xFF7C8AA0),
       textAlign = TextAlign.Center,

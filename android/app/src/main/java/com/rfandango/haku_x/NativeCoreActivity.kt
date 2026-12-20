@@ -1007,7 +1007,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   }
 
 
-  /** HakuX FSR-styled, scrollable panel used by every in-game menu. */
+  /** RespawnX-styled, scrollable panel used by every in-game menu. */
   private fun showSeriesXMenu(
     title: String,
     entries: List<Pair<String, String>>,
@@ -1025,7 +1025,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       setBackgroundColor(Color.rgb(15, 18, 16))
     }
     val heading = TextView(this).apply {
-      text = if (title.contains("MENU RÁPIDO", ignoreCase = true)) "HAKUX FSR" else title.uppercase(java.util.Locale.getDefault())
+      text = title.uppercase(java.util.Locale.getDefault())
       setTextColor(Color.WHITE)
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
       typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -2268,22 +2268,37 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     root.addView(View(this), LinearLayout.LayoutParams(dp(12), ViewGroup.LayoutParams.MATCH_PARENT))
     root.addView(rightPanel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.58f))
 
-    // Left panel header: the X sphere + "RespawnX FSR • Menu rápido".
+    // Left panel header: the new metallic sphere (the home banner's
+    // dashboard_sphere asset) + the RespawnX metallic wordmark (same art as
+    // the settings top) over "Menu rápido".
     val leftHeader = LinearLayout(this).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
     }
-    leftHeader.addView(XboxSphereView(this).apply {
-      layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { rightMargin = dp(10) }
+    leftHeader.addView(ImageView(this).apply {
+      setImageResource(R.drawable.dashboard_sphere)
+      contentDescription = "RespawnX"
+      scaleType = ImageView.ScaleType.FIT_CENTER
+      layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { rightMargin = dp(10) }
     })
-    leftHeader.addView(TextView(this).apply {
-      text = "RespawnX FSR • Menu rápido"
-      setTextColor(Color.WHITE)
-      textSize = 16f
-      typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-      maxLines = 1
-      ellipsize = android.text.TextUtils.TruncateAt.END
+    leftHeader.addView(LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
       layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+      addView(ImageView(this@NativeCoreActivity).apply {
+        setImageResource(R.drawable.respawnx_wordmark)
+        contentDescription = "RespawnX"
+        scaleType = ImageView.ScaleType.FIT_START
+        adjustViewBounds = true
+        layoutParams = LinearLayout.LayoutParams(dp(150), dp(29))
+      })
+      addView(TextView(this@NativeCoreActivity).apply {
+        text = "Menu rápido"
+        setTextColor(Color.rgb(183, 255, 176))
+        textSize = 15f
+        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+      })
     })
     leftPanel.addView(leftHeader)
     // Blue glow line under the header (the reference menu's blue edge).

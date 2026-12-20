@@ -26,14 +26,16 @@ import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * hakuX's releases on GitHub (rfandango/hakuX): the latest one, when it is newer than this app, with
+ * RespawnX's releases on GitHub (cleiltonBR/hakuX): the latest one, when it is newer than this app, with
  * its notes and its APK. A check runs once as the app's screens start, and on demand in the settings;
  * the APK is downloaded into the cache, checked to be this app signed as this app, and handed to the
  * system installer, which asks the user (UpdateInstallReceiver).
  */
 object Updates {
   private const val TAG = "RespawnX-update"
-  private const val REPO = "rfandango/hakuX"
+  private const val REPO = "cleiltonBR/hakuX"
+  /** The RespawnX-FSR1-LosslessScaling releases page (the settings card opens it). */
+  const val RELEASES_URL = "https://github.com/cleiltonBR/hakuX/releases"
   /** The release builds' application id (a debug build's has ".debug"): what the APK must be. */
   private const val RELEASE_PACKAGE = "com.rfandango.haku_x"
   private const val TIMEOUT_MS = 15_000
@@ -162,7 +164,7 @@ object Updates {
       apk
     }
 
-  /** The APK is hakuX, and (a release build) signed with this app's key. */
+  /** The APK is RespawnX (its release application id), and (a release build) signed with this app's key. */
   private fun verify(context: Context, apk: File) {
     val pm = context.packageManager
     val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else 0
