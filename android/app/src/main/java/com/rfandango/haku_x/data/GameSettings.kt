@@ -281,6 +281,9 @@ class GameProfileSettings(private val app: AppPrefs, private val game: GameOverr
   var showFps: Boolean
     get() = run.showFps
     set(v) = write(GameSetting.SHOW_FPS, v) { app.showFps = v }
+  var aspectRatio: String
+    get() = run.aspectRatio
+    set(v) = write(GameSetting.ASPECT, v) { app.aspectRatio = v }
 }
 
 /**

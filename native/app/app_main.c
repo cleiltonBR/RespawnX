@@ -284,6 +284,14 @@ EXPORT JNIEXPORT void JNICALL Java_com_rfandango_haku_1x_NativeCoreActivity_nati
     nc_present_set_upscale(mode);
 }
 
+/* Aspect from the quick menu: 0 auto, 1 4:3, 2 16:9, 3 stretch. The
+ * presenter reads it every frame, so it applies live. */
+EXPORT JNIEXPORT void JNICALL Java_com_rfandango_haku_1x_NativeCoreActivity_nativeSetAspect(JNIEnv *env, jclass cls, jint mode)
+{
+    if (mode < NC_ASPECT_AUTO || mode > NC_ASPECT_STRETCH) return;
+    nc_present_set_aspect(mode);
+}
+
 EXPORT JNIEXPORT void JNICALL Java_com_rfandango_haku_1x_NativeCoreActivity_nativeSetCas(JNIEnv *env, jclass cls, jboolean enabled, jfloat sharpness)
 {
     nc_present_set_cas(enabled != JNI_FALSE);

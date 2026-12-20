@@ -2213,7 +2213,10 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
 
     val modes = listOf(UPSCALE_BILINEAR, UPSCALE_SGSR, UPSCALE_FSR)
     val modeNames = listOf("Bilinear", "SGSR1", "FidelityFX FSR 1.0")
+    val aspects = listOf("auto", "4:3", "16:9", "stretch")
+    val aspectNames = listOf("Automática", "4:3", "16:9", "Esticar para a tela")
     fun refreshGraphics() {
+      nativeSetAspect(aspects.indexOf(prefs.aspectRatio).coerceAtLeast(0))
       nativeSetUpscale(modes.indexOf(prefs.upscaleFilter).coerceAtLeast(0))
       nativeSetCas(prefs.cas, prefs.casSharpness)
       nativeSetNis(prefs.nis, prefs.nisSharpness)
@@ -2478,6 +2481,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         upscaleRow.valueView.text = modeNames[next]
       }
       addQuickRow(container, upscaleRow.view)
+      lateinit var aspectRow: CycleRow
+      aspectRow = quickCycle(
+        "Proporção de tela",
+        aspectNames[aspects.indexOf(prefs.aspectRatio).coerceAtLeast(0)],
+      ) {
+        val next = (aspects.indexOf(prefs.aspectRatio).coerceAtLeast(0) + 1) % aspects.size
+        prefs.aspectRatio = aspects[next]
+        refreshGraphics()
+        aspectRow.valueView.text = aspectNames[next]
+      }
+      addQuickRow(container, aspectRow.view)
       lateinit var nisRow: SliderRow
       addQuickRow(container, quickSwitch(
         "NIS",
@@ -3205,6 +3219,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     resetButton.setOnClickListener {
       prefs.renderScaleHalfSteps = DEFAULT_SCALE * 2
       prefs.upscaleFilter = UPSCALE_BILINEAR
+      prefs.aspectRatio = ASPECT_AUTO
       prefs.nis = false
       prefs.nisSharpness = 0.5f
       prefs.cas = true
@@ -3766,6 +3781,10 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     /** Change the running presenter's upscaling filter: 0 bilinear, 1 SGSR, 2 FSR. */
     @JvmStatic
     external fun nativeSetUpscale(mode: Int)
+
+    /** Change the picture's aspect while the game runs: 0 auto, 1 4:3, 2 16:9, 3 stretch. */
+    @JvmStatic
+    external fun nativeSetAspect(mode: Int)
 
     /** Change FSR's RCAS enablement and strength while the game runs. */
     @JvmStatic
