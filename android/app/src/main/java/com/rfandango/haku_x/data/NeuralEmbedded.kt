@@ -2,6 +2,7 @@ package com.rfandango.haku_x.data
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtLoggingLevel
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
@@ -312,7 +313,9 @@ object NeuralSessionLoader {
       // Verbose ORT log on the QNN attempt: the EP logs whether the
       // backend failed to start or which nodes it refused. The short
       // PT-BR status never carries this; it lives in the log only.
-      runCatching { options.setSessionLogSeverityLevel(0) }
+      runCatching {
+        options.setSessionLogLevel(OrtLoggingLevel.ORT_LOGGING_LEVEL_VERBOSE)
+      }
       options.addConfigEntry("session.disable_cpu_ep_fallback", "1")
       if (profiling) {
         runCatching { options.enableProfiling(File(cacheDir, "neural-profile").absolutePath) }
