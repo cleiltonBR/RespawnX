@@ -1,0 +1,23 @@
+Renderização neural (experimental) — avisos e créditos
+
+O HakuX não inclui, baixa nem redistribui modelo neural algum. O arquivo
+de modelo é fornecido pelo próprio usuário, importado no app e guardado
+nos dados privados, para uso pessoal. Pesos/DLL proprietários de terceiros
+continuam sob os termos dos seus donos; nenhum direito sobre eles é
+concedido por este app.
+
+Componentes usados por este protótipo:
+- ONNX Runtime (Microsoft) — licença MIT.
+  https://github.com/microsoft/onnxruntime
+- Qualcomm AI Runtime / QNN (bibliotecas Hexagon HTP incorporadas ao app) —
+  software proprietário da Qualcomm, sob os termos da licença Qualcomm AI
+  Stack aplicável; redistribuição somente incorporada à aplicação, com
+  estes avisos.
+- HexEn (Wildbiftek) — código e documentação MIT. Referência do layout de
+  entrada/saída da rede neural e dos custos medidos em Hexagon.
+  https://github.com/Wildbiftek/HexEn
+- OpenDLSS-NR (maanHimself) — código e documentação MIT. Referência da
+  arquitetura da rede, das lanes de entrada e da composição do resíduo.
+  https://github.com/maanHimself/OpenDLSS-NR
+
+Nenhum código, peso ou DLL da NVIDIA é incluído ou extraído por este app.

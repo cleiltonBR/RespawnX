@@ -61,6 +61,7 @@ import com.rfandango.haku_x.data.ModCatalog
 import com.rfandango.haku_x.data.ModChoices
 import com.rfandango.haku_x.data.ModRun
 import com.rfandango.haku_x.data.Network
+import com.rfandango.haku_x.data.NeuralOverlay
 import com.rfandango.haku_x.data.PastaJogoException
 import com.rfandango.haku_x.data.PlayerSlot
 import com.rfandango.haku_x.data.RunSettings
@@ -90,6 +91,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   private var nisView: TextView? = null
   private var lsfgView: TextView? = null
   private var texView: TextView? = null
+  /* Neural rendering prototype overlay; null while the option is off. */
+  private var neuralOverlay: NeuralOverlay? = null
   /* the settings' overlays, read as the game comes back (onResume) */
   private var fpsOn = false
   private var ramOn = false
@@ -745,6 +748,32 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       fpsHandler.removeCallbacks(rumbleRunnable)
       fpsHandler.postDelayed(rumbleRunnable, RUMBLE_INTERVAL_MS)
     }
+    startNeuralOverlay()
+  }
+
+  /**
+   * Neural rendering (experimental): starts the async overlay only when the
+   * option is on for this game. Off means nothing is created, captured or
+   * loaded — the current picture path is untouched.
+   */
+  private fun startNeuralOverlay() {
+    if (neuralOverlay != null) return
+    val prefs = AppPrefs(this)
+    val settings = RunSettings(prefs, gameOverrides())
+    if (!settings.neuralEnabled) return
+    neuralOverlay = NeuralOverlay(
+      activity = this,
+      surface = { mSurface },
+      layout = { mLayout },
+      intensityPercent = settings.neuralIntensityPercent,
+      gridWidth = settings.neuralGridWidth,
+      performanceMode = prefs.neuralPerformanceMode,
+    ).also { it.start() }
+  }
+
+  private fun stopNeuralOverlay() {
+    neuralOverlay?.stop()
+    neuralOverlay = null
   }
 
   /**
@@ -771,6 +800,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   }
 
   override fun onPause() {
+    stopNeuralOverlay()
     fpsHandler.removeCallbacks(fpsRunnable)
     fpsHandler.removeCallbacks(fatalRunnable)
     fpsHandler.removeCallbacks(rumbleRunnable)
@@ -781,6 +811,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   }
 
   override fun onDestroy() {
+    stopNeuralOverlay()
     fpsHandler.removeCallbacks(fpsRunnable)
     fpsHandler.removeCallbacks(fatalRunnable)
     fpsHandler.removeCallbacks(rumbleRunnable)

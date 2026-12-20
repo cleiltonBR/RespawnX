@@ -223,6 +223,9 @@
   <string name="settings_postfx_saturation_value">%1$.1f</string>
   <string name="settings_postfx_vignette">Vinheta</string>
   <string name="settings_postfx_vignette_value">%1$.1f</string>
+  <string name="settings_neural">Renderização neural (experimental)</string>
+  <string name="settings_neural_intensity">Intensidade da renderização neural</string>
+  <string name="settings_neural_grid">Resolução interna neural</string>
   <string name="settings_texture_dump">Dump de texturas</string>
   <string name="settings_custom_textures">Texturas PNG personalizadas</string>
   <string name="settings_fxaa">Antisserrilhamento FXAA</string>

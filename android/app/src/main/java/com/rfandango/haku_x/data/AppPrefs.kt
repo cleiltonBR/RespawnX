@@ -311,6 +311,41 @@ class AppPrefs(context: Context) {
     get() = sp.getString(KEY_LSFG_DLL_PATH, "") ?: ""
     set(value) = sp.edit { if (value.isBlank()) remove(KEY_LSFG_DLL_PATH) else putString(KEY_LSFG_DLL_PATH, value) }
 
+  /** Neural rendering (experimental): off by default, needs an imported model. */
+  var neuralEnabled: Boolean
+    get() = sp.getBoolean(KEY_NEURAL_ENABLED, false)
+    set(value) = sp.edit { putBoolean(KEY_NEURAL_ENABLED, value) }
+
+  /** Blend of the neural result over the game picture, 0-100 percent. */
+  var neuralIntensityPercent: Int
+    get() = sp.getInt(KEY_NEURAL_INTENSITY, 70).coerceIn(0, 100)
+    set(value) = sp.edit { putInt(KEY_NEURAL_INTENSITY, value.coerceIn(0, 100)) }
+
+  /** Neural grid width: 320, 384, 512 or 640 (height follows the picture). */
+  var neuralGridWidth: Int
+    get() = sp.getInt(KEY_NEURAL_GRID, 384).takeIf { it in NEURAL_GRIDS } ?: 384
+    set(value) = sp.edit { putInt(KEY_NEURAL_GRID, value.takeIf { it in NEURAL_GRIDS } ?: 384) }
+
+  /** true: correct at half rate (performance); false: every capture (quality). */
+  var neuralPerformanceMode: Boolean
+    get() = sp.getBoolean(KEY_NEURAL_PERFORMANCE, true)
+    set(value) = sp.edit { putBoolean(KEY_NEURAL_PERFORMANCE, value) }
+
+  /** The neural model file the user imported (private storage copy). */
+  var neuralModelPath: String
+    get() = sp.getString(KEY_NEURAL_MODEL_PATH, "") ?: ""
+    set(value) = sp.edit { if (value.isBlank()) remove(KEY_NEURAL_MODEL_PATH) else putString(KEY_NEURAL_MODEL_PATH, value) }
+
+  /** Display name/size/contract of the imported model, for the settings line. */
+  var neuralModelInfo: String
+    get() = sp.getString(KEY_NEURAL_MODEL_INFO, "") ?: ""
+    set(value) = sp.edit { if (value.isBlank()) remove(KEY_NEURAL_MODEL_INFO) else putString(KEY_NEURAL_MODEL_INFO, value) }
+
+  /** Last measured neural state (backend, ms, fps, fallback), PT-BR, for settings. */
+  var neuralStatus: String
+    get() = sp.getString(KEY_NEURAL_STATUS, "") ?: ""
+    set(value) = sp.edit { if (value.isBlank()) remove(KEY_NEURAL_STATUS) else putString(KEY_NEURAL_STATUS, value) }
+
   // The console's video settings, as its dashboard keeps them (EEPROM video
   // flags and the AV cable): games choose their display modes from these.
 
@@ -488,6 +523,14 @@ class AppPrefs(context: Context) {
     private const val KEY_LSFG_MULTIPLIER = "lsfg_multiplier"
     private const val KEY_LSFG_PERFORMANCE = "lsfg_performance"
     private const val KEY_LSFG_FLOW_SCALE = "lsfg_flow_scale"
+    private const val KEY_NEURAL_ENABLED = "neural_enabled"
+    private const val KEY_NEURAL_INTENSITY = "neural_intensity"
+    private const val KEY_NEURAL_GRID = "neural_grid_width"
+    private const val KEY_NEURAL_PERFORMANCE = "neural_performance"
+    private const val KEY_NEURAL_MODEL_PATH = "neural_model_path"
+    private const val KEY_NEURAL_MODEL_INFO = "neural_model_info"
+    private const val KEY_NEURAL_STATUS = "neural_status"
+    val NEURAL_GRIDS = setOf(320, 384, 512, 640)
     private const val KEY_CONSOLE_TIMING = "console_timing"
     private const val KEY_THEME = "app_theme"
     private const val KEY_TURNIP_NOTE = "turnip_note_shown"

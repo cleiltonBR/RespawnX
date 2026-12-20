@@ -59,6 +59,8 @@ import com.rfandango.haku_x.R
 import com.rfandango.haku_x.data.AppPrefs
 import com.rfandango.haku_x.data.Logs
 import com.rfandango.haku_x.data.LosslessDllStore
+import com.rfandango.haku_x.data.NeuralBenchmark
+import com.rfandango.haku_x.data.NeuralModelStore
 import com.rfandango.haku_x.data.PreviousVersion
 import com.rfandango.haku_x.data.Storage
 import com.rfandango.haku_x.HakuXTaskScope
@@ -134,6 +136,13 @@ fun SettingsScreen(
   var lsfgMultiplier by remember { mutableIntStateOf(prefs.lsfgMultiplier) }
   var lsfgPerformance by remember { mutableStateOf(prefs.lsfgPerformanceMode) }
   var lsfgFlowScale by remember { mutableIntStateOf(prefs.lsfgFlowScalePercent) }
+  var neuralEnabled by remember { mutableStateOf(prefs.neuralEnabled) }
+  var neuralIntensity by remember { mutableIntStateOf(prefs.neuralIntensityPercent) }
+  var neuralGrid by remember { mutableIntStateOf(prefs.neuralGridWidth) }
+  var neuralPerformance by remember { mutableStateOf(prefs.neuralPerformanceMode) }
+  var neuralModelInfo by remember { mutableStateOf(prefs.neuralModelInfo) }
+  var neuralStatus by remember { mutableStateOf(prefs.neuralStatus) }
+  var neuralBusy by remember { mutableStateOf(false) }
   var anisotropyEnabled by remember { mutableStateOf(prefs.anisotropyEnabled) }
   var anisotropyLevel by remember { mutableIntStateOf(prefs.anisotropyLevel) }
   var aspect by remember { mutableStateOf(prefs.aspectRatio) }
@@ -248,6 +257,32 @@ fun SettingsScreen(
         .onFailure { error ->
           Toast.makeText(context, error.message ?: "Falha ao importar Lossless.dll.", Toast.LENGTH_LONG).show()
         }
+    }
+  }
+  val pickNeuralModel = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+    if (uri != null && !neuralBusy) {
+      neuralBusy = true
+      neuralStatus = "Importando e validando o modelo… a primeira compilação na NPU pode levar minutos."
+      scope.launch {
+        val result = runCatching {
+          withContext(Dispatchers.IO) { NeuralModelStore.import(context, uri) }
+        }
+        neuralBusy = false
+        neuralModelInfo = prefs.neuralModelInfo
+        neuralStatus = prefs.neuralStatus
+        result.onSuccess { imported ->
+          Toast.makeText(
+            context,
+            if (imported.executable) "Modelo neural importado e validado."
+            else "Bundle importado. Importe o .onnx para executar neste protótipo.",
+            Toast.LENGTH_LONG,
+          ).show()
+        }.onFailure { error ->
+          neuralStatus = "Falha ao importar: ${error.message ?: error.javaClass.simpleName}"
+          prefs.neuralStatus = neuralStatus
+          Toast.makeText(context, neuralStatus, Toast.LENGTH_LONG).show()
+        }
+      }
     }
   }
   /* The folder the logs' ZIP goes to (data/Logs.kt). */
@@ -734,6 +769,109 @@ fun SettingsScreen(
         },
         modifier = Modifier.clickable { pickLsfgDll.launch(arrayOf("*/*")) },
       )
+      Section("RENDERIZAÇÃO NEURAL")
+      Hint(
+        "Protótipo de relighting neural estilo DLSS 5: uma rede recria luz e materiais sobre o quadro, " +
+          "rodando na NPU Hexagon (QNN) quando o modelo permite. O HakuX não traz modelo nenhum embutido: " +
+          "importe um arquivo .onnx seu, de uma instalação que você possua. Sem modelo, nada é simulado — " +
+          "a imagem fica normal. Se a inferência falhar ou ficar lenta demais, o jogo volta sozinho para a imagem normal.",
+      )
+      SwitchItem(
+        title = "Renderização neural (experimental)",
+        summary = when {
+          neuralModelInfo.isBlank() -> "Desligada por padrão · falta importar o modelo abaixo"
+          neuralEnabled -> "Ligada · vale a partir da próxima vez que o jogo iniciar"
+          else -> "Desligada · modelo pronto para usar"
+        },
+        checked = neuralEnabled,
+        onChange = { neuralEnabled = it; prefs.neuralEnabled = it },
+      )
+      GraphicsSlider(
+        title = "Intensidade",
+        valueLabel = "$neuralIntensity%",
+        value = neuralIntensity.toFloat(),
+        valueRange = 0f..100f,
+        steps = 19,
+        startLabel = "0%",
+        endLabel = "100%",
+        onValueChange = { neuralIntensity = it.toInt().coerceIn(0, 100); prefs.neuralIntensityPercent = neuralIntensity },
+        enabled = neuralEnabled,
+      )
+      val neuralGrids = listOf(320, 384, 512, 640)
+      GraphicsSlider(
+        title = "Resolução interna neural",
+        valueLabel = "${neuralGrid}px de largura",
+        value = neuralGrids.indexOf(neuralGrid).coerceAtLeast(0).toFloat(),
+        valueRange = 0f..3f,
+        steps = 2,
+        startLabel = "320px",
+        endLabel = "640px",
+        onValueChange = { neuralGrid = neuralGrids[it.toInt().coerceIn(0, 3)]; prefs.neuralGridWidth = neuralGrid },
+        enabled = neuralEnabled,
+      )
+      SwitchItem(
+        title = "Modo desempenho neural",
+        summary = if (neuralPerformance) "Ativado · correção em meia taxa, menor custo" else "Desativado · qualidade, corrige com mais frequência",
+        checked = neuralPerformance,
+        onChange = { neuralPerformance = it; prefs.neuralPerformanceMode = it },
+      )
+      ListItem(
+        headlineContent = { Text("Importar modelo neural (.onnx ou bundle .zip)") },
+        supportingContent = {
+          Text(
+            when {
+              neuralBusy -> "Trabalhando… a primeira compilação na NPU pode levar minutos"
+              neuralModelInfo.isNotBlank() -> neuralModelInfo
+              else -> "Nenhum modelo importado · toque para escolher o seu arquivo"
+            },
+          )
+        },
+        modifier = Modifier.clickable(enabled = !neuralBusy) { pickNeuralModel.launch(arrayOf("*/*")) },
+      )
+      ListItem(
+        headlineContent = { Text("Benchmark do modelo neural") },
+        supportingContent = {
+          Text(
+            when {
+              neuralBusy -> "Executando…"
+              neuralStatus.isNotBlank() -> neuralStatus
+              else -> "Mede ms/quadro e confirma se roda na NPU ou caiu para CPU"
+            },
+          )
+        },
+        modifier = Modifier.clickable(enabled = !neuralBusy && neuralModelInfo.isNotBlank()) {
+          val model = File(prefs.neuralModelPath)
+          if (!model.isFile || model.extension.equals("zip", true)) {
+            neuralStatus = "Benchmark precisa do modelo em .onnx importado; bundle .zip ainda não executa direto."
+            prefs.neuralStatus = neuralStatus
+          } else {
+            neuralBusy = true
+            neuralStatus = "Benchmark rodando… a primeira compilação na NPU pode levar minutos."
+            scope.launch {
+              val result = runCatching {
+                withContext(Dispatchers.IO) { NeuralBenchmark.run(context, model) }
+              }
+              neuralBusy = false
+              neuralStatus = result.fold(
+                onSuccess = { it.status },
+                onFailure = { "Benchmark falhou: ${it.message ?: it.javaClass.simpleName}" },
+              )
+              prefs.neuralStatus = neuralStatus
+            }
+          }
+        },
+      )
+      if (neuralModelInfo.isNotBlank()) {
+        ListItem(
+          headlineContent = { Text("Remover modelo neural") },
+          supportingContent = { Text("Apaga a cópia guardada nos dados privados do HakuX") },
+          modifier = Modifier.clickable(enabled = !neuralBusy) {
+            NeuralModelStore.remove(context)
+            neuralModelInfo = ""
+            neuralStatus = prefs.neuralStatus
+          },
+        )
+      }
       Section("OUTROS")
       SwitchItem(
         title = stringResource(R.string.settings_async_shaders),
