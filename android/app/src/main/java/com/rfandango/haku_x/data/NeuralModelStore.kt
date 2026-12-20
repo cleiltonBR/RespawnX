@@ -209,7 +209,7 @@ object NeuralModelStore {
       if (chars.length > 32) break
     }
     val version = chars.toString().trim()
-    return version.takeIf { it.matches(Regex("[0-9]+(\.[0-9]+){1,3}")) }
+    return version.takeIf { it.matches(Regex("[0-9]+(\\.[0-9]+){1,3}")) }
   }
 
   fun remove(context: Context) {
