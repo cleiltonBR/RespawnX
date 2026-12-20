@@ -2847,15 +2847,6 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       for (ei in 0 until effects.length()) {
         val effect = effects.optJSONObject(ei) ?: continue
         sb.append(effect.optString("file")).append(':')
-        val warning = effect.optString("warning", "")
-        if (warning.isNotEmpty()) {
-          addQuickRow(container, TextView(this).apply {
-            text = warning
-            setTextColor(Color.rgb(255, 150, 150))
-            textSize = 13f
-            setPadding(dp(4), dp(2), dp(4), dp(6))
-          })
-        }
         val techniques = effect.optJSONArray("techniques") ?: continue
         for (ti in 0 until techniques.length()) {
           val tech = techniques.optJSONObject(ti) ?: continue
@@ -2931,6 +2922,15 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
           typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
           setPadding(dp(4), dp(10), dp(4), dp(2))
         })
+        val warning = effect.optString("warning", "")
+        if (warning.isNotEmpty()) {
+          addQuickRow(container, TextView(this).apply {
+            text = warning
+            setTextColor(Color.rgb(255, 150, 150))
+            textSize = 13f
+            setPadding(dp(4), dp(2), dp(4), dp(6))
+          })
+        }
         val techniques = effect.optJSONArray("techniques") ?: continue
         for (ti in 0 until techniques.length()) {
           val tech = techniques.optJSONObject(ti) ?: continue
