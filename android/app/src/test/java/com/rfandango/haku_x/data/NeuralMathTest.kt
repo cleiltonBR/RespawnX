@@ -184,6 +184,87 @@ class NeuralMathTest {
   }
 
   @Test
+  fun contratoDinamicoResolveNaGrade() {
+    val contract = NeuralMath.contract(
+      longArrayOf(-1, 3, -1, -1), longArrayOf(-1, 3, -1, -1),
+      fallbackWidth = 384, fallbackHeight = 216,
+    )
+    assertNotNull(contract)
+    assertEquals(384, contract!!.width)
+    assertEquals(216, contract.height)
+  }
+
+  @Test
+  fun auxiliaresClassificadasPorNome() {
+    assertEquals(NeuralMath.AuxKind.NOISE, NeuralMath.classifyAux("noise")!!.first)
+    assertEquals(NeuralMath.AuxKind.NOISE, NeuralMath.classifyAux("ruido_gaussiano")!!.first)
+    assertEquals(NeuralMath.AuxKind.HISTORY, NeuralMath.classifyAux("history")!!.first)
+    assertEquals(NeuralMath.AuxKind.HISTORY, NeuralMath.classifyAux("prev_frame")!!.first)
+    assertEquals(NeuralMath.AuxKind.MASK_ONES, NeuralMath.classifyAux("mask")!!.first)
+    assertEquals(NeuralMath.AuxKind.MASK_ZEROS, NeuralMath.classifyAux("auto_mask")!!.first)
+    assertEquals(1f, NeuralMath.classifyAux("strength")!!.second, 0f)
+    assertEquals(0f, NeuralMath.classifyAux("style")!!.second, 0f)
+    assertNull(NeuralMath.classifyAux("entrada_misteriosa"))
+    assertNull(NeuralMath.classifyAux("input.1"))
+  }
+
+  @Test
+  fun auxiliarResolveShapeDinamicoERecusaDesconhecida() {
+    val contract = NeuralMath.contract(
+      longArrayOf(1, 3, 256, 256), longArrayOf(1, 3, 256, 256))!!
+    val noise = NeuralMath.resolveAux("noise", longArrayOf(-1, 3, -1, -1), contract)
+    assertNotNull(noise)
+    assertEquals(listOf(1L, 3L, 256L, 256L), noise!!.shape)
+    assertEquals(NeuralMath.AuxLayout.NCHW, noise.layout)
+    val scalar = NeuralMath.resolveAux("strength", longArrayOf(1), contract)
+    assertEquals(NeuralMath.AuxLayout.VECTOR, scalar!!.layout)
+    assertNull(NeuralMath.resolveAux("desconhecida", longArrayOf(1, 3, 256, 256), contract))
+    // canal dinâmico não dá para adivinhar
+    assertNull(NeuralMath.resolveAux("noise", longArrayOf(1, -1, 256, 256), contract))
+  }
+
+  @Test
+  fun valoresAuxiliaresRuidoHistoricoEscalarMascara() {
+    val contract = NeuralMath.contract(
+      longArrayOf(1, 3, 4, 4), longArrayOf(1, 3, 4, 4))!!
+    val proxy = FloatArray(4 * 4 * 3) { 0.5f }
+    val history = FloatArray(4 * 4 * 3) { it / 48f }
+
+    val noiseSpec = NeuralMath.resolveAux("noise", longArrayOf(1, 3, 4, 4), contract)!!
+    val noiseA = NeuralMath.auxValues(noiseSpec, proxy, history, seed = 7, contract)
+    val noiseB = NeuralMath.auxValues(noiseSpec, proxy, history, seed = 7, contract)
+    val noiseC = NeuralMath.auxValues(noiseSpec, proxy, history, seed = 8, contract)
+    assertEquals(48, noiseA.size)
+    assertTrue(noiseA.contentEquals(noiseB)) // determinístico por quadro
+    assertTrue(!noiseA.contentEquals(noiseC)) // muda a cada quadro
+
+    val histSpec = NeuralMath.resolveAux("history", longArrayOf(1, 3, 4, 4), contract)!!
+    val histValues = NeuralMath.auxValues(histSpec, proxy, history, seed = 1, contract)
+    // NCHW: canal 0 do pixel 1 = history interleaved[3]
+    assertEquals(history[3], histValues[1], 0.0001f)
+    assertEquals(history[1], histValues[16], 0.0001f)
+
+    val scalarSpec = NeuralMath.resolveAux("strength", longArrayOf(1, 1), contract)!!
+    assertEquals(1f, NeuralMath.auxValues(scalarSpec, proxy, history, 1, contract)[0], 0f)
+
+    val maskSpec = NeuralMath.resolveAux("mask", longArrayOf(1, 1, 4, 4), contract)!!
+    assertTrue(NeuralMath.auxValues(maskSpec, proxy, history, 1, contract).all { it == 1f })
+    val autoSpec = NeuralMath.resolveAux("auto_mask", longArrayOf(1, 1, 4, 4), contract)!!
+    assertTrue(NeuralMath.auxValues(autoSpec, proxy, history, 1, contract).all { it == 0f })
+  }
+
+  @Test
+  fun erroCruViraPortuguesCurto() {
+    val raw = IllegalStateException("ORT_FAIL Missing Input: noise")
+    assertEquals(
+      "fallback curto",
+      NeuralMath.ptError(raw, "fallback curto"),
+    )
+    val pt = IllegalStateException("Entrada auxiliar \"x\" não reconhecida.")
+    assertEquals(pt.message, NeuralMath.ptError(pt, "fallback curto"))
+  }
+
+  @Test
   fun mediana() {
     assertEquals(0.0, NeuralMath.median(emptyList()), 0.0)
     assertEquals(3.0, NeuralMath.median(listOf(5.0, 1.0, 3.0)), 0.0)

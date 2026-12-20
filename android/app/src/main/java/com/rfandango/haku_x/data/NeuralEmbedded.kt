@@ -60,6 +60,8 @@ class NeuralUnavailable(message: String) : IllegalStateException(message)
 interface NeuralProcessor {
   val backend: String
   val label: String
+  /** Recognised auxiliary graph inputs, when the model declares any. */
+  val auxLabel: String get() = ""
   fun run(source: Bitmap): NeuralEngine.FrameResult
   fun endProfiling(): String?
   fun close()
@@ -574,8 +576,22 @@ object NeuralProcessors {
         val model = File(prefs.neuralModelPath)
         when {
           prefs.neuralModelPath.isNotBlank() && model.isFile &&
-            model.extension.equals("onnx", true) ->
-            NeuralEngine.load(context, model, cacheDir, profiling)
+            model.extension.equals("onnx", true) -> {
+            val engine = NeuralEngine.load(context, model, cacheDir, profiling, gridWidth)
+            // A large imported graph on CPU takes seconds per correction
+            // (284 MB measured on device): refuse it by name instead of
+            // dragging the game until the hard ceiling reacts. Small
+            // imported models may still fall back, named in the status.
+            if (engine.backend.contains("CPU") && model.length() > 64L * 1024 * 1024) {
+              engine.close()
+              throw NeuralUnavailable(
+                "O modelo importado é grande (${model.length() / (1024 * 1024)} MB) e " +
+                  "precisa da NPU, que não respondeu neste aparelho — na CPU ele levaria " +
+                  "segundos por correção. Use um modelo embutido ou um .onnx menor."
+              )
+            }
+            engine
+          }
           prefs.neuralDllPath.isNotBlank() && File(prefs.neuralDllPath).isFile ->
             throw NeuralUnavailable(
               "DLL do DLSS 5 reconhecida e guardada (${prefs.neuralDllInfo}), mas a conversão " +

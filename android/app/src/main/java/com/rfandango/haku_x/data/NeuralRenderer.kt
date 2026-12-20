@@ -6,6 +6,7 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
+import ai.onnxruntime.platform.Fp16Conversions
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -19,7 +20,10 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import java.io.File
+import java.nio.ByteBuffer
 import java.nio.FloatBuffer
+import java.nio.IntBuffer
+import java.nio.LongBuffer
 import java.util.concurrent.Executors
 import kotlin.math.exp
 import kotlin.math.ln
@@ -43,6 +47,12 @@ import kotlin.math.sqrt
  * temporal-blend logit, composed exactly as those projects document:
  * neural = clamp(proxy + rgb/4), then lerp toward history by sigmoid).
  *
+ * Graphs may declare auxiliary inputs beside the image (noise, history,
+ * mask, conditioning scalars): every declared input is enumerated,
+ * classified by name and fed deterministically in its declared dtype
+ * (float32/float16/int64/int32/bool). An auxiliary we cannot feed
+ * refuses the model at import, naming the input in PT-BR.
+ *
  * Inference runs off the game thread on the Hexagon NPU through ONNX
  * Runtime's QNN execution provider, with an explicit CPU fallback that is
  * always named in the status/log — never silent. The result is composited
@@ -57,30 +67,262 @@ object NeuralMath {
     val width: Int,
     val height: Int,
     val nhwc: Boolean,
+    val auxNames: List<String> = emptyList(),
   ) {
-    val label: String get() = "${width}×$height · entrada $inChannels canais · saída $outChannels canais"
+    val label: String
+      get() = "${width}×$height · entrada $inChannels canais · saída $outChannels canais" +
+        if (auxNames.isEmpty()) "" else " · auxiliares: ${auxNames.joinToString(", ")}"
   }
 
-  /** Parses [1,C,H,W] or [1,H,W,C] shapes; null when the contract is not ours. */
-  fun contract(input: LongArray, output: LongArray): Contract? {
+  /**
+   * Parses [1,C,H,W] or [1,H,W,C] shapes; null when the contract is not
+   * ours. Dynamic spatial dims (-1) resolve to the chosen grid
+   * ([fallbackWidth]×[fallbackHeight]); dynamic batch resolves to 1.
+   */
+  fun contract(
+    input: LongArray,
+    output: LongArray,
+    fallbackWidth: Int = 384,
+    fallbackHeight: Int = 216,
+  ): Contract? {
     if (input.size != 4 || output.size != 4) return null
     if (input[0] != 1L && input[0] != -1L) return null
+    if (output[0] != 1L && output[0] != -1L) return null
     val inC: Long
-    val h: Long
-    val w: Long
+    var h: Long
+    var w: Long
     val nhwc: Boolean
     when {
       input[1] == 3L || input[1] == 16L -> { inC = input[1]; h = input[2]; w = input[3]; nhwc = false }
       input[3] == 3L || input[3] == 16L -> { inC = input[3]; h = input[1]; w = input[2]; nhwc = true }
       else -> return null
     }
+    if (h == -1L) h = fallbackHeight.toLong()
+    if (w == -1L) w = fallbackWidth.toLong()
     if (h !in 64..1024 || w !in 64..1024) return null
     val outC = if (nhwc) output[3] else output[1]
-    val outH = if (nhwc) output[1] else output[2]
-    val outW = if (nhwc) output[2] else output[3]
+    var outH = if (nhwc) output[1] else output[2]
+    var outW = if (nhwc) output[2] else output[3]
+    if (outH == -1L) outH = h
+    if (outW == -1L) outW = w
     if (outC != 3L && outC != 4L) return null
     if (outH != h || outW != w) return null
     return Contract(inC.toInt(), outC.toInt(), w.toInt(), h.toInt(), nhwc)
+  }
+
+  /** What an auxiliary (non-image) graph input is fed with. */
+  enum class AuxKind(val label: String) {
+    NOISE("ruído"),
+    HISTORY("histórico"),
+    MASK_ONES("máscara cheia"),
+    MASK_ZEROS("máscara vazia"),
+    SCALAR("condicionamento"),
+  }
+
+  enum class AuxLayout { NCHW, NHWC, PLANAR, VECTOR, SCALAR }
+
+  /** One recognised auxiliary input, shape already resolved. */
+  data class AuxSpec(
+    val name: String,
+    val kind: AuxKind,
+    val shape: List<Long>,
+    val layout: AuxLayout,
+    val channels: Int,
+    val width: Int,
+    val height: Int,
+    val scalar: Float = 0f,
+  ) {
+    val label: String get() = "$name (${kind.label})"
+    val elementCount: Int get() = shape.fold(1L) { acc, dim -> acc * dim }.toInt()
+  }
+
+  /**
+   * Classifies an auxiliary input by name (EN/PT synonyms). Null means
+   * unknown: the caller refuses the model naming the input, instead of
+   * feeding a guess into a graph we do not understand. Scalar defaults
+   * are the neutral values documented in NEURAL-AUX-REPORT.md.
+   */
+  fun classifyAux(name: String): Pair<AuxKind, Float>? {
+    val n = name.lowercase()
+    fun has(vararg tokens: String) = tokens.any { n.contains(it) }
+    return when {
+      has("noise", "ruido", "ruído", "random", "aleatorio", "aleatório", "gaussian", "gaussiano") ->
+        AuxKind.NOISE to 0f
+      has(
+        "history", "historico", "histórico", "previous", "prev_frame", "prevframe",
+        "temporal", "reproject", "frame_anterior", "quadro_anterior",
+      ) -> AuxKind.HISTORY to 0f
+      has("mask", "mascara", "máscara") ->
+        (if (has("auto", "character", "personagem", "skin", "pele")) AuxKind.MASK_ZEROS
+        else AuxKind.MASK_ONES) to 0f
+      has("intensity", "intensidade", "strength", "forca", "força", "amount", "alpha") ->
+        AuxKind.SCALAR to 1f
+      has("exposure", "exposicao", "exposição", "gamma", "saturation", "saturacao", "saturação",
+        "contrast", "contraste") -> AuxKind.SCALAR to 1f
+      has(
+        "style", "estilo", "tone", "tom", "structure", "estrutura", "detail", "detalhe",
+        "skin", "pele", "blend", "mix", "mistura", "temperature", "temperatura",
+        "brightness", "brilho", "conditioning", "condicionamento", "scalar", "escalar",
+        "params", "parametros", "parâmetros", "timestep", "step", "time", "tempo",
+        "frame_index", "seed", "semente",
+      ) -> AuxKind.SCALAR to 0f
+      else -> null
+    }
+  }
+
+  /**
+   * Resolves an auxiliary shape against the contract grid. Dynamic batch
+   * becomes 1 and dynamic spatial dims become the contract size; a
+   * dynamic channel/vector length cannot be guessed and returns null.
+   */
+  fun resolveAux(
+    name: String,
+    shape: LongArray,
+    contract: Contract,
+  ): AuxSpec? {
+    val (kind, scalar) = classifyAux(name) ?: return null
+    val dims = shape.toList()
+    fun spatial(dim: Long, fallback: Int): Int? = when {
+      dim == -1L -> fallback
+      dim in 1..2048 -> dim.toInt()
+      else -> null
+    }
+    return when (dims.size) {
+      0 -> AuxSpec(name, kind, emptyList(), AuxLayout.SCALAR, 1, 1, 1, scalar)
+      1 -> {
+        val length = dims[0]
+        if (length !in 1..4096) null
+        else AuxSpec(name, kind, listOf(length), AuxLayout.VECTOR, length.toInt(), 1, 1, scalar)
+      }
+      2 -> {
+        // [1,C] conditioning vector or [H,W] single-channel plane.
+        if (dims[0] == 1L && dims[1] in 1..64) {
+          AuxSpec(name, kind, dims, AuxLayout.VECTOR, dims[1].toInt(), 1, 1, scalar)
+        } else {
+          val h = spatial(dims[0], contract.height) ?: return null
+          val w = spatial(dims[1], contract.width) ?: return null
+          AuxSpec(name, kind, listOf(h.toLong(), w.toLong()), AuxLayout.PLANAR, 1, w, h, scalar)
+        }
+      }
+      3 -> {
+        // [C,H,W] when the first dim is a plausible channel count and the
+        // spatial dims fit, else [H,W,C].
+        val nchw = dims[0] in 1..16 && spatial(dims[1], contract.height) != null &&
+          spatial(dims[2], contract.width) != null &&
+          !(dims[2] in 1..16 && dims[0] > 16)
+        if (nchw) {
+          val h = spatial(dims[1], contract.height)!!
+          val w = spatial(dims[2], contract.width)!!
+          AuxSpec(
+            name, kind, listOf(dims[0], h.toLong(), w.toLong()),
+            AuxLayout.NCHW, dims[0].toInt(), w, h, scalar,
+          )
+        } else if (dims[2] in 1..16) {
+          val h = spatial(dims[0], contract.height) ?: return null
+          val w = spatial(dims[1], contract.width) ?: return null
+          AuxSpec(
+            name, kind, listOf(h.toLong(), w.toLong(), dims[2]),
+            AuxLayout.NHWC, dims[2].toInt(), w, h, scalar,
+          )
+        } else null
+      }
+      4 -> {
+        if (dims[0] != 1L && dims[0] != -1L) return null
+        when {
+          dims[1] in 1..16 -> {
+            val h = spatial(dims[2], contract.height) ?: return null
+            val w = spatial(dims[3], contract.width) ?: return null
+            AuxSpec(
+              name, kind, listOf(1L, dims[1], h.toLong(), w.toLong()),
+              AuxLayout.NCHW, dims[1].toInt(), w, h, scalar,
+            )
+          }
+          dims[3] in 1..16 -> {
+            val h = spatial(dims[1], contract.height) ?: return null
+            val w = spatial(dims[2], contract.width) ?: return null
+            AuxSpec(
+              name, kind, listOf(1L, h.toLong(), w.toLong(), dims[3]),
+              AuxLayout.NHWC, dims[3].toInt(), w, h, scalar,
+            )
+          }
+          else -> null
+        }
+      }
+      else -> null
+    }
+  }
+
+  /**
+   * Values for one auxiliary input, in tensor layout. [proxy] and
+   * [history] are interleaved RGB 0..1 at contract size; history is the
+   * previous neural result, or the current frame on the first frame.
+   * Noise is the same deterministic gaussian (sigma 0.25) as the
+   * 16-channel lanes, reseeded per frame.
+   */
+  fun auxValues(
+    spec: AuxSpec,
+    proxy: FloatArray,
+    history: FloatArray,
+    seed: Int,
+    contract: Contract,
+  ): FloatArray {
+    val values = FloatArray(spec.elementCount)
+    fun channelValue(kind: AuxKind, channel: Int, x: Int, y: Int): Float = when (kind) {
+      AuxKind.NOISE -> noise(x, y, seed, channel)
+      AuxKind.MASK_ONES -> 1f
+      AuxKind.MASK_ZEROS -> 0f
+      AuxKind.SCALAR -> spec.scalar
+      AuxKind.HISTORY -> {
+        val sx = (x * contract.width / max(1, spec.width)).coerceIn(0, contract.width - 1)
+        val sy = (y * contract.height / max(1, spec.height)).coerceIn(0, contract.height - 1)
+        val p = (sy * contract.width + sx) * 3
+        when {
+          spec.channels == 1 ->
+            0.2126f * history[p] + 0.7152f * history[p + 1] + 0.0722f * history[p + 2]
+          channel < 3 -> history[p + channel]
+          channel == 3 -> 1f
+          else -> 0f
+        }
+      }
+    }
+    when (spec.layout) {
+      AuxLayout.SCALAR -> values[0] = channelValue(spec.kind, 0, 0, 0)
+      AuxLayout.VECTOR -> for (i in values.indices) {
+        values[i] = if (spec.kind == AuxKind.NOISE) noise(i, 0, seed, 0)
+          else channelValue(spec.kind, i, 0, 0)
+      }
+      AuxLayout.PLANAR -> for (y in 0 until spec.height) for (x in 0 until spec.width) {
+        values[y * spec.width + x] = channelValue(spec.kind, 0, x, y)
+      }
+      AuxLayout.NCHW -> {
+        val plane = spec.width * spec.height
+        for (c in 0 until spec.channels) for (y in 0 until spec.height) {
+          for (x in 0 until spec.width) {
+            values[c * plane + y * spec.width + x] =
+              channelValue(spec.kind, c, x, y)
+          }
+        }
+      }
+      AuxLayout.NHWC -> for (y in 0 until spec.height) for (x in 0 until spec.width) {
+        for (c in 0 until spec.channels) {
+          values[(y * spec.width + x) * spec.channels + c] =
+            channelValue(spec.kind, c, x, y)
+        }
+      }
+    }
+    return values
+  }
+
+  /** Short PT-BR error for the screen; the raw ORT text stays in the log. */
+  fun ptError(error: Throwable, fallback: String): String {
+    val message = error.message ?: return fallback
+    val looksPortuguese = message.any { it in "ãõçáéíóúâêôà" } ||
+      message.startsWith("O modelo") || message.startsWith("A entrada") ||
+      message.startsWith("A saída") || message.startsWith("Formato") ||
+      message.startsWith("Entrada auxiliar") || message.startsWith("Nenhum") ||
+      message.startsWith("DLL") || message.startsWith("Bundle") ||
+      message.contains("precisa da NPU") || message.contains("não")
+    return if (looksPortuguese) message else fallback
   }
 
   /** Deterministic gaussian-ish noise lane value for a pixel/frame (Box-Muller on a hash). */
@@ -135,11 +377,16 @@ class NeuralEngine private constructor(
   private val loaded: NeuralSessionLoader.Loaded,
   val contract: NeuralMath.Contract,
   private val inputName: String,
+  private val inputType: OnnxJavaType,
   private val outputName: String,
+  private val auxInputs: List<Pair<NeuralMath.AuxSpec, OnnxJavaType>>,
 ) : NeuralProcessor {
   private val session: OrtSession get() = loaded.session
   override val backend: String get() = loaded.backend
   override val label: String = "Importado (.onnx)"
+  override val auxLabel: String
+    get() = if (auxInputs.isEmpty()) ""
+      else "auxiliares: " + auxInputs.joinToString(", ") { it.first.label }
   private var history: FloatArray? = null
   private var frameSeed = 0
 
@@ -196,9 +443,22 @@ class NeuralEngine private constructor(
     val shape = if (contract.nhwc) longArrayOf(1, h.toLong(), w.toLong(), contract.inChannels.toLong())
       else longArrayOf(1, contract.inChannels.toLong(), h.toLong(), w.toLong())
     val enhanced: FloatArray
-    OnnxTensor.createTensor(env, input, shape).use { tensor ->
-      session.run(mapOf(inputName to tensor)).use { result ->
-        val outTensor = result.get(0) as? OnnxTensor
+    val tensors = mutableListOf<OnnxTensor>()
+    try {
+      val feeds = mutableMapOf<String, OnnxTensor>()
+      feeds[inputName] = createTensor(input, shape, inputType).also { tensors += it }
+      // Every other declared input is fed deterministically (noise,
+      // history, mask, conditioning scalar) — a graph that asks for
+      // `noise` must never die with a raw "Missing Input" again.
+      for ((spec, type) in auxInputs) {
+        val values = NeuralMath.auxValues(spec, proxy, hist, frameSeed, contract)
+        feeds[spec.name] = createTensor(
+          FloatBuffer.wrap(values), spec.shape.toLongArray(), type,
+        ).also { tensors += it }
+      }
+      session.run(feeds).use { result ->
+        val outTensor = result.get(outputName).orElse(null) as? OnnxTensor
+          ?: result.get(0) as? OnnxTensor
           ?: throw IllegalStateException("A saída do modelo não é um tensor.")
         val outBuffer = outTensor.floatBuffer
         val out = FloatArray(contract.outChannels * w * h)
@@ -218,6 +478,17 @@ class NeuralEngine private constructor(
           FloatArray(proxy.size) { perPixel[it].coerceIn(0f, 1f) }
         }
       }
+    } catch (error: Throwable) {
+      Log.e(TAG, "NEURAL erro de execucao do modelo importado: ${error.message}", error)
+      throw IllegalStateException(
+        NeuralMath.ptError(
+          error,
+          "O modelo importado falhou ao executar neste aparelho — " +
+            "a imagem normal foi mantida e o detalhe ficou no log.",
+        )
+      )
+    } finally {
+      tensors.forEach { runCatching { it.close() } }
     }
     history = enhanced
 
@@ -234,6 +505,43 @@ class NeuralEngine private constructor(
     return FrameResult(bitmap, ms, backend)
   }
 
+  /** Tensor in the dtype the graph declared, from float values. */
+  private fun createTensor(
+    values: FloatBuffer,
+    shape: LongArray,
+    type: OnnxJavaType,
+  ): OnnxTensor {
+    values.rewind()
+    return when (type) {
+      OnnxJavaType.FLOAT -> OnnxTensor.createTensor(env, values, shape)
+      OnnxJavaType.FLOAT16 -> OnnxTensor.createTensor(
+        env, Fp16Conversions.convertFloatBufferToFp16Buffer(values), shape,
+        OnnxJavaType.FLOAT16,
+      )
+      OnnxJavaType.INT64 -> {
+        val longs = LongBuffer.allocate(values.remaining())
+        while (values.hasRemaining()) longs.put(values.get().toLong())
+        longs.rewind()
+        OnnxTensor.createTensor(env, longs, shape)
+      }
+      OnnxJavaType.INT32 -> {
+        val ints = IntBuffer.allocate(values.remaining())
+        while (values.hasRemaining()) ints.put(values.get().toInt())
+        ints.rewind()
+        OnnxTensor.createTensor(env, ints, shape)
+      }
+      OnnxJavaType.BOOL -> {
+        val bytes = ByteBuffer.allocate(values.remaining())
+        while (values.hasRemaining()) bytes.put(if (values.get() != 0f) 1 else 0)
+        bytes.rewind()
+        OnnxTensor.createTensor(env, bytes, shape, OnnxJavaType.BOOL)
+      }
+      else -> throw IllegalStateException(
+        "Tipo de entrada não suportado no modelo importado: $type."
+      )
+    }
+  }
+
   override fun endProfiling(): String? = runCatching { session.endProfiling() }.getOrNull()
 
   override fun close() = loaded.close()
@@ -241,28 +549,101 @@ class NeuralEngine private constructor(
   companion object {
     private const val TAG = "HakuXNeural"
 
-    private fun contractOf(session: OrtSession): Triple<NeuralMath.Contract, String, String> {
-      val inputEntry = session.inputInfo.entries.firstOrNull()
-        ?: throw IllegalStateException("O modelo não declara entrada.")
-      val outputEntry = session.outputInfo.entries.firstOrNull()
-        ?: throw IllegalStateException("O modelo não declara saída.")
-      val inInfo = (inputEntry.value as NodeInfo).info as? TensorInfo
-        ?: throw IllegalStateException("A entrada do modelo não é um tensor.")
-      val outInfo = (outputEntry.value as NodeInfo).info as? TensorInfo
-        ?: throw IllegalStateException("A saída do modelo não é um tensor.")
-      if (inInfo.type != OnnxJavaType.FLOAT || outInfo.type != OnnxJavaType.FLOAT) {
-        throw IllegalStateException(
-          "O modelo precisa de entrada e saída float32 (o arquivo usa ${inInfo.type} → ${outInfo.type}). " +
-            "Modelos quantizados QDQ com entrada/saída float são aceitos."
-        )
+    private data class Parsed(
+      val contract: NeuralMath.Contract,
+      val inputName: String,
+      val inputType: OnnxJavaType,
+      val outputName: String,
+      val auxInputs: List<Pair<NeuralMath.AuxSpec, OnnxJavaType>>,
+    )
+
+    private val supportedTypes = setOf(
+      OnnxJavaType.FLOAT, OnnxJavaType.FLOAT16, OnnxJavaType.INT64,
+      OnnxJavaType.INT32, OnnxJavaType.BOOL,
+    )
+
+    /**
+     * Enumerates EVERY declared input: the image input (3/16 channels)
+     * plus each auxiliary (noise, history, mask, conditioning scalar),
+     * classified and shape-resolved by [NeuralMath.resolveAux]. An
+     * auxiliary we cannot feed refuses the model here, naming the input
+     * in PT-BR — never a raw ORT "Missing Input" at benchmark time.
+     */
+    private fun contractOf(session: OrtSession, gridWidth: Int): Parsed {
+      val inputs = session.inputInfo.entries.map { entry ->
+        val info = (entry.value as NodeInfo).info as? TensorInfo
+          ?: throw IllegalStateException(
+            "A entrada \"${entry.key}\" do modelo não é um tensor."
+          )
+        entry.key to info
       }
-      val contract = NeuralMath.contract(inInfo.shape, outInfo.shape)
-        ?: throw IllegalStateException(
-          "Formato não suportado: entrada ${inInfo.shape.contentToString()} → saída " +
-            "${outInfo.shape.contentToString()}. Esperado [1,3,H,W], [1,16,H,W] ou NHWC equivalente, " +
-            "saída de 3 ou 4 canais no mesmo tamanho."
-        )
-      return Triple(contract, inputEntry.key, outputEntry.key)
+      if (inputs.isEmpty()) throw IllegalStateException("O modelo não declara entrada.")
+      val outputs = session.outputInfo.entries.map { entry ->
+        val info = (entry.value as NodeInfo).info as? TensorInfo
+          ?: throw IllegalStateException(
+            "A saída \"${entry.key}\" do modelo não é um tensor."
+          )
+        entry.key to info
+      }
+      if (outputs.isEmpty()) throw IllegalStateException("O modelo não declara saída.")
+
+      val fallbackH = max(64, gridWidth * 9 / 16)
+      // Image input: the one matching the 3/16-channel contract against
+      // some output; prefer names that say image/input/frame/color.
+      var chosen: Triple<String, TensorInfo, NeuralMath.Contract>? = null
+      var chosenOutput: String? = null
+      var chosenScore = -1
+      for ((inName, inInfo) in inputs) {
+        if (inInfo.type != OnnxJavaType.FLOAT && inInfo.type != OnnxJavaType.FLOAT16) continue
+        for ((outName, outInfo) in outputs) {
+          if (outInfo.type != OnnxJavaType.FLOAT && outInfo.type != OnnxJavaType.FLOAT16) continue
+          val contract = NeuralMath.contract(inInfo.shape, outInfo.shape, gridWidth, fallbackH)
+            ?: continue
+          val lower = inName.lowercase()
+          var score = 0
+          if (listOf("image", "imagem", "input", "frame", "quadro", "color", "cor", "proxy", "rgb")
+              .any { lower.contains(it) }) score += 2
+          if (contract.inChannels == 3) score += 1
+          if (score > chosenScore) {
+            chosenScore = score
+            chosen = Triple(inName, inInfo, contract)
+            chosenOutput = outName
+          }
+        }
+      }
+      val (inputName, inputInfo, baseContract) = chosen ?: throw IllegalStateException(
+        "Formato não suportado: entradas " +
+          inputs.joinToString(", ") { "${it.first} ${it.second.shape.contentToString()}" } +
+          " → saídas " +
+          outputs.joinToString(", ") { "${it.first} ${it.second.shape.contentToString()}" } +
+          ". Esperado imagem [1,3,H,W], [1,16,H,W] ou NHWC equivalente, " +
+          "saída de 3 ou 4 canais no mesmo tamanho."
+      )
+
+      val auxInputs = mutableListOf<Pair<NeuralMath.AuxSpec, OnnxJavaType>>()
+      for ((name, info) in inputs) {
+        if (name == inputName) continue
+        if (info.type !in supportedTypes) {
+          throw IllegalStateException(
+            "Entrada auxiliar \"$name\" usa o tipo ${info.type}, que o HakuX ainda " +
+              "não alimenta (suportados: float32, float16, int64, int32 e bool)."
+          )
+        }
+        val spec = NeuralMath.resolveAux(name, info.shape, baseContract)
+          ?: throw IllegalStateException(
+            "Entrada auxiliar \"$name\" (${info.shape.contentToString()}) não reconhecida: " +
+              "o HakuX alimenta ruído (noise), histórico, máscara e escalares de " +
+              "condicionamento conhecidos; esta entrada não se encaixa e o modelo foi recusado."
+          )
+        auxInputs += spec to info.type
+      }
+      val contract = baseContract.copy(auxNames = auxInputs.map { it.first.name })
+      Log.i(
+        TAG,
+        "NEURAL entradas do modelo: imagem=$inputName ${inputInfo.shape.contentToString()} " +
+          "auxiliares=${auxInputs.joinToString(", ") { "${it.first.name}:${it.second}:${it.first.shape}" }}",
+      )
+      return Parsed(contract, inputName, inputInfo.type, chosenOutput!!, auxInputs)
     }
 
     /**
@@ -275,13 +656,30 @@ class NeuralEngine private constructor(
       model: File,
       cacheDir: File,
       profiling: Boolean = false,
+      gridWidth: Int = 384,
     ): NeuralEngine {
       val env = OrtEnvironment.getEnvironment()
-      val loaded = NeuralSessionLoader.load(context, model, cacheDir, profiling)
+      val loaded = try {
+        NeuralSessionLoader.load(context, model, cacheDir, profiling)
+      } catch (error: Throwable) {
+        Log.e(TAG, "NEURAL falha ao abrir o modelo importado: ${error.message}", error)
+        throw IllegalStateException(
+          NeuralMath.ptError(
+            error,
+            "Não foi possível abrir o modelo importado neste aparelho — o detalhe ficou no log.",
+          )
+        )
+      }
       try {
-        val (contract, inputName, outputName) = contractOf(loaded.session)
-        Log.i(TAG, "NEURAL modelo importado backend=${loaded.backend} contrato=${contract.label}")
-        return NeuralEngine(env, loaded, contract, inputName, outputName)
+        val parsed = contractOf(loaded.session, gridWidth)
+        Log.i(
+          TAG,
+          "NEURAL modelo importado backend=${loaded.backend} contrato=${parsed.contract.label}",
+        )
+        return NeuralEngine(
+          env, loaded, parsed.contract, parsed.inputName, parsed.inputType,
+          parsed.outputName, parsed.auxInputs,
+        )
       } catch (error: Throwable) {
         loaded.close()
         throw error
@@ -319,10 +717,15 @@ object NeuralBenchmark {
       }
       frame.setPixels(pixels, 0, w, 0, 0, w, h)
       val times = mutableListOf<Double>()
-      repeat(6) { index ->
+      // Same feeder as the game path (auxiliary inputs included). A model
+      // that takes seconds per correction is measured once, not six times.
+      for (index in 0 until 6) {
         val result = processor.run(frame)
         result.bitmap.recycle()
-        if (index > 0) times += result.inferenceMs // first run is warmup/compile
+        if (index > 0) {
+          times += result.inferenceMs // first run is warmup/compile
+          if (result.inferenceMs > 2000.0) break
+        }
       }
       frame.recycle()
       val median = NeuralMath.median(times)
@@ -336,8 +739,9 @@ object NeuralBenchmark {
         }
       }
       val verdict = if (median > 80.0) " \u00b7 lento demais para jogar" else ""
+      val aux = if (processor.auxLabel.isBlank()) "" else " \u00b7 ${processor.auxLabel}"
       val status = "Benchmark ${processor.label}: ${"%.1f".format(median)} ms/quadro \u00b7 " +
-        "${processor.backend} \u00b7 grade ${w}px$partition$verdict"
+        "${processor.backend} \u00b7 grade ${w}px$aux$partition$verdict"
       Log.i("HakuXNeural", "NEURAL $status tempos=${times.joinToString { "%.1f".format(it) }}")
       return Outcome(status, median, processor.backend)
     } finally {
@@ -394,8 +798,9 @@ class NeuralOverlay(
       try {
         val loaded = NeuralProcessors.create(activity, choice, gridWidth)
         engine = loaded
+        val aux = if (loaded.auxLabel.isBlank()) "" else " \u00b7 ${loaded.auxLabel}"
         AppPrefs(activity).neuralStatus =
-          "Modelo ${loaded.label} carregado \u00b7 ${loaded.backend} \u00b7 intensidade $intensityPercent%"
+          "Modelo ${loaded.label} carregado \u00b7 ${loaded.backend}$aux \u00b7 intensidade $intensityPercent%"
         Log.i(TAG, "NEURAL modelo carregado escolha=${choice.key} backend=${loaded.backend}")
         handler.post { capture() }
       } catch (error: NeuralUnavailable) {
@@ -407,7 +812,13 @@ class NeuralOverlay(
           running = false
         }
       } catch (error: Throwable) {
-        fail("Falha ao carregar o modelo neural: ${error.message ?: error.javaClass.simpleName}")
+        Log.e(TAG, "NEURAL falha ao carregar: ${error.message}", error)
+        fail(
+          NeuralMath.ptError(
+            error,
+            "Falha ao carregar o modelo neural neste aparelho — imagem normal mantida.",
+          )
+        )
       }
     }
   }
@@ -530,7 +941,13 @@ class NeuralOverlay(
       }
     } catch (error: Throwable) {
       frame.recycle()
-      fail("erro de inferência: ${error.message ?: error.javaClass.simpleName}")
+      Log.e(TAG, "NEURAL erro de inferencia: ${error.message}", error)
+      fail(
+        NeuralMath.ptError(
+          error,
+          "O modelo neural falhou ao executar — desligado, imagem normal.",
+        )
+      )
     }
   }
 
