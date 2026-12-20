@@ -29,7 +29,7 @@ import java.util.zip.ZipInputStream
  * version will execute.
  */
 object ReshadeShaders {
-  private const val TAG = "hakuX-reshade"
+  private const val TAG = "RespawnX-reshade"
 
   private data class Pack(val name: String, val url: String, val marker: String)
 
@@ -150,7 +150,7 @@ object ReshadeShaders {
     val conn = (URL(url).openConnection() as HttpURLConnection).apply {
       connectTimeout = 30000
       readTimeout = 60000
-      setRequestProperty("User-Agent", "HakuX")
+      setRequestProperty("User-Agent", "RespawnX")
       instanceFollowRedirects = true
     }
     try {

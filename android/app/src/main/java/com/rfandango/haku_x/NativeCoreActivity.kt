@@ -2268,7 +2268,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     root.addView(View(this), LinearLayout.LayoutParams(dp(12), ViewGroup.LayoutParams.MATCH_PARENT))
     root.addView(rightPanel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.58f))
 
-    // Left panel header: the X sphere + "HakuX FSR • Menu rápido".
+    // Left panel header: the X sphere + "RespawnX FSR • Menu rápido".
     val leftHeader = LinearLayout(this).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
@@ -2277,7 +2277,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { rightMargin = dp(10) }
     })
     leftHeader.addView(TextView(this).apply {
-      text = "HakuX FSR • Menu rápido"
+      text = "RespawnX FSR • Menu rápido"
       setTextColor(Color.WHITE)
       textSize = 16f
       typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -3335,7 +3335,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         } catch (error: Throwable) {
           Log.e(TAG, "texture dump: automatic export failed", error)
         }
-      }, "hakuX-exit-export").start()
+      }, "RespawnX-exit-export").start()
     }
 
     /* Do not wait for SAF I/O before navigating or tear down the process
@@ -3582,7 +3582,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   }
 
   companion object {
-    private const val TAG = "hakuX-native"
+    private const val TAG = "RespawnX-native"
     const val EXTRA_DVD_URI = "dvdUri"
     /** O formato do jogo (FormatoJogo): imagem ou pasta. */
     const val EXTRA_FORMATO = "formatoJogo"

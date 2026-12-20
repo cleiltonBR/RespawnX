@@ -17,7 +17,7 @@ import java.net.URL
  * makes or recovers the account, which goes in the hard disk's config area.
  */
 object Insignia {
-  private const val TAG = "hakuX-insignia"
+  private const val TAG = "RespawnX-insignia"
 
   /** The Setup Assistant's latest release, the ISO made for emulators (insignia-live on GitHub). */
   const val SETUP_URL =
@@ -50,7 +50,7 @@ object Insignia {
         connectTimeout = 15_000
         readTimeout = 30_000
         instanceFollowRedirects = false
-        setRequestProperty("User-Agent", "hakuX/${BuildConfig.VERSION_NAME} (Android)")
+        setRequestProperty("User-Agent", "RespawnX/${BuildConfig.VERSION_NAME} (Android)")
         setRequestProperty("Accept-Encoding", "identity")
         setRequestProperty("Connection", "close")
       }

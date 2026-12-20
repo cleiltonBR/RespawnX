@@ -131,6 +131,11 @@ class AppPrefs(context: Context) {
     get() = sp.getString(KEY_LIBRARY_VIEW_MODE, "grid")?.takeIf { it in setOf("grid", "list", "carousel") } ?: "grid"
     set(value) = sp.edit { putString(KEY_LIBRARY_VIEW_MODE, value.takeIf { it in setOf("grid", "list", "carousel") } ?: "grid") }
 
+  /** Home banner as a still image instead of the looping video. */
+  var bannerStatic: Boolean
+    get() = sp.getBoolean(KEY_BANNER_STATIC, false)
+    set(value) = sp.edit { putBoolean(KEY_BANNER_STATIC, value) }
+
   /** User-selected size multiplier for game covers across grid, list and carousel. */
   var libraryCoverScale: Float
     get() = sp.getFloat(KEY_LIBRARY_COVER_SCALE, 1.0f).coerceIn(0.5f, 2.0f)
@@ -481,6 +486,7 @@ class AppPrefs(context: Context) {
     private const val KEY_FAVORITE_GAMES = "favorite_games"
     private const val KEY_RECENT_GAMES = "recent_games"
     private const val KEY_LIBRARY_COVER_SCALE = "library_cover_scale"
+    private const val KEY_BANNER_STATIC = "banner_static"
     private const val KEY_RENDER_SCALE_HALF = "render_scale_half"
     private const val KEY_LSFG_DLL_PATH = "lsfg_dll_path"
     private const val KEY_RESHADE_SHADERS_INSTALLED = "reshade_shaders_installed"

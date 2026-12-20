@@ -164,7 +164,7 @@ object CustomCoverSource {
         readTimeout = 30000
         instanceFollowRedirects = true
         setRequestProperty("Accept", "application/json")
-        setRequestProperty("User-Agent", "HakuX-Android/1.0")
+        setRequestProperty("User-Agent", "RespawnX-Android/1.0")
       }
       try {
         require(connection.responseCode in 200..299) { "Manifesto de capas indisponível (HTTP ${connection.responseCode})." }
@@ -293,7 +293,7 @@ object CustomCoverSource {
       connectTimeout = 15000
       readTimeout = 45000
       instanceFollowRedirects = true
-      setRequestProperty("User-Agent", "hakuX-Android/1.0")
+      setRequestProperty("User-Agent", "RespawnX-Android/1.0")
       setRequestProperty("Accept", "application/zip, application/json, image/*, text/html, */*")
     }
     val status = connection.responseCode

@@ -13,7 +13,7 @@ import androidx.annotation.Keep
  * ele — falha é -1, e o núcleo diz o erro.
  */
 object FolderDiscBridge {
-  private const val TAG = "hakuX-library"
+  private const val TAG = "RespawnX-library"
 
   @Volatile
   private var appContext: Context? = null

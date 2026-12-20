@@ -46,6 +46,6 @@ object Network {
   /** The Wi-Fi multicast lock, held while a game runs on the LAN; null if there's no Wi-Fi. */
   fun multicastLock(context: Context): WifiManager.MulticastLock? =
     context.applicationContext.getSystemService(WifiManager::class.java)
-      ?.createMulticastLock("hakuX system link")
+      ?.createMulticastLock("RespawnX system link")
       ?.apply { setReferenceCounted(false); acquire() }
 }

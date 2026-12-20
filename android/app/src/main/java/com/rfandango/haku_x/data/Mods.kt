@@ -40,7 +40,7 @@ class GameMods(val mods: List<ModInfo>, val cheats: List<CheatInfo>) {
  */
 object ModCatalog {
   private const val ROOT = "mods"
-  private const val TAG = "hakuX-mods"
+  private const val TAG = "RespawnX-mods"
   /** The branch the catalog downloads from: the branch this work happens on. */
   private const val CATALOG_BRANCH = "feature/sgsr2-build420"
   private const val CATALOG_BRANCH_ENCODED = "feature%2Fsgsr2-build420"
@@ -137,7 +137,7 @@ object ModCatalog {
       connectTimeout = 15000
       readTimeout = 30000
       setRequestProperty("Accept", "application/vnd.github+json")
-      setRequestProperty("User-Agent", "HakuX-Android")
+      setRequestProperty("User-Agent", "RespawnX-Android")
     }
     val stage = File(context.cacheDir, "mods-download/$key.tmp")
     return try {
@@ -181,7 +181,7 @@ object ModCatalog {
           .openConnection() as HttpURLConnection
         raw.connectTimeout = 15000
         raw.readTimeout = 30000
-        raw.setRequestProperty("User-Agent", "HakuX-Android")
+        raw.setRequestProperty("User-Agent", "RespawnX-Android")
         val target = File(stage, relative)
         target.parentFile?.mkdirs()
         raw.inputStream.use { input -> target.outputStream().use { output ->
@@ -408,7 +408,7 @@ class ModChoices(context: Context, private val game: String) {
  * order here are the in-game menu's (nativeSetCheat takes the index).
  */
 object ModRun {
-  private const val TAG = "hakuX-mods"
+  private const val TAG = "RespawnX-mods"
 
   /** The manifest written (null: the game has none), and the run's cheats. */
   fun write(context: Context, gameKey: String): Pair<File, List<CheatInfo>>? {

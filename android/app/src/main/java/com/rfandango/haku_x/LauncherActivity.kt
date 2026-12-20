@@ -201,7 +201,7 @@ class LauncherActivity : ComponentActivity() {
     InputCapture.dispatch(event) || super.dispatchGenericMotionEvent(event)
 
   companion object {
-    private const val TAG = "hakuX-library"
+    private const val TAG = "RespawnX-library"
     /** The dark theme's background (ui/theme Theme.kt), behind Compose. */
     private const val DARK_WINDOW = 0xFF121212.toInt()
     /** Set when a frontend launched the game (no library to go back to). */

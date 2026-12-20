@@ -150,6 +150,6 @@ class DiscInfoCache(context: Context) {
   }
 
   private companion object {
-    const val TAG = "hakuX-library"
+    const val TAG = "RespawnX-library"
   }
 }

@@ -32,7 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * system installer, which asks the user (UpdateInstallReceiver).
  */
 object Updates {
-  private const val TAG = "hakuX-update"
+  private const val TAG = "RespawnX-update"
   private const val REPO = "rfandango/hakuX"
   /** The release builds' application id (a debug build's has ".debug"): what the APK must be. */
   private const val RELEASE_PACKAGE = "com.rfandango.haku_x"
@@ -91,7 +91,7 @@ object Updates {
       if (apk == null || !newer) return@withContext null
       Release(
         version = version,
-        title = json.optString("name").ifBlank { "hakuX $version" },
+        title = json.optString("name").ifBlank { "RespawnX $version" },
         notes = json.optString("body"),
         apkUrl = apk.getString("browser_download_url"),
         apkSize = apk.optLong("size"),
@@ -133,7 +133,7 @@ object Updates {
   suspend fun download(context: Context, release: Release, progress: (Long, Long) -> Unit): File =
     withContext(Dispatchers.IO) {
       val dir = File(context.cacheDir, "updates").apply { deleteRecursively(); mkdirs() }
-      val apk = File(dir, "hakuX-${release.version}.apk")
+      val apk = File(dir, "RespawnX-${release.version}.apk")
       val part = File(dir, apk.name + ".part")
       val conn = open(release.apkUrl)
       try {
@@ -167,7 +167,7 @@ object Updates {
     val pm = context.packageManager
     val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else 0
     val info = pm.getPackageArchiveInfo(apk.path, flags) ?: throw IOException("o download não é um aplicativo")
-    if (info.packageName != RELEASE_PACKAGE) throw IOException("o download é ${info.packageName}, não hakuX")
+    if (info.packageName != RELEASE_PACKAGE) throw IOException("o download é ${info.packageName}, não RespawnX")
     if (context.packageName == RELEASE_PACKAGE) {
       val ours = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
         .signingInfo?.apkContentsSigners.orEmpty().map { it.toCharsString() }.toSet()
@@ -187,7 +187,7 @@ object Updates {
     params.setSize(apk.length())
     val id = installer.createSession(params)
     installer.openSession(id).use { session ->
-      session.openWrite("hakuX.apk", 0, apk.length()).use { out ->
+      session.openWrite("RespawnX.apk", 0, apk.length()).use { out ->
         apk.inputStream().use { it.copyTo(out, 1 shl 16) }
         session.fsync(out)
       }
@@ -205,7 +205,7 @@ object Updates {
       connectTimeout = TIMEOUT_MS
       readTimeout = TIMEOUT_MS
       instanceFollowRedirects = true      // a release asset redirects to GitHub's file host
-      setRequestProperty("User-Agent", "hakuX/${BuildConfig.VERSION_NAME} (Android)")
+      setRequestProperty("User-Agent", "RespawnX/${BuildConfig.VERSION_NAME} (Android)")
     }
 }
 
@@ -222,11 +222,11 @@ class UpdateInstallReceiver : BroadcastReceiver() {
           context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
       }
-      PackageInstaller.STATUS_SUCCESS -> Log.i("hakuX-update", "installed")
-      PackageInstaller.STATUS_FAILURE_ABORTED -> Log.i("hakuX-update", "install cancelled")
+      PackageInstaller.STATUS_SUCCESS -> Log.i("RespawnX-update", "installed")
+      PackageInstaller.STATUS_FAILURE_ABORTED -> Log.i("RespawnX-update", "install cancelled")
       else -> {
         val why = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "status $status"
-        Log.w("hakuX-update", "install failed: $why")
+        Log.w("RespawnX-update", "install failed: $why")
         Toast.makeText(context, context.getString(R.string.update_install_failed, why), Toast.LENGTH_LONG).show()
       }
     }

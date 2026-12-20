@@ -34,7 +34,7 @@ import kotlin.concurrent.thread
  * new session. An export is one ZIP of those sessions and the one running.
  */
 object Logs {
-  private const val TAG = "hakuX-app"
+  private const val TAG = "RespawnX-app"
   private const val SESSIONS = 4
   private const val MAX_BYTES = 32L shl 20     /* a file stops growing here */
   private const val SESSION = "session.txt"
@@ -57,7 +57,7 @@ object Logs {
     current.mkdirs()
     val start = System.currentTimeMillis()
     File(current, SESSION).writeText(sessionInfo(app, start))
-    capture(File(current, "app.log"), "=== hakuX ${BuildConfig.VERSION_NAME}: the app, pid ${Process.myPid()}\n")
+    capture(File(current, "app.log"), "=== RespawnX ${BuildConfig.VERSION_NAME}: the app, pid ${Process.myPid()}\n")
     thread(isDaemon = true, name = "log-pack") {
       try {
         val live = liveGamePids(app)
@@ -88,7 +88,7 @@ object Logs {
    */
   fun export(context: Context, tree: Uri): String? {
     val dir = DocumentFile.fromTreeUri(context, tree) ?: return null
-    val name = "hakuX-logs-${fileStamp(System.currentTimeMillis())}"
+    val name = "RespawnX-logs-${fileStamp(System.currentTimeMillis())}"
     val doc = dir.createFile("application/zip", name) ?: return null
     val tmp = File(context.cacheDir, "logs-current.zip")
     try {
@@ -199,7 +199,7 @@ object Logs {
   }
 
   private fun sessionInfo(context: Context, start: Long): String =
-    "hakuX ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})${if (BuildConfig.DEBUG) ", debug build" else ""}\n" +
+    "RespawnX ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})${if (BuildConfig.DEBUG) ", debug build" else ""}\n" +
       "session started ${stamp(start)}\n" +
       "device ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE}), ${soc()}\n" +
       "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}), ${Build.FINGERPRINT}\n" +

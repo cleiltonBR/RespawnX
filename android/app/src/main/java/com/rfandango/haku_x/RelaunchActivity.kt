@@ -104,7 +104,7 @@ class RelaunchActivity : Activity() {
   }
 
   companion object {
-    private const val TAG = "hakuX-library"
+    private const val TAG = "RespawnX-library"
     private const val WAIT_MS = 3000L
 
     /** The frame on screen when the title rebooted, held across the core's restart. */

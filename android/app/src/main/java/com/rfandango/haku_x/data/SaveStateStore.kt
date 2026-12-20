@@ -64,7 +64,7 @@ class SaveStateStore(context: Context, gameKey: String, discUri: String? = null)
 
   companion object {
     const val SLOTS = 10
-    private const val TAG = "hakuX-library"
+    private const val TAG = "RespawnX-library"
 
     /** The slot a state file is (state's slot<N>.hxs), or null. */
     fun slotOf(path: String): Int? = Regex("""slot(\d+)\.hxs$""").find(path)?.groupValues?.get(1)?.toIntOrNull()

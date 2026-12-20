@@ -67,7 +67,7 @@ fun escolherUmCardPorDisco(candidatos: List<CandidatoCard>): Set<String> {
 
 /** The games in a folder (and its subfolders): a listing, no image is opened. */
 object GameScanner {
-  private const val TAG = "hakuX-library"
+  private const val TAG = "RespawnX-library"
   private val gameExts = setOf("iso", "xiso", "cso", "cci")
 
   /** O MIME de pasta do SAF (Document.MIME_TYPE_DIR), como texto para a lógica pura. */
