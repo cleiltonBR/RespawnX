@@ -1,3 +1,4 @@
+import java.util.Base64
 import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -70,12 +71,12 @@ android {
     create("standard") {
       dimension = "distribution"
       applicationId = "com.rfandango.haku_x"
-      resValue("string", "app_name", "hakuX")
+      resValue("string", "app_name", "RespawnX")
     }
     create("redmagic") {
       dimension = "distribution"
       applicationId = "com.kurogame.wutheringwaves.global"
-      resValue("string", "app_name", "HakuX REDMAGIC Test")
+      resValue("string", "app_name", "RespawnX REDMAGIC Test")
     }
   }
 
@@ -104,7 +105,7 @@ android {
         signingConfig = signingConfigs.getByName("ci")
       }
       applicationIdSuffix = ".debug"
-      resValue("string", "app_name", "hakuX Debug")
+      resValue("string", "app_name", "RespawnX Debug")
       ndk {
         debugSymbolLevel = "NONE"
       }
@@ -123,7 +124,7 @@ android {
     create("redmagicTest") {
       initWith(getByName("debug"))
       applicationIdSuffix = ""
-      resValue("string", "app_name", "HakuX REDMAGIC Test")
+      resValue("string", "app_name", "RespawnX REDMAGIC Test")
       isDebuggable = true
       matchingFallbacks += listOf("debug", "release")
       isMinifyEnabled = true
@@ -138,7 +139,7 @@ android {
     }
     create("seriesXTest") {
       applicationIdSuffix = ".seriesx"
-      resValue("string", "app_name", "HakuX Series X Test")
+      resValue("string", "app_name", "RespawnX Series X Test")
       isDebuggable = true
       matchingFallbacks += listOf("debug", "release")
       isMinifyEnabled = true
@@ -152,7 +153,7 @@ android {
       }
     }
     release {
-      resValue("string", "app_name", "hakuX")
+      resValue("string", "app_name", "RespawnX")
       isMinifyEnabled = true
       proguardFiles(
         getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -197,6 +198,27 @@ val syncModAssets = tasks.register<Sync>("syncModAssets") {
   into(layout.buildDirectory.dir("generated/modAssets/mods"))
 }
 tasks.named("preBuild") { dependsOn(syncModAssets) }
+
+// RespawnX identity art (launcher icons, home banner image/video) is kept as
+// base64 text in respawn-assets/ and decoded into res/ before the build, so
+// the art travels with the source. File names encode the res path with "__".
+val decodeRespawnAssets = tasks.register("decodeRespawnAssets") {
+  val srcDir = layout.projectDirectory.dir("respawn-assets").asFile
+  val resDir = layout.projectDirectory.dir("src/main/res").asFile
+  inputs.dir(srcDir)
+  doLast {
+    val groups = srcDir.listFiles { f -> f.name.contains(".b64") }
+      ?.groupBy { it.name.substringBefore(".b64") } ?: emptyMap()
+    groups.forEach { (base, parts) ->
+      val rel = base.replace("__", "/")
+      val out = File(resDir, rel)
+      out.parentFile.mkdirs()
+      val text = parts.sortedBy { it.name }.joinToString("") { it.readText() }
+      out.writeBytes(Base64.getMimeDecoder().decode(text))
+    }
+  }
+}
+tasks.named("preBuild") { dependsOn(decodeRespawnAssets) }
 
 dependencies {
   implementation("androidx.core:core-ktx:1.15.0")
