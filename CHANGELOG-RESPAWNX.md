@@ -43,6 +43,12 @@ sem prévia aprovada.
   pasta "HakuX - Arquivos Torrent" foram preservadas de propósito
   (links/dados existentes); classes e pacotes internos não foram
   renomeados. (commits `ba7c664`…`fdaa409`, em lotes)
+- **Pacote definitivo `com.cleiltonbr.respawnx`** a partir da 1.4.0
+  (aprovado pelo Cleilton): instala como aplicativo novo uma única vez
+  (saves importáveis); daí em diante, mesma assinatura permanente e
+  `versionCode` só crescente — toda versão futura instala por cima
+  preservando dados. A variante debug continua existindo ao lado
+  (`com.cleiltonbr.respawnx.debug`); builds debug anteriores preservados.
 - **Ícone novo** (opção 7 aprovada: X metálico com circuitos) — mipmaps
   mdpi–xxxhdpi, adaptive foreground/background/monochrome e round.
 - **Banner fixo animado** na tela inicial: fora da lista rolável — ao

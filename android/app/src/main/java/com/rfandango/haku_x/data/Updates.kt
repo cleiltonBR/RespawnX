@@ -37,7 +37,7 @@ object Updates {
   /** The RespawnX-FSR1-LosslessScaling releases page (the settings card opens it). */
   const val RELEASES_URL = "https://github.com/cleiltonBR/hakuX/releases"
   /** The release builds' application id (a debug build's has ".debug"): what the APK must be. */
-  private const val RELEASE_PACKAGE = "com.rfandango.haku_x"
+  private const val RELEASE_PACKAGE = "com.cleiltonbr.respawnx"
   private const val TIMEOUT_MS = 15_000
 
   class Release(

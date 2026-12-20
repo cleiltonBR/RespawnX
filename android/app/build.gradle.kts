@@ -30,7 +30,8 @@ val hasCiKeystore = ciKeystoreFile.exists() &&
   !ciKeyAlias.isNullOrBlank() &&
   !ciKeyPassword.isNullOrBlank()
 /* Definitive RespawnX identity (from 1.4.0): applicationId
- * com.rfandango.haku_x (standard flavor, no suffix), always signed with
+ * com.cleiltonbr.respawnx (standard flavor, no suffix; debug keeps its
+ * own .debug variant alongside), always signed with
  * the permanent CI keystore, and a versionCode that only ever increases
  * (never the CI run number, never lower than any shipped build: the old
  * fixed code was 1000000). Every future release MUST bump both
@@ -46,7 +47,7 @@ android {
   ndkVersion = "29.0.14206865"
 
   defaultConfig {
-    applicationId = "com.rfandango.haku_x"
+    applicationId = "com.cleiltonbr.respawnx"
     minSdk = 28
     targetSdk = 36
 
@@ -68,7 +69,7 @@ android {
   productFlavors {
     create("standard") {
       dimension = "distribution"
-      applicationId = "com.rfandango.haku_x"
+      applicationId = "com.cleiltonbr.respawnx"
       resValue("string", "app_name", "RespawnX")
     }
     create("redmagic") {
