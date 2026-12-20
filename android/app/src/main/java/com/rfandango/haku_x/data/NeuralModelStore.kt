@@ -91,7 +91,7 @@ object NeuralModelStore {
         info = validateBundle(incoming, name, sizeMb, sha)
         executable = false
       } else {
-        val contract = NeuralEngine.probe(incoming, File(context.cacheDir, "neural"))
+        val contract = NeuralEngine.probe(context, incoming, File(context.cacheDir, "neural"))
         info = "$name · $sizeMb MB · ${contract.label} · sha256 $sha…"
         executable = true
       }

@@ -7,6 +7,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.SystemClock
+import android.system.Os
 import android.util.Base64
 import android.util.Log
 import java.io.File
@@ -70,15 +71,15 @@ object NeuralEmbedded {
 
   val LUT_ASSET = Asset(
     "lutwithbgrid-fivek.onnx",
-    "cb36d6b06d6c070217ede71d15037e4989862e9c9c770718e6b34a6eca84bd48",
+    "8f1c3477b23af1e21f42fe562a6d891c815549b13f03f5d6d7b17662fc46c1ff",
   )
   val DETAIL_320 = Asset(
     "realesr-general-x4v3-320x180.onnx",
-    "2053b9699dee03f35ceceba0dc037f9a21b786db78082b11d7cf0db40a15b468",
+    "4be0695c4e2ecaf004c115b446750048abd0165f95a7231c6b308dd88da3b490",
   )
   val DETAIL_384 = Asset(
     "realesr-general-x4v3-384x216.onnx",
-    "369bd46e1e30c0d30a750da0861e1fe05321620bab3c2509998cadf0de80ad50",
+    "426e97211a4a12780701bf868ffcd0ab533ef3de05bca5dffe5adaf8e2228e9f",
   )
 
   fun detailAsset(gridWidth: Int): Asset = if (gridWidth <= 320) DETAIL_320 else DETAIL_384
@@ -218,10 +219,32 @@ object LutMath {
             sum += wg * ((1f - fr) * lut[rowBase] + fr * lut[rowBase + 1])
           }
         }
-        out[i * 3 + c] = sum.coerceIn(0f, 1f)
+        // Correction limiter: the FiveK LUT alone posterizes bright,
+        // high-contrast game scenes (crushed shadows, saturated orange
+        // edges) even at 70% blend, because alpha cannot protect a shadow
+        // the LUT already drove to black. Floor each channel at 60% of the
+        // original and cap the lift, per channel, before any blending.
+        val orig = when (c) {
+          0 -> r / 255f
+          1 -> g / 255f
+          else -> b / 255f
+        }
+        out[i * 3 + c] = sum.coerceIn(orig * 0.60f, orig + (1f - orig) * 0.55f)
+          .coerceIn(0f, 1f)
       }
     }
     return out
+  }
+
+  /**
+   * EMA weight for a real interval between corrections. A fixed alpha
+   * tuned for 30-60 fps becomes seconds of stale LUT when a correction
+   * takes over a second (CPU fallback), so alpha follows elapsed time:
+   * ~0.35 at 33 ms, ~1 (no lag) at 1.8 s.
+   */
+  fun emaAlpha(dtMs: Long): Float {
+    val dt = dtMs.coerceIn(0, 10_000) / 1000.0
+    return (1.0 - kotlin.math.exp(-dt / 0.08)).toFloat().coerceIn(0.05f, 1f)
   }
 }
 
@@ -240,21 +263,56 @@ object NeuralSessionLoader {
     }
   }
 
-  fun load(model: File, cacheDir: File, profiling: Boolean = false): Loaded {
+  @Volatile private var qnnPrepared = false
+
+  /**
+   * Android plumbing the HTP backend needs before any QNN session: the DSP
+   * looks for libQnnHtpV79Skel.so through ADSP_LIBRARY_PATH, and the stub
+   * links the vendor libcdsprpc.so (declared in the manifest). Without
+   * this the backend never starts, the EP claims zero nodes and every
+   * model falls back to CPU with the same generic ORT error — exactly
+   * what the first device test showed. The skel is also copied to private
+   * storage (readable) in case the DSP cannot read the APK library dir.
+   */
+  fun prepareQnn(context: Context) {
+    if (qnnPrepared) return
+    qnnPrepared = true
+    runCatching {
+      val nativeDir = context.applicationInfo.nativeLibraryDir
+      val skelDir = File(context.filesDir, "neural/qnn").apply { mkdirs() }
+      val skel = File(nativeDir, "libQnnHtpV79Skel.so")
+      if (skel.isFile) {
+        val copy = File(skelDir, skel.name)
+        if (!copy.isFile || copy.length() != skel.length()) {
+          skel.copyTo(copy, overwrite = true)
+        }
+        copy.setReadable(true, false)
+      }
+      val path = listOf(skelDir.absolutePath, nativeDir).joinToString(";")
+      Os.setenv("ADSP_LIBRARY_PATH", path, true)
+      Log.i(TAG, "NEURAL QNN preparado ADSP_LIBRARY_PATH=$path skel=${skel.isFile}")
+    }.onFailure {
+      Log.w(TAG, "NEURAL falha ao preparar QNN: ${it.message}")
+    }
+  }
+
+  fun load(
+    context: Context,
+    model: File,
+    cacheDir: File,
+    profiling: Boolean = false,
+  ): Loaded {
+    prepareQnn(context)
     val env = OrtEnvironment.getEnvironment()
     val qnnError: String
     try {
       val options = OrtSession.SessionOptions()
       options.setIntraOpNumThreads(1)
       options.setInterOpNumThreads(1)
-      runCatching {
-        cacheDir.mkdirs()
-        options.addConfigEntry("ep.context_enable", "1")
-        options.addConfigEntry(
-          "ep.context_file_path",
-          File(cacheDir, "neural-context-${model.name}-${model.length()}-${model.lastModified()}.onnx").absolutePath,
-        )
-      }
+      // Verbose ORT log on the QNN attempt: the EP logs whether the
+      // backend failed to start or which nodes it refused. The short
+      // PT-BR status never carries this; it lives in the log only.
+      runCatching { options.setSessionLogSeverityLevel(0) }
       options.addConfigEntry("session.disable_cpu_ep_fallback", "1")
       if (profiling) {
         runCatching { options.enableProfiling(File(cacheDir, "neural-profile").absolutePath) }
@@ -267,11 +325,11 @@ object NeuralSessionLoader {
         )
       )
       val session = env.createSession(model.absolutePath, options)
-      Log.i(TAG, "NEURAL sessao criada backend=NPU (QNN HTP) modelo=${model.name}")
-      return Loaded(session, options, "NPU (QNN HTP)")
+      Log.i(TAG, "NEURAL sessao criada backend=NPU modelo=${model.name}")
+      return Loaded(session, options, "NPU")
     } catch (error: Throwable) {
       qnnError = error.message ?: error.javaClass.simpleName
-      Log.w(TAG, "NEURAL QNN indisponivel, caindo para CPU: $qnnError")
+      Log.w(TAG, "NEURAL QNN indisponivel modelo=${model.name} erro completo: $qnnError")
     }
     val options = OrtSession.SessionOptions()
     options.setIntraOpNumThreads(4)
@@ -279,11 +337,8 @@ object NeuralSessionLoader {
       runCatching { options.enableProfiling(File(cacheDir, "neural-profile").absolutePath) }
     }
     val session = env.createSession(model.absolutePath, options)
-    Log.i(TAG, "NEURAL sessao criada backend=CPU (fallback; QNN: $qnnError) modelo=${model.name}")
-    return Loaded(
-      session, options,
-      "CPU (fallback — QNN recusou: ${qnnError.take(90)})",
-    )
+    Log.i(TAG, "NEURAL sessao criada backend=CPU modelo=${model.name} (QNN: $qnnError)")
+    return Loaded(session, options, "CPU (sem NPU)")
   }
 }
 
@@ -319,12 +374,14 @@ private fun rgbFloatsToBitmap(rgb: FloatArray, w: Int, h: Int): Bitmap {
 /** LUTwithBGrid light/colour processor (embedded, Apache-2.0). */
 class LutProcessor(context: Context, cacheDir: File, profiling: Boolean = false) : NeuralProcessor {
   private val loaded = NeuralSessionLoader.load(
-    NeuralEmbedded.materialize(context, NeuralEmbedded.LUT_ASSET), cacheDir, profiling,
+    context, NeuralEmbedded.materialize(context, NeuralEmbedded.LUT_ASSET), cacheDir, profiling,
   )
   override val backend: String get() = loaded.backend
   override val label: String = "Luz e cor (embutido)"
   private var emaLut: FloatArray? = null
   private var emaGrid: FloatArray? = null
+  private var lastRunAt = 0L
+  private var lastMean = -1f
 
   override fun run(source: Bitmap): NeuralEngine.FrameResult {
     val started = SystemClock.elapsedRealtimeNanos()
@@ -349,21 +406,42 @@ class LutProcessor(context: Context, cacheDir: File, profiling: Boolean = false)
     }
     val rawLut = lut ?: throw IllegalStateException("Modelo de luz/cor sem saída lut.")
     val rawGrid = grid ?: throw IllegalStateException("Modelo de luz/cor sem saída grid.")
-    // EMA smoothing: scene-adaptive colour must not flicker frame to frame.
-    val smoothLut = ema(emaLut, rawLut).also { emaLut = it }
-    val smoothGrid = ema(emaGrid, rawGrid).also { emaGrid = it }
-    val curves = LutMath.curveTables(smoothGrid)
     val pixels = IntArray(source.width * source.height)
     source.getPixels(pixels, 0, source.width, 0, 0, source.width, source.height)
+    // EMA smoothing against flicker, weighted by the real interval: at
+    // 0.6 corrections/s a fixed alpha carried the previous scene's LUT
+    // for ~14 s and posterized the new one. A large brightness jump
+    // resets the EMA outright (new scene, fresh LUT).
+    var mean = 0f
+    var sampled = 0
+    var i = 0
+    while (i < pixels.size) {
+      val px = pixels[i]
+      mean += (Color.red(px) + Color.green(px) + Color.blue(px)) / 765f
+      sampled++
+      i += 97
+    }
+    mean /= maxOf(1, sampled)
+    val now = SystemClock.elapsedRealtime()
+    if (lastMean >= 0f && kotlin.math.abs(mean - lastMean) > 0.18f) {
+      emaLut = null
+      emaGrid = null
+      Log.i("HakuXNeural", "NEURAL EMA resetada (mudanca de cena media $lastMean -> $mean)")
+    }
+    lastMean = mean
+    val alpha = if (lastRunAt == 0L) 1f else LutMath.emaAlpha(now - lastRunAt)
+    lastRunAt = now
+    val smoothLut = ema(emaLut, rawLut, alpha).also { emaLut = it }
+    val smoothGrid = ema(emaGrid, rawGrid, alpha).also { emaGrid = it }
+    val curves = LutMath.curveTables(smoothGrid)
     val enhanced = LutMath.apply(pixels, smoothLut, curves)
     val bitmap = rgbFloatsToBitmap(enhanced, source.width, source.height)
     val ms = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0
     return NeuralEngine.FrameResult(bitmap, ms, backend)
   }
 
-  private fun ema(previous: FloatArray?, next: FloatArray): FloatArray {
-    if (previous == null || previous.size != next.size) return next
-    val alpha = 0.35f
+  private fun ema(previous: FloatArray?, next: FloatArray, alpha: Float): FloatArray {
+    if (previous == null || previous.size != next.size || alpha >= 1f) return next
     return FloatArray(next.size) { previous[it] + (next[it] - previous[it]) * alpha }
   }
 
@@ -382,7 +460,8 @@ class DetailProcessor(
 ) : NeuralProcessor {
   private val size = NeuralEmbedded.detailSize(gridWidth)
   private val loaded = NeuralSessionLoader.load(
-    NeuralEmbedded.materialize(context, NeuralEmbedded.detailAsset(gridWidth)), cacheDir, profiling,
+    context, NeuralEmbedded.materialize(context, NeuralEmbedded.detailAsset(gridWidth)),
+    cacheDir, profiling,
   )
   override val backend: String get() = loaded.backend
   override val label: String = "Detalhe (embutido)"
@@ -467,17 +546,33 @@ object NeuralProcessors {
     profiling: Boolean = false,
   ): NeuralProcessor {
     val cacheDir = File(context.cacheDir, "neural")
+    // Detail on CPU measured 1779 ms/frame on device: never run it (or
+    // Combined) without the NPU. Light/colour on CPU is small enough to
+    // stay under the overlay's hard ceiling, so it may fall back.
+    fun requireNpu(processor: NeuralProcessor): NeuralProcessor {
+      if (processor.backend.contains("CPU")) {
+        val label = processor.label
+        processor.close()
+        throw NeuralUnavailable(
+          "$label precisa da NPU e ela não respondeu neste aparelho — " +
+            "use Luz e cor ou desligue a renderização neural."
+        )
+      }
+      return processor
+    }
     return when (choice) {
       NeuralModelChoice.LUZ_COR -> LutProcessor(context, cacheDir, profiling)
-      NeuralModelChoice.DETALHE -> DetailProcessor(context, cacheDir, gridWidth, profiling)
-      NeuralModelChoice.COMBINADO -> CombinedProcessor(context, cacheDir, gridWidth, profiling)
+      NeuralModelChoice.DETALHE ->
+        requireNpu(DetailProcessor(context, cacheDir, gridWidth, profiling))
+      NeuralModelChoice.COMBINADO ->
+        requireNpu(CombinedProcessor(context, cacheDir, gridWidth, profiling))
       NeuralModelChoice.IMPORTADO -> {
         val prefs = AppPrefs(context)
         val model = File(prefs.neuralModelPath)
         when {
           prefs.neuralModelPath.isNotBlank() && model.isFile &&
             model.extension.equals("onnx", true) ->
-            NeuralEngine.load(model, cacheDir, profiling)
+            NeuralEngine.load(context, model, cacheDir, profiling)
           prefs.neuralDllPath.isNotBlank() && File(prefs.neuralDllPath).isFile ->
             throw NeuralUnavailable(
               "DLL do DLSS 5 reconhecida e guardada (${prefs.neuralDllInfo}), mas a conversão " +

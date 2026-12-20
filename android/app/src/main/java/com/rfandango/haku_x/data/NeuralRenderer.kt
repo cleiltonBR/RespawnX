@@ -270,9 +270,14 @@ class NeuralEngine private constructor(
      * disabled so a silent CPU partition can never masquerade as NPU).
      * Falls back to a plain CPU session, named as such in [backend].
      */
-    fun load(model: File, cacheDir: File, profiling: Boolean = false): NeuralEngine {
+    fun load(
+      context: android.content.Context,
+      model: File,
+      cacheDir: File,
+      profiling: Boolean = false,
+    ): NeuralEngine {
       val env = OrtEnvironment.getEnvironment()
-      val loaded = NeuralSessionLoader.load(model, cacheDir, profiling)
+      val loaded = NeuralSessionLoader.load(context, model, cacheDir, profiling)
       try {
         val (contract, inputName, outputName) = contractOf(loaded.session)
         Log.i(TAG, "NEURAL modelo importado backend=${loaded.backend} contrato=${contract.label}")
@@ -284,8 +289,8 @@ class NeuralEngine private constructor(
     }
 
     /** Contract check without keeping a session (import validation). */
-    fun probe(model: File, cacheDir: File): NeuralMath.Contract {
-      val engine = load(model, cacheDir)
+    fun probe(context: android.content.Context, model: File, cacheDir: File): NeuralMath.Contract {
+      val engine = load(context, model, cacheDir)
       try {
         return engine.contract
       } finally {
@@ -330,8 +335,9 @@ object NeuralBenchmark {
           if (qnn + cpu > 0) partition = " \u00b7 n\u00f3s QNN $qnn / CPU $cpu"
         }
       }
+      val verdict = if (median > 80.0) " \u00b7 lento demais para jogar" else ""
       val status = "Benchmark ${processor.label}: ${"%.1f".format(median)} ms/quadro \u00b7 " +
-        "${processor.backend} \u00b7 grade ${w}px$partition"
+        "${processor.backend} \u00b7 grade ${w}px$partition$verdict"
       Log.i("HakuXNeural", "NEURAL $status tempos=${times.joinToString { "%.1f".format(it) }}")
       return Outcome(status, median, processor.backend)
     } finally {
@@ -422,7 +428,7 @@ class NeuralOverlay(
 
   private fun fail(reason: String) {
     Log.e(TAG, "NEURAL fallback: $reason")
-    AppPrefs(activity).neuralStatus = "Fallback (imagem normal): $reason"
+    AppPrefs(activity).neuralStatus = "Desligado: $reason"
     handler.post {
       view?.visibility = View.INVISIBLE
       running = false
@@ -461,8 +467,16 @@ class NeuralOverlay(
   private fun infer(frame: Bitmap) {
     val eng = engine ?: run { frame.recycle(); return }
     try {
+      val captureMean = sampledMean(frame)
       val result = eng.run(frame)
       frame.recycle()
+      // Feedback check: capture is the game surface only, so its mean
+      // must track the raw game, never the corrected overlay mean.
+      Log.i(
+        TAG,
+        "NEURAL medias captura=${"%.3f".format(captureMean)} " +
+          "overlay=${"%.3f".format(sampledMean(result.bitmap))}",
+      )
       times.addLast(result.inferenceMs)
       while (times.size > 30) times.removeFirst()
       completions++
@@ -476,12 +490,22 @@ class NeuralOverlay(
         AppPrefs(activity).neuralStatus = status
         Log.i(TAG, "NEURAL $status")
       }
-      // Sustained over-budget: shrink the grid, or give up cleanly.
+      // Hard ceiling: 3 corrections over budget already disable. Waiting
+      // for 30 samples at 1779 ms/frame meant ~53 s of stale, posterized
+      // overlay on device before any reaction.
+      if (times.size >= 3 && median > 80.0) {
+        result.bitmap.recycle()
+        fail(
+          "lento demais neste aparelho (${"%.0f".format(median)} ms por correção) — " +
+            "desligado, imagem normal"
+        )
+        return
+      }
       if (times.size >= 30) {
         val next = NeuralMath.adaptiveGrid(gridWidth, median)
         if (next == -1) {
           result.bitmap.recycle()
-          fail("inferência lenta demais (${"%.0f".format(median)} ms/quadro) — desativado para não travar o jogo")
+          fail("lento demais neste aparelho — desligado, imagem normal")
           return
         } else if (next != gridWidth) {
           Log.w(TAG, "NEURAL grade reduzida $gridWidth -> $next (mediana ${"%.1f".format(median)} ms)")
@@ -508,6 +532,25 @@ class NeuralOverlay(
       frame.recycle()
       fail("erro de inferência: ${error.message ?: error.javaClass.simpleName}")
     }
+  }
+
+  private fun sampledMean(bitmap: Bitmap): Float {
+    val stepX = max(1, bitmap.width / 32)
+    val stepY = max(1, bitmap.height / 32)
+    var sum = 0f
+    var count = 0
+    var y = stepY / 2
+    while (y < bitmap.height) {
+      var x = stepX / 2
+      while (x < bitmap.width) {
+        val px = bitmap.getPixel(x, y)
+        sum += (Color.red(px) + Color.green(px) + Color.blue(px)) / 765f
+        count++
+        x += stepX
+      }
+      y += stepY
+    }
+    return if (count == 0) 0f else sum / count
   }
 
   companion object {

@@ -323,7 +323,9 @@ class AppPrefs(context: Context) {
 
   /** Blend of the neural result over the game picture, 0-100 percent. */
   var neuralIntensityPercent: Int
-    get() = sp.getInt(KEY_NEURAL_INTENSITY, 70).coerceIn(0, 100)
+    // 50% default: the light/colour LUT posterizes bright game scenes
+    // above ~50% blend (device-proven); the slider still goes to 100.
+    get() = sp.getInt(KEY_NEURAL_INTENSITY, 50).coerceIn(0, 100)
     set(value) = sp.edit { putInt(KEY_NEURAL_INTENSITY, value.coerceIn(0, 100)) }
 
   /** Neural grid width: 320, 384, 512 or 640 (height follows the picture). */

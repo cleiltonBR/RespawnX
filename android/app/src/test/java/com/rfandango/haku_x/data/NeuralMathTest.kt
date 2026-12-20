@@ -117,6 +117,32 @@ class NeuralMathTest {
   }
 
   @Test
+  fun limitadorProtegeSombraERealce() {
+    // LUT extrema que manda tudo para preto e outra para branco: a saída
+    // tem que ficar entre 60% do original e o teto de realce, por canal.
+    val v = LutMath.VERTICES
+    val curves = LutMath.curveTables(FloatArray(6 * v * v * v))
+    val conv = FloatArray(27)
+    conv[6] = 1f; conv[9 + 7] = 1f; conv[18 + 8] = 1f
+    val pixels = intArrayOf((255 shl 24) or (51 shl 16) or (102 shl 8) or 153)
+    val black = LutMath.apply(pixels, FloatArray(3 * v * v * v), curves, conv, FloatArray(3))
+    assertEquals(51 / 255f * 0.60f, black[0], 0.001f)
+    assertEquals(153 / 255f * 0.60f, black[2], 0.001f)
+    val white = LutMath.apply(
+      pixels, FloatArray(3 * v * v * v) { 1f }, curves, conv, FloatArray(3))
+    val orig = 51 / 255f
+    assertEquals(orig + (1f - orig) * 0.55f, white[0], 0.001f)
+  }
+
+  @Test
+  fun emaAlphaSegueIntervaloReal() {
+    // ~0,35 a 33 ms (suavização original), ~1 a 1,8 s (sem LUT atrasada)
+    assertEquals(0.34f, LutMath.emaAlpha(33), 0.03f)
+    assertEquals(1f, LutMath.emaAlpha(1800), 0.01f)
+    assertTrue(LutMath.emaAlpha(0) >= 0.05f)
+  }
+
+  @Test
   fun curvasDaGradeInterpolamIntensidade() {
     val v = LutMath.VERTICES
     val grid = FloatArray(6 * v * v * v)
