@@ -29,8 +29,9 @@ import kotlin.math.sqrt
 /**
  * Neural rendering prototype (DLSS-5-style relighting, bring your own model).
  *
- * The network itself is never bundled with HakuX. The user imports an ONNX
- * model they are entitled to use; this code only runs it. Two input
+ * Embedded free models live in NeuralEmbedded.kt; this file holds the
+ * imported-model engine, benchmark and overlay. For an imported ONNX model
+ * two input
  * contracts are accepted, both float32, batch 1, static shape:
  *
  *  - 3 channels: the frame as RGB 0..1 (NCHW or NHWC);
@@ -131,19 +132,20 @@ object NeuralMath {
 /** One loaded model + session. Not thread-safe: one executor owns it. */
 class NeuralEngine private constructor(
   private val env: OrtEnvironment,
-  private val session: OrtSession,
-  private val options: OrtSession.SessionOptions,
+  private val loaded: NeuralSessionLoader.Loaded,
   val contract: NeuralMath.Contract,
-  val backend: String,
   private val inputName: String,
   private val outputName: String,
-) {
+) : NeuralProcessor {
+  private val session: OrtSession get() = loaded.session
+  override val backend: String get() = loaded.backend
+  override val label: String = "Importado (.onnx)"
   private var history: FloatArray? = null
   private var frameSeed = 0
 
   data class FrameResult(val bitmap: Bitmap, val inferenceMs: Double, val backend: String)
 
-  fun run(source: Bitmap): FrameResult {
+  override fun run(source: Bitmap): FrameResult {
     val started = SystemClock.elapsedRealtimeNanos()
     val w = contract.width
     val h = contract.height
@@ -232,12 +234,9 @@ class NeuralEngine private constructor(
     return FrameResult(bitmap, ms, backend)
   }
 
-  fun endProfiling(): String? = runCatching { session.endProfiling() }.getOrNull()
+  override fun endProfiling(): String? = runCatching { session.endProfiling() }.getOrNull()
 
-  fun close() {
-    runCatching { session.close() }
-    runCatching { options.close() }
-  }
+  override fun close() = loaded.close()
 
   companion object {
     private const val TAG = "HakuXNeural"
@@ -273,50 +272,15 @@ class NeuralEngine private constructor(
      */
     fun load(model: File, cacheDir: File, profiling: Boolean = false): NeuralEngine {
       val env = OrtEnvironment.getEnvironment()
-      val qnnError: String
+      val loaded = NeuralSessionLoader.load(model, cacheDir, profiling)
       try {
-        val options = OrtSession.SessionOptions()
-        options.setIntraOpNumThreads(1)
-        options.setInterOpNumThreads(1)
-        runCatching {
-          cacheDir.mkdirs()
-          options.addConfigEntry("ep.context_enable", "1")
-          options.addConfigEntry(
-            "ep.context_file_path",
-            File(cacheDir, "neural-context-${model.length()}-${model.lastModified()}.onnx").absolutePath,
-          )
-        }
-        options.addConfigEntry("session.disable_cpu_ep_fallback", "1")
-        if (profiling) {
-          runCatching { options.enableProfiling(File(cacheDir, "neural-profile").absolutePath) }
-        }
-        options.addQnn(
-          mapOf(
-            "backend_path" to "libQnnHtp.so",
-            "enable_htp_fp16_precision" to "1",
-            "htp_performance_mode" to "burst",
-          )
-        )
-        val session = env.createSession(model.absolutePath, options)
-        val (contract, inputName, outputName) = contractOf(session)
-        Log.i(TAG, "NEURAL sessao criada backend=NPU (QNN HTP) contrato=${contract.label}")
-        return NeuralEngine(env, session, options, contract, "NPU (QNN HTP)", inputName, outputName)
+        val (contract, inputName, outputName) = contractOf(loaded.session)
+        Log.i(TAG, "NEURAL modelo importado backend=${loaded.backend} contrato=${contract.label}")
+        return NeuralEngine(env, loaded, contract, inputName, outputName)
       } catch (error: Throwable) {
-        qnnError = error.message ?: error.javaClass.simpleName
-        Log.w(TAG, "NEURAL QNN indisponivel, caindo para CPU: $qnnError")
+        loaded.close()
+        throw error
       }
-      val options = OrtSession.SessionOptions()
-      options.setIntraOpNumThreads(4)
-      if (profiling) {
-        runCatching { options.enableProfiling(File(cacheDir, "neural-profile").absolutePath) }
-      }
-      val session = env.createSession(model.absolutePath, options)
-      val (contract, inputName, outputName) = contractOf(session)
-      Log.i(TAG, "NEURAL sessao criada backend=CPU (fallback; QNN: $qnnError) contrato=${contract.label}")
-      return NeuralEngine(
-        env, session, options, contract,
-        "CPU (fallback — QNN recusou: ${qnnError.take(90)})", inputName, outputName,
-      )
     }
 
     /** Contract check without keeping a session (import validation). */
@@ -335,12 +299,12 @@ class NeuralEngine private constructor(
 object NeuralBenchmark {
   data class Outcome(val status: String, val medianMs: Double, val backend: String)
 
-  fun run(context: android.content.Context, model: File): Outcome {
-    val cacheDir = File(context.cacheDir, "neural")
-    val engine = NeuralEngine.load(model, cacheDir, profiling = true)
+  /** Benchmarks the currently selected model (embedded or imported). */
+  fun run(context: android.content.Context, choice: NeuralModelChoice, gridWidth: Int): Outcome {
+    val processor = NeuralProcessors.create(context, choice, gridWidth, profiling = true)
     try {
-      val w = engine.contract.width
-      val h = engine.contract.height
+      val w = gridWidth
+      val h = max(64, gridWidth * 9 / 16)
       val frame = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
       val pixels = IntArray(w * h)
       for (y in 0 until h) {
@@ -351,27 +315,27 @@ object NeuralBenchmark {
       frame.setPixels(pixels, 0, w, 0, 0, w, h)
       val times = mutableListOf<Double>()
       repeat(6) { index ->
-        val result = engine.run(frame)
+        val result = processor.run(frame)
         result.bitmap.recycle()
         if (index > 0) times += result.inferenceMs // first run is warmup/compile
       }
       frame.recycle()
       val median = NeuralMath.median(times)
       var partition = ""
-      engine.endProfiling()?.let { path ->
+      processor.endProfiling()?.let { path ->
         runCatching {
           val text = File(path).readText()
           val qnn = Regex("QNNExecutionProvider").findAll(text).count()
           val cpu = Regex("CPUExecutionProvider").findAll(text).count()
-          if (qnn + cpu > 0) partition = " · nós QNN $qnn / CPU $cpu"
+          if (qnn + cpu > 0) partition = " \u00b7 n\u00f3s QNN $qnn / CPU $cpu"
         }
       }
-      val status = "Benchmark: ${"%.1f".format(median)} ms/quadro · ${engine.backend} · " +
-        "${engine.contract.label}$partition"
+      val status = "Benchmark ${processor.label}: ${"%.1f".format(median)} ms/quadro \u00b7 " +
+        "${processor.backend} \u00b7 grade ${w}px$partition"
       Log.i("HakuXNeural", "NEURAL $status tempos=${times.joinToString { "%.1f".format(it) }}")
-      return Outcome(status, median, engine.backend)
+      return Outcome(status, median, processor.backend)
     } finally {
-      engine.close()
+      processor.close()
     }
   }
 }
@@ -385,14 +349,15 @@ class NeuralOverlay(
   private val activity: Activity,
   private val surface: () -> SurfaceView?,
   private val layout: () -> ViewGroup?,
-  private val intensityPercent: Int,
+  private var intensityPercent: Int,
   private var gridWidth: Int,
   private val performanceMode: Boolean,
+  private val choice: NeuralModelChoice,
 ) {
   private val handler = Handler(Looper.getMainLooper())
   private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "hakux-neural") }
   @Volatile private var running = false
-  private var engine: NeuralEngine? = null
+  private var engine: NeuralProcessor? = null
   private var view: ImageView? = null
   private var shown: Bitmap? = null
   private val times = ArrayDeque<Double>()
@@ -400,23 +365,13 @@ class NeuralOverlay(
   private var windowStart = 0L
   private var lastStatusAt = 0L
 
+  /** Live intensity from the quick menu: only the blend alpha changes. */
+  fun setIntensity(percent: Int) {
+    intensityPercent = percent.coerceIn(0, 100)
+    handler.post { view?.alpha = intensityPercent / 100f }
+  }
+
   fun start() {
-    val prefs = AppPrefs(activity)
-    val modelPath = prefs.neuralModelPath
-    val model = File(modelPath)
-    if (modelPath.isBlank() || !model.isFile) {
-      val status = "Renderização neural ligada, mas nenhum modelo importado — importe em Configurações → Gráficos."
-      prefs.neuralStatus = status
-      Log.w(TAG, "NEURAL $status")
-      return
-    }
-    if (model.extension.equals("zip", true)) {
-      val status = "Bundle QNN importado, mas o runtime direto de bundle ainda não está ligado — " +
-        "importe o modelo em .onnx para executar neste protótipo."
-      prefs.neuralStatus = status
-      Log.w(TAG, "NEURAL $status")
-      return
-    }
     running = true
     windowStart = SystemClock.elapsedRealtime()
     val overlay = ImageView(activity).apply {
@@ -431,12 +386,20 @@ class NeuralOverlay(
       ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) }
     executor.execute {
       try {
-        val loaded = NeuralEngine.load(model, File(activity.cacheDir, "neural"))
+        val loaded = NeuralProcessors.create(activity, choice, gridWidth)
         engine = loaded
         AppPrefs(activity).neuralStatus =
-          "Modelo carregado · ${loaded.backend} · ${loaded.contract.label} · intensidade $intensityPercent%"
-        Log.i(TAG, "NEURAL modelo carregado backend=${loaded.backend} contrato=${loaded.contract.label}")
+          "Modelo ${loaded.label} carregado \u00b7 ${loaded.backend} \u00b7 intensidade $intensityPercent%"
+        Log.i(TAG, "NEURAL modelo carregado escolha=${choice.key} backend=${loaded.backend}")
         handler.post { capture() }
+      } catch (error: NeuralUnavailable) {
+        val status = error.message ?: "Modelo neural indispon\u00edvel."
+        AppPrefs(activity).neuralStatus = status
+        Log.w(TAG, "NEURAL $status")
+        handler.post {
+          view?.visibility = View.INVISIBLE
+          running = false
+        }
       } catch (error: Throwable) {
         fail("Falha ao carregar o modelo neural: ${error.message ?: error.javaClass.simpleName}")
       }
@@ -508,7 +471,7 @@ class NeuralOverlay(
       val fps = if (now > windowStart) completions * 1000.0 / (now - windowStart) else 0.0
       if (now - lastStatusAt > 2000) {
         lastStatusAt = now
-        val status = "Ativo · ${eng.backend} · ${"%.1f".format(median)} ms/quadro · " +
+        val status = "Ativo · ${eng.label} · ${eng.backend} · ${"%.1f".format(median)} ms/quadro · " +
           "${"%.1f".format(fps)} correções/s · grade ${gridWidth}px · intensidade $intensityPercent%"
         AppPrefs(activity).neuralStatus = status
         Log.i(TAG, "NEURAL $status")

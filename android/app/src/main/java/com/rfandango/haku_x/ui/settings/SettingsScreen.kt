@@ -60,6 +60,7 @@ import com.rfandango.haku_x.data.AppPrefs
 import com.rfandango.haku_x.data.Logs
 import com.rfandango.haku_x.data.LosslessDllStore
 import com.rfandango.haku_x.data.NeuralBenchmark
+import com.rfandango.haku_x.data.NeuralModelChoice
 import com.rfandango.haku_x.data.NeuralModelStore
 import com.rfandango.haku_x.data.PreviousVersion
 import com.rfandango.haku_x.data.Storage
@@ -140,7 +141,9 @@ fun SettingsScreen(
   var neuralIntensity by remember { mutableIntStateOf(prefs.neuralIntensityPercent) }
   var neuralGrid by remember { mutableIntStateOf(prefs.neuralGridWidth) }
   var neuralPerformance by remember { mutableStateOf(prefs.neuralPerformanceMode) }
+  var neuralChoice by remember { mutableStateOf(NeuralModelChoice.fromKey(prefs.neuralModelChoice)) }
   var neuralModelInfo by remember { mutableStateOf(prefs.neuralModelInfo) }
+  var neuralDllInfo by remember { mutableStateOf(prefs.neuralDllInfo) }
   var neuralStatus by remember { mutableStateOf(prefs.neuralStatus) }
   var neuralBusy by remember { mutableStateOf(false) }
   var anisotropyEnabled by remember { mutableStateOf(prefs.anisotropyEnabled) }
@@ -269,12 +272,13 @@ fun SettingsScreen(
         }
         neuralBusy = false
         neuralModelInfo = prefs.neuralModelInfo
+        neuralDllInfo = prefs.neuralDllInfo
         neuralStatus = prefs.neuralStatus
         result.onSuccess { imported ->
           Toast.makeText(
             context,
             if (imported.executable) "Modelo neural importado e validado."
-            else "Bundle importado. Importe o .onnx para executar neste protótipo.",
+            else "Arquivo reconhecido e guardado. Veja o estado na seção neural.",
             Toast.LENGTH_LONG,
           ).show()
         }.onFailure { error ->
@@ -771,20 +775,34 @@ fun SettingsScreen(
       )
       Section("RENDERIZAÇÃO NEURAL")
       Hint(
-        "Protótipo de relighting neural estilo DLSS 5: uma rede recria luz e materiais sobre o quadro, " +
-          "rodando na NPU Hexagon (QNN) quando o modelo permite. O HakuX não traz modelo nenhum embutido: " +
-          "importe um arquivo .onnx seu, de uma instalação que você possua. Sem modelo, nada é simulado — " +
-          "a imagem fica normal. Se a inferência falhar ou ficar lenta demais, o jogo volta sozinho para a imagem normal.",
+        "Protótipo de realce neural estilo DLSS 5, rodando na NPU Hexagon (QNN) quando o modelo permite. " +
+          "Modelos livres já vêm embutidos: Luz e cor (LUTwithBGrid), Detalhe (Real-ESRGAN) e Combinado. " +
+          "Você também pode importar um .onnx seu; a DLL nvngx_dlssnr.dll é reconhecida e guardada, mas a " +
+          "conversão para execução ainda não está ligada. Se a inferência falhar ou ficar lenta demais, " +
+          "o jogo volta sozinho para a imagem normal.",
       )
       SwitchItem(
         title = "Renderização neural (experimental)",
         summary = when {
-          neuralModelInfo.isBlank() -> "Desligada por padrão · falta importar o modelo abaixo"
-          neuralEnabled -> "Ligada · vale a partir da próxima vez que o jogo iniciar"
-          else -> "Desligada · modelo pronto para usar"
+          neuralEnabled -> "Ligada · ${neuralChoice.label} · vale a partir da próxima vez que o jogo iniciar"
+          else -> "Desligada por padrão · ${neuralChoice.label} pronto para usar"
         },
         checked = neuralEnabled,
         onChange = { neuralEnabled = it; prefs.neuralEnabled = it },
+      )
+      val neuralChoices = NeuralModelChoice.entries
+      GraphicsSlider(
+        title = "Modelo neural",
+        valueLabel = neuralChoice.label,
+        value = neuralChoices.indexOf(neuralChoice).coerceAtLeast(0).toFloat(),
+        valueRange = 0f..(neuralChoices.lastIndex).toFloat(),
+        steps = neuralChoices.size - 2,
+        startLabel = "Luz e cor",
+        endLabel = "Importado",
+        onValueChange = {
+          neuralChoice = neuralChoices[it.toInt().coerceIn(0, neuralChoices.lastIndex)]
+          prefs.neuralModelChoice = neuralChoice.key
+        },
       )
       GraphicsSlider(
         title = "Intensidade",
@@ -816,13 +834,16 @@ fun SettingsScreen(
         onChange = { neuralPerformance = it; prefs.neuralPerformanceMode = it },
       )
       ListItem(
-        headlineContent = { Text("Importar modelo neural (.onnx ou bundle .zip)") },
+        headlineContent = { Text("Importar modelo neural (.onnx, bundle .zip ou DLL do DLSS 5)") },
         supportingContent = {
           Text(
             when {
               neuralBusy -> "Trabalhando… a primeira compilação na NPU pode levar minutos"
+              neuralModelInfo.isNotBlank() && neuralDllInfo.isNotBlank() ->
+                "$neuralModelInfo\nDLL: $neuralDllInfo"
               neuralModelInfo.isNotBlank() -> neuralModelInfo
-              else -> "Nenhum modelo importado · toque para escolher o seu arquivo"
+              neuralDllInfo.isNotBlank() -> "DLL: $neuralDllInfo"
+              else -> "Nenhum arquivo importado · os modelos embutidos funcionam sem importar"
             },
           )
         },
@@ -839,17 +860,19 @@ fun SettingsScreen(
             },
           )
         },
-        modifier = Modifier.clickable(enabled = !neuralBusy && neuralModelInfo.isNotBlank()) {
-          val model = File(prefs.neuralModelPath)
-          if (!model.isFile || model.extension.equals("zip", true)) {
-            neuralStatus = "Benchmark precisa do modelo em .onnx importado; bundle .zip ainda não executa direto."
+        modifier = Modifier.clickable(enabled = !neuralBusy) {
+          if (neuralChoice == NeuralModelChoice.IMPORTADO &&
+            !(File(prefs.neuralModelPath).isFile &&
+              File(prefs.neuralModelPath).extension.equals("onnx", true))) {
+            neuralStatus = "Benchmark do modelo importado precisa de um .onnx importado; " +
+              "bundle .zip e DLL ainda não executam direto. Escolha um modelo embutido para medir agora."
             prefs.neuralStatus = neuralStatus
           } else {
             neuralBusy = true
             neuralStatus = "Benchmark rodando… a primeira compilação na NPU pode levar minutos."
             scope.launch {
               val result = runCatching {
-                withContext(Dispatchers.IO) { NeuralBenchmark.run(context, model) }
+                withContext(Dispatchers.IO) { NeuralBenchmark.run(context, neuralChoice, neuralGrid) }
               }
               neuralBusy = false
               neuralStatus = result.fold(
@@ -861,13 +884,14 @@ fun SettingsScreen(
           }
         },
       )
-      if (neuralModelInfo.isNotBlank()) {
+      if (neuralModelInfo.isNotBlank() || neuralDllInfo.isNotBlank()) {
         ListItem(
-          headlineContent = { Text("Remover modelo neural") },
+          headlineContent = { Text("Remover arquivos neurais importados") },
           supportingContent = { Text("Apaga a cópia guardada nos dados privados do HakuX") },
           modifier = Modifier.clickable(enabled = !neuralBusy) {
             NeuralModelStore.remove(context)
             neuralModelInfo = ""
+            neuralDllInfo = ""
             neuralStatus = prefs.neuralStatus
           },
         )

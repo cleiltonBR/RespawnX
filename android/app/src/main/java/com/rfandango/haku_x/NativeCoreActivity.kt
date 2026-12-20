@@ -61,6 +61,8 @@ import com.rfandango.haku_x.data.ModCatalog
 import com.rfandango.haku_x.data.ModChoices
 import com.rfandango.haku_x.data.ModRun
 import com.rfandango.haku_x.data.Network
+import com.rfandango.haku_x.data.GameSetting
+import com.rfandango.haku_x.data.NeuralModelChoice
 import com.rfandango.haku_x.data.NeuralOverlay
 import com.rfandango.haku_x.data.PastaJogoException
 import com.rfandango.haku_x.data.PlayerSlot
@@ -768,12 +770,19 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       intensityPercent = settings.neuralIntensityPercent,
       gridWidth = settings.neuralGridWidth,
       performanceMode = prefs.neuralPerformanceMode,
+      choice = NeuralModelChoice.fromKey(settings.neuralModelChoice),
     ).also { it.start() }
   }
 
   private fun stopNeuralOverlay() {
     neuralOverlay?.stop()
     neuralOverlay = null
+  }
+
+  /** Quick-menu neural changes apply live: rebuild the overlay in place. */
+  private fun restartNeuralOverlay() {
+    stopNeuralOverlay()
+    startNeuralOverlay()
   }
 
   /**
@@ -2559,6 +2568,55 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         onDragEnd = { setMenuDimmed(false, null) },
       )
       addQuickRow(container, anisoRow.view)
+      // Neural rendering: same global/per-game preferences as the main
+      // settings (no separate quick-menu state); import and benchmark stay
+      // in Configurações. Changes apply live by rebuilding the overlay.
+      val neuralSettings = RunSettings(prefs, gameOverrides())
+      fun writeNeural(setting: GameSetting, value: String, global: () -> Unit) {
+        global()
+        gameOverrides()?.set(setting, value)
+      }
+      lateinit var neuralIntensityRow: SliderRow
+      lateinit var neuralModelRow: CycleRow
+      addQuickRow(container, quickSwitch(
+        "Renderização neural (experimental)",
+        neuralSettings.neuralEnabled,
+      ) { on ->
+        writeNeural(GameSetting.NEURAL, on.toString()) { prefs.neuralEnabled = on }
+        neuralIntensityRow.setEnabled(on)
+        restartNeuralOverlay()
+      }.view)
+      val neuralChoices = NeuralModelChoice.entries
+      neuralModelRow = quickCycle(
+        "Modelo neural",
+        NeuralModelChoice.fromKey(neuralSettings.neuralModelChoice).label,
+      ) {
+        val current = NeuralModelChoice.fromKey(
+          RunSettings(prefs, gameOverrides()).neuralModelChoice)
+        val next = neuralChoices[(neuralChoices.indexOf(current) + 1) % neuralChoices.size]
+        writeNeural(GameSetting.NEURAL_MODEL, next.key) { prefs.neuralModelChoice = next.key }
+        neuralModelRow.valueView.text = next.label
+        restartNeuralOverlay()
+      }
+      addQuickRow(container, neuralModelRow.view)
+      neuralIntensityRow = makeSliderRow(
+        title = "Intensidade neural",
+        initial = neuralSettings.neuralIntensityPercent.coerceIn(0, 100),
+        max = 100,
+        valueLabel = { "$it%" },
+        startLabel = "0%",
+        endLabel = "100%",
+        enabled = neuralSettings.neuralEnabled,
+        onValueChange = {
+          writeNeural(GameSetting.NEURAL_INTENSITY, it.toString()) {
+            prefs.neuralIntensityPercent = it
+          }
+          neuralOverlay?.setIntensity(it)
+        },
+        onDragStart = { setMenuDimmed(true, neuralIntensityRow.view) },
+        onDragEnd = { setMenuDimmed(false, null) },
+      )
+      addQuickRow(container, neuralIntensityRow.view)
     }
 
     fun lsfgRows(container: LinearLayout) {
@@ -2659,7 +2717,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         add(MenuEntry("showControls", MenuIconKind.DIAMOND, "Mostrar controles", if (shown) "Ocultar os controles na tela" else "Mostrar os controles na tela"))
         add(MenuEntry("players", MenuIconKind.GEAR_PLUS, getString(R.string.overlay_menu_controllers), "Configurar jogadores conectados"))
         add(MenuEntry("overlay", MenuIconKind.INFO, "Informações na tela", "FPS, RAM, FSR, NIS, CAS, GPU e texturas"))
-        add(MenuEntry("graphics", MenuIconKind.MONITOR, "Imagem e gráficos", "FSR 1.0, CAS, NIS, resolução e filtros"))
+        add(MenuEntry("graphics", MenuIconKind.MONITOR, "Imagem e gráficos", "FSR 1.0, CAS, NIS, neural, resolução e filtros"))
         add(MenuEntry("postfx", MenuIconKind.SPARKLE, "Pós-processamento", "ReShade: efeitos .fx com parâmetros"))
         add(MenuEntry("lsfg", MenuIconKind.TEXT_LSFG, "LSFG • Geração de quadros", "Multiplicador, desempenho e Flow Scale"))
         if (nativeStatesAvailable()) {

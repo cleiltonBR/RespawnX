@@ -1,10 +1,36 @@
 Renderização neural (experimental) — avisos e créditos
 
-O HakuX não inclui, baixa nem redistribui modelo neural algum. O arquivo
-de modelo é fornecido pelo próprio usuário, importado no app e guardado
-nos dados privados, para uso pessoal. Pesos/DLL proprietários de terceiros
-continuam sob os termos dos seus donos; nenhum direito sobre eles é
-concedido por este app.
+Modelos livres embutidos neste app (funcionam sem importação):
+
+- LUTwithBGrid — Wontae Kim & Nam Ik Cho (Seoul National University),
+  ECCV 2024. Pesos FiveK sRGB. Licença Apache License 2.0
+  (texto completo em licenses/Apache-2.0-LUTwithBGrid.txt).
+  https://github.com/WontaeaeKim/LUTwithBGrid
+  Modificação do HakuX: o grafo ONNX foi cortado para as saídas lut/grid
+  (a saída de imagem do export público estava quebrada) e a aplicação
+  (slicing da grade, conv 1x1 e LUT 3D trilinear) foi reimplementada no
+  app seguindo a semântica do kernel original dos autores.
+  SHA-256 do modelo embutido:
+  cb36d6b06d6c070217ede71d15037e4989862e9c9c770718e6b34a6eca84bd48
+
+- Real-ESRGAN general-x4v3 — Xintao Wang e contribuidores.
+  Licença BSD 3-Clause (texto completo em
+  licenses/BSD-3-Clause-Real-ESRGAN.txt).
+  https://github.com/xinntao/Real-ESRGAN
+  Modificação do HakuX: buckets de shape estático 320x180 e 384x216 com
+  pesos armazenados em FP16 (valores idênticos aos pesos oficiais).
+  SHA-256 dos modelos embutidos:
+  2053b9699dee03f35ceceba0dc037f9a21b786db78082b11d7cf0db40a15b468
+  369bd46e1e30c0d30a750da0861e1fe05321620bab3c2509998cadf0de80ad50
+
+Arquivo importado pelo usuário:
+
+O usuário pode importar um modelo .onnx próprio, um bundle .zip ou a DLL
+nvngx_dlssnr.dll de uma instalação que ele possua. O arquivo fica guardado
+nos dados privados do app, para uso pessoal. A DLL é apenas reconhecida e
+guardada: nenhum peso é extraído, convertido ou executado a partir dela
+neste protótipo, e nenhum direito sobre software de terceiros é concedido
+por este app.
 
 Componentes usados por este protótipo:
 - ONNX Runtime (Microsoft) — licença MIT.

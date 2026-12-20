@@ -90,6 +90,74 @@ class NeuralMathTest {
   }
 
   @Test
+  fun lutIdentidadePreservaCor() {
+    // LUT identidade 17^3 (eixos [canal,b,g,r]), grade zerada e conv que
+    // passa só os canais RGB: a saída tem que ser a entrada.
+    val v = LutMath.VERTICES
+    val lut = FloatArray(3 * v * v * v)
+    for (b in 0 until v) for (g in 0 until v) for (r in 0 until v) {
+      val base = b * v * v + g * v + r
+      lut[base] = r / (v - 1f)
+      lut[v * v * v + base] = g / (v - 1f)
+      lut[2 * v * v * v + base] = b / (v - 1f)
+    }
+    val curves = LutMath.curveTables(FloatArray(6 * v * v * v))
+    val conv = FloatArray(27)
+    conv[6] = 1f; conv[9 + 7] = 1f; conv[18 + 8] = 1f // identidade nos canais 6,7,8 (RGB)
+    val pixels = intArrayOf(
+      (255 shl 24) or (255 shl 16),                       // vermelho puro
+      (255 shl 24) or (128 shl 16) or (128 shl 8) or 128, // cinza médio
+      (255 shl 24) or (89 shl 16) or (140 shl 8) or 217,  // azul céu
+    )
+    val out = LutMath.apply(pixels, lut, curves, conv, FloatArray(3))
+    assertEquals(1f, out[0], 0.01f); assertEquals(0f, out[1], 0.01f); assertEquals(0f, out[2], 0.01f)
+    assertEquals(128 / 255f, out[3], 0.01f)
+    assertEquals(89 / 255f, out[6], 0.01f)
+    assertEquals(217 / 255f, out[8], 0.01f)
+  }
+
+  @Test
+  fun curvasDaGradeInterpolamIntensidade() {
+    val v = LutMath.VERTICES
+    val grid = FloatArray(6 * v * v * v)
+    // canal 0: curva identidade intensidade/16 nos vértices
+    for (i in 0 until v) grid[i * v * v] = i / (v - 1f)
+    val curves = LutMath.curveTables(grid)
+    assertEquals(0f, curves[0][0], 0.001f)
+    assertEquals(1f, curves[0][255], 0.001f)
+    assertEquals(128 / 255f, curves[0][128], 0.01f)
+    assertEquals(0f, curves[1][200], 0.001f) // canal zerado continua zero
+  }
+
+  @Test
+  fun escolhaDeModeloPorChave() {
+    assertEquals(NeuralModelChoice.LUZ_COR, NeuralModelChoice.fromKey("luz-cor"))
+    assertEquals(NeuralModelChoice.DETALHE, NeuralModelChoice.fromKey("detalhe"))
+    assertEquals(NeuralModelChoice.COMBINADO, NeuralModelChoice.fromKey("combinado"))
+    assertEquals(NeuralModelChoice.IMPORTADO, NeuralModelChoice.fromKey("importado"))
+    assertEquals(NeuralModelChoice.LUZ_COR, NeuralModelChoice.fromKey(null))
+    assertEquals(NeuralModelChoice.LUZ_COR, NeuralModelChoice.fromKey("desconhecido"))
+  }
+
+  @Test
+  fun versaoDaDllLidaDoRecursoUtf16() {
+    val file = java.io.File.createTempFile("nvngx_dlssnr", ".dll")
+    try {
+      val marker = "FileVersion".toByteArray(Charsets.UTF_16LE)
+      val value = "310.8.0.0".toByteArray(Charsets.UTF_16LE)
+      file.writeBytes(
+        byteArrayOf('M'.code.toByte(), 'Z'.code.toByte()) + ByteArray(64) +
+          marker + byteArrayOf(0, 0, 0, 0) + value + byteArrayOf(0, 0)
+      )
+      assertEquals("310.8.0.0", NeuralModelStore.readFileVersion(file))
+      file.writeBytes(byteArrayOf('M'.code.toByte(), 'Z'.code.toByte()) + ByteArray(64))
+      assertNull(NeuralModelStore.readFileVersion(file))
+    } finally {
+      file.delete()
+    }
+  }
+
+  @Test
   fun mediana() {
     assertEquals(0.0, NeuralMath.median(emptyList()), 0.0)
     assertEquals(3.0, NeuralMath.median(listOf(5.0, 1.0, 3.0)), 0.0)

@@ -1,0 +1,499 @@
+package com.rfandango.haku_x.data
+
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.os.SystemClock
+import android.util.Base64
+import android.util.Log
+import java.io.File
+import java.nio.FloatBuffer
+import java.security.MessageDigest
+
+/**
+ * Embedded free neural models + the model selector.
+ *
+ * Two openly licensed models ship inside the APK so the neural option works
+ * without any import:
+ *
+ *  - "Luz e cor": LUTwithBGrid (Kim & Cho, ECCV 2024), Apache-2.0, FiveK
+ *    weights. The network predicts a bilateral grid + a 3D LUT from the
+ *    frame; HakuX applies them with the original kernel semantics (the
+ *    exported graph's own image output is broken upstream — a blue veil —
+ *    so the embedded graph is cut to the lut/grid outputs and the slicing,
+ *    1x1 conv and trilinear LUT application live here, validated against
+ *    the authors' reference result).
+ *  - "Detalhe": Real-ESRGAN general-x4v3 (Xintao Wang), BSD-3-Clause.
+ *    Static-shape buckets (320x180 / 384x216) with FP16-stored weights,
+ *    output 4x. On the Hexagon NPU this is a half-rate correction; on CPU
+ *    fallback it will be slow and the overlay's adaptation turns it off
+ *    cleanly instead of dragging the game.
+ *  - "Combinado": light/colour first, then detail.
+ *  - "Importado": the user's own .onnx (see NeuralModelStore). A DLL or
+ *    bundle import is recognised and kept, never executed or extracted.
+ *
+ * Models are stored in the APK as base64 text assets and decoded once into
+ * private storage, SHA-256 verified, because the session loader needs a
+ * real file path. Licences and credits: assets/neural/NOTICES.txt.
+ */
+enum class NeuralModelChoice(val key: String, val label: String) {
+  LUZ_COR("luz-cor", "Luz e cor (embutido)"),
+  DETALHE("detalhe", "Detalhe (embutido)"),
+  COMBINADO("combinado", "Combinado (embutido)"),
+  IMPORTADO("importado", "Importado (.onnx)");
+
+  companion object {
+    fun fromKey(key: String?): NeuralModelChoice =
+      entries.firstOrNull { it.key == key } ?: LUZ_COR
+  }
+}
+
+/** The chosen model cannot run right now; [message] is the honest PT-BR state. */
+class NeuralUnavailable(message: String) : IllegalStateException(message)
+
+/** One runnable neural correction. Not thread-safe: one executor owns it. */
+interface NeuralProcessor {
+  val backend: String
+  val label: String
+  fun run(source: Bitmap): NeuralEngine.FrameResult
+  fun endProfiling(): String?
+  fun close()
+}
+
+object NeuralEmbedded {
+  private const val TAG = "HakuXNeural"
+
+  data class Asset(val name: String, val sha256: String)
+
+  val LUT_ASSET = Asset(
+    "lutwithbgrid-fivek.onnx",
+    "cb36d6b06d6c070217ede71d15037e4989862e9c9c770718e6b34a6eca84bd48",
+  )
+  val DETAIL_320 = Asset(
+    "realesr-general-x4v3-320x180.onnx",
+    "2053b9699dee03f35ceceba0dc037f9a21b786db78082b11d7cf0db40a15b468",
+  )
+  val DETAIL_384 = Asset(
+    "realesr-general-x4v3-384x216.onnx",
+    "369bd46e1e30c0d30a750da0861e1fe05321620bab3c2509998cadf0de80ad50",
+  )
+
+  fun detailAsset(gridWidth: Int): Asset = if (gridWidth <= 320) DETAIL_320 else DETAIL_384
+  fun detailSize(gridWidth: Int): Pair<Int, Int> =
+    if (gridWidth <= 320) 320 to 180 else 384 to 216
+
+  /** Decodes the base64 asset into private storage once, hash-verified. */
+  fun materialize(context: Context, asset: Asset): File {
+    val dir = File(context.filesDir, "neural/embedded").apply { mkdirs() }
+    val target = File(dir, asset.name)
+    if (target.isFile && sha256(target) == asset.sha256) return target
+    val text = context.assets.open("neural/models/${asset.name}.b64")
+      .bufferedReader().use { it.readText() }
+    val bytes = Base64.decode(text, Base64.DEFAULT)
+    val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+      .joinToString("") { "%02x".format(it) }
+    if (digest != asset.sha256) {
+      throw IllegalStateException("Modelo embutido ${asset.name} não confere (sha256).")
+    }
+    val tmp = File(dir, asset.name + ".tmp")
+    tmp.writeBytes(bytes)
+    if (!tmp.renameTo(target)) {
+      tmp.delete()
+      throw IllegalStateException("Não foi possível guardar o modelo embutido ${asset.name}.")
+    }
+    Log.i(TAG, "NEURAL modelo embutido extraido ${asset.name} ${bytes.size} bytes sha256 ok")
+    return target
+  }
+
+  private fun sha256(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { stream ->
+      val buffer = ByteArray(256 * 1024)
+      while (true) {
+        val read = stream.read(buffer)
+        if (read < 0) break
+        digest.update(buffer, 0, read)
+      }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+  }
+}
+
+/**
+ * LUTwithBGrid application math, pure and unit-testable.
+ *
+ * Original kernel semantics (the model was trained with them): the
+ * bilateral grid is sliced at (channel intensity, y=0, x=0) — integer
+ * division in the upstream kernel fixes the spatial coordinates at 0, so
+ * the grid acts as 6 intensity curves. The 6 sliced values concat with
+ * RGB (9 channels), a 1x1 conv mixes to 3, clamp 0..1, then the predicted
+ * 17^3 LUT applies trilinearly with tensor axes [channel, b, g, r].
+ */
+object LutMath {
+  const val VERTICES = 17
+
+  // slice.conv_1d weight [3][9] + bias [3], FiveK weights (Apache-2.0).
+  val CONV_WEIGHT = floatArrayOf(
+    -0.3195746839046478f, 0.06367846578359604f, 0.6202676892280579f,
+    0.12925611436367035f, 0.29521650075912476f, 0.06714191287755966f,
+    0.011224798858165741f, 0.4270329773426056f, -0.2008805274963379f,
+    0.6500154137611389f, 0.08628107607364655f, -0.03622870892286301f,
+    -0.1030246913433075f, -0.4957723319530487f, 0.3850865960121155f,
+    0.22417424619197845f, -0.23404650390148163f, 0.14289990067481995f,
+    -0.29784879088401794f, 0.37731868028640747f, -0.475191205739975f,
+    -0.19689393043518066f, 0.3911159634590149f, -0.3291078209877014f,
+    0.39920544624328613f, 0.5185802578926086f, 0.8716278672218323f,
+  )
+  val CONV_BIAS = floatArrayOf(0.08970702439546585f, 0.1975286304950714f, 0.2662171423435211f)
+
+  /** Curve tables [6][256]: sliced grid value per 8-bit intensity. */
+  fun curveTables(grid: FloatArray): Array<FloatArray> {
+    // grid layout [6][17][17][17], axes [channel, intensity, y, x]; y=x=0.
+    val tables = Array(6) { FloatArray(256) }
+    for (ch in 0 until 6) {
+      val base = ch * VERTICES * VERTICES * VERTICES
+      for (v in 0 until 256) {
+        val pos = v / 255f * (VERTICES - 1)
+        val lo = pos.toInt().coerceIn(0, VERTICES - 2)
+        val frac = pos - lo
+        val a = grid[base + lo * VERTICES * VERTICES]
+        val b = grid[base + (lo + 1) * VERTICES * VERTICES]
+        tables[ch][v] = a + (b - a) * frac
+      }
+    }
+    return tables
+  }
+
+  /**
+   * Applies curves+conv+LUT to interleaved 8-bit RGB [pixels] (ARGB ints).
+   * [lut] layout [3][17][17][17], axes [channel, b, g, r].
+   * Returns interleaved RGB floats 0..1.
+   */
+  fun apply(
+    pixels: IntArray,
+    lut: FloatArray,
+    curves: Array<FloatArray>,
+    convWeight: FloatArray = CONV_WEIGHT,
+    convBias: FloatArray = CONV_BIAS,
+  ): FloatArray {
+    val out = FloatArray(pixels.size * 3)
+    val nine = FloatArray(9)
+    val mixed = FloatArray(3)
+    for (i in pixels.indices) {
+      val px = pixels[i]
+      val r = (px shr 16) and 0xFF
+      val g = (px shr 8) and 0xFF
+      val b = px and 0xFF
+      nine[0] = curves[0][r]; nine[1] = curves[1][r]
+      nine[2] = curves[2][g]; nine[3] = curves[3][g]
+      nine[4] = curves[4][b]; nine[5] = curves[5][b]
+      nine[6] = r / 255f; nine[7] = g / 255f; nine[8] = b / 255f
+      for (c in 0..2) {
+        var sum = convBias[c]
+        val row = c * 9
+        for (k in 0..8) sum += convWeight[row + k] * nine[k]
+        mixed[c] = sum.coerceIn(0f, 1f)
+      }
+      // Trilinear LUT sample.
+      val pr = mixed[0] * (VERTICES - 1)
+      val pg = mixed[1] * (VERTICES - 1)
+      val pb = mixed[2] * (VERTICES - 1)
+      val r0 = pr.toInt().coerceIn(0, VERTICES - 2)
+      val g0 = pg.toInt().coerceIn(0, VERTICES - 2)
+      val b0 = pb.toInt().coerceIn(0, VERTICES - 2)
+      val fr = pr - r0
+      val fg = pg - g0
+      val fb = pb - b0
+      for (c in 0..2) {
+        val base = c * VERTICES * VERTICES * VERTICES
+        var sum = 0f
+        for (db in 0..1) {
+          val wb = if (db == 1) fb else 1f - fb
+          for (dg in 0..1) {
+            val wg = wb * (if (dg == 1) fg else 1f - fg)
+            val rowBase = base + (b0 + db) * VERTICES * VERTICES + (g0 + dg) * VERTICES + r0
+            sum += wg * ((1f - fr) * lut[rowBase] + fr * lut[rowBase + 1])
+          }
+        }
+        out[i * 3 + c] = sum.coerceIn(0f, 1f)
+      }
+    }
+    return out
+  }
+}
+
+/** Shared ORT session loading: QNN HTP first, named CPU fallback. */
+object NeuralSessionLoader {
+  private const val TAG = "HakuXNeural"
+
+  class Loaded(
+    val session: OrtSession,
+    val options: OrtSession.SessionOptions,
+    val backend: String,
+  ) {
+    fun close() {
+      runCatching { session.close() }
+      runCatching { options.close() }
+    }
+  }
+
+  fun load(model: File, cacheDir: File, profiling: Boolean = false): Loaded {
+    val env = OrtEnvironment.getEnvironment()
+    val qnnError: String
+    try {
+      val options = OrtSession.SessionOptions()
+      options.setIntraOpNumThreads(1)
+      options.setInterOpNumThreads(1)
+      runCatching {
+        cacheDir.mkdirs()
+        options.addConfigEntry("ep.context_enable", "1")
+        options.addConfigEntry(
+          "ep.context_file_path",
+          File(cacheDir, "neural-context-${model.name}-${model.length()}-${model.lastModified()}.onnx").absolutePath,
+        )
+      }
+      options.addConfigEntry("session.disable_cpu_ep_fallback", "1")
+      if (profiling) {
+        runCatching { options.enableProfiling(File(cacheDir, "neural-profile").absolutePath) }
+      }
+      options.addQnn(
+        mapOf(
+          "backend_path" to "libQnnHtp.so",
+          "enable_htp_fp16_precision" to "1",
+          "htp_performance_mode" to "burst",
+        )
+      )
+      val session = env.createSession(model.absolutePath, options)
+      Log.i(TAG, "NEURAL sessao criada backend=NPU (QNN HTP) modelo=${model.name}")
+      return Loaded(session, options, "NPU (QNN HTP)")
+    } catch (error: Throwable) {
+      qnnError = error.message ?: error.javaClass.simpleName
+      Log.w(TAG, "NEURAL QNN indisponivel, caindo para CPU: $qnnError")
+    }
+    val options = OrtSession.SessionOptions()
+    options.setIntraOpNumThreads(4)
+    if (profiling) {
+      runCatching { options.enableProfiling(File(cacheDir, "neural-profile").absolutePath) }
+    }
+    val session = env.createSession(model.absolutePath, options)
+    Log.i(TAG, "NEURAL sessao criada backend=CPU (fallback; QNN: $qnnError) modelo=${model.name}")
+    return Loaded(
+      session, options,
+      "CPU (fallback — QNN recusou: ${qnnError.take(90)})",
+    )
+  }
+}
+
+private fun bitmapToNchw(source: Bitmap, w: Int, h: Int): FloatBuffer {
+  val scaled = if (source.width == w && source.height == h) source
+    else Bitmap.createScaledBitmap(source, w, h, true)
+  val pixels = IntArray(w * h)
+  scaled.getPixels(pixels, 0, w, 0, 0, w, h)
+  if (scaled !== source) scaled.recycle()
+  val input = FloatBuffer.allocate(3 * w * h)
+  for (i in pixels.indices) {
+    val px = pixels[i]
+    input.put(i, Color.red(px) / 255f)
+    input.put(w * h + i, Color.green(px) / 255f)
+    input.put(2 * w * h + i, Color.blue(px) / 255f)
+  }
+  input.rewind()
+  return input
+}
+
+private fun rgbFloatsToBitmap(rgb: FloatArray, w: Int, h: Int): Bitmap {
+  val pixels = IntArray(w * h)
+  for (i in pixels.indices) {
+    pixels[i] = Color.rgb(
+      (rgb[i * 3] * 255f).toInt().coerceIn(0, 255),
+      (rgb[i * 3 + 1] * 255f).toInt().coerceIn(0, 255),
+      (rgb[i * 3 + 2] * 255f).toInt().coerceIn(0, 255),
+    )
+  }
+  return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+}
+
+/** LUTwithBGrid light/colour processor (embedded, Apache-2.0). */
+class LutProcessor(context: Context, cacheDir: File, profiling: Boolean = false) : NeuralProcessor {
+  private val loaded = NeuralSessionLoader.load(
+    NeuralEmbedded.materialize(context, NeuralEmbedded.LUT_ASSET), cacheDir, profiling,
+  )
+  override val backend: String get() = loaded.backend
+  override val label: String = "Luz e cor (embutido)"
+  private var emaLut: FloatArray? = null
+  private var emaGrid: FloatArray? = null
+
+  override fun run(source: Bitmap): NeuralEngine.FrameResult {
+    val started = SystemClock.elapsedRealtimeNanos()
+    val env = OrtEnvironment.getEnvironment()
+    val input = bitmapToNchw(source, 256, 256)
+    var lut: FloatArray? = null
+    var grid: FloatArray? = null
+    OnnxTensor.createTensor(env, input, longArrayOf(1, 3, 256, 256)).use { tensor ->
+      loaded.session.run(mapOf("input" to tensor)).use { result ->
+        for (entry in result) {
+          val out = entry.value as? OnnxTensor ?: continue
+          val buffer = out.floatBuffer
+          val values = FloatArray(buffer.remaining())
+          buffer.rewind()
+          buffer.get(values)
+          when (entry.key) {
+            "lut" -> lut = values
+            "grid" -> grid = values
+          }
+        }
+      }
+    }
+    val rawLut = lut ?: throw IllegalStateException("Modelo de luz/cor sem saída lut.")
+    val rawGrid = grid ?: throw IllegalStateException("Modelo de luz/cor sem saída grid.")
+    // EMA smoothing: scene-adaptive colour must not flicker frame to frame.
+    val smoothLut = ema(emaLut, rawLut).also { emaLut = it }
+    val smoothGrid = ema(emaGrid, rawGrid).also { emaGrid = it }
+    val curves = LutMath.curveTables(smoothGrid)
+    val pixels = IntArray(source.width * source.height)
+    source.getPixels(pixels, 0, source.width, 0, 0, source.width, source.height)
+    val enhanced = LutMath.apply(pixels, smoothLut, curves)
+    val bitmap = rgbFloatsToBitmap(enhanced, source.width, source.height)
+    val ms = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0
+    return NeuralEngine.FrameResult(bitmap, ms, backend)
+  }
+
+  private fun ema(previous: FloatArray?, next: FloatArray): FloatArray {
+    if (previous == null || previous.size != next.size) return next
+    val alpha = 0.35f
+    return FloatArray(next.size) { previous[it] + (next[it] - previous[it]) * alpha }
+  }
+
+  override fun endProfiling(): String? =
+    runCatching { loaded.session.endProfiling() }.getOrNull()
+
+  override fun close() = loaded.close()
+}
+
+/** Real-ESRGAN detail processor (embedded, BSD-3-Clause), output 4x. */
+class DetailProcessor(
+  context: Context,
+  cacheDir: File,
+  gridWidth: Int,
+  profiling: Boolean = false,
+) : NeuralProcessor {
+  private val size = NeuralEmbedded.detailSize(gridWidth)
+  private val loaded = NeuralSessionLoader.load(
+    NeuralEmbedded.materialize(context, NeuralEmbedded.detailAsset(gridWidth)), cacheDir, profiling,
+  )
+  override val backend: String get() = loaded.backend
+  override val label: String = "Detalhe (embutido)"
+
+  override fun run(source: Bitmap): NeuralEngine.FrameResult {
+    val started = SystemClock.elapsedRealtimeNanos()
+    val (w, h) = size
+    val env = OrtEnvironment.getEnvironment()
+    val input = bitmapToNchw(source, w, h)
+    val outW = w * 4
+    val outH = h * 4
+    val rgb = FloatArray(outW * outH * 3)
+    OnnxTensor.createTensor(env, input, longArrayOf(1, 3, h.toLong(), w.toLong())).use { tensor ->
+      loaded.session.run(mapOf("input" to tensor)).use { result ->
+        val outTensor = result.get(0) as? OnnxTensor
+          ?: throw IllegalStateException("A saída do modelo de detalhe não é um tensor.")
+        val buffer = outTensor.floatBuffer
+        val planar = FloatArray(buffer.remaining())
+        buffer.rewind()
+        buffer.get(planar)
+        if (planar.size != rgb.size) {
+          throw IllegalStateException("Saída de detalhe inesperada: ${planar.size} valores.")
+        }
+        for (i in 0 until outW * outH) {
+          rgb[i * 3] = planar[i]
+          rgb[i * 3 + 1] = planar[outW * outH + i]
+          rgb[i * 3 + 2] = planar[2 * outW * outH + i]
+        }
+      }
+    }
+    val bitmap = rgbFloatsToBitmap(rgb, outW, outH)
+    val ms = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0
+    return NeuralEngine.FrameResult(bitmap, ms, backend)
+  }
+
+  override fun endProfiling(): String? =
+    runCatching { loaded.session.endProfiling() }.getOrNull()
+
+  override fun close() = loaded.close()
+}
+
+/** Light/colour then detail, sequentially on the same executor. */
+class CombinedProcessor(
+  context: Context,
+  cacheDir: File,
+  gridWidth: Int,
+  profiling: Boolean = false,
+) : NeuralProcessor {
+  private val lut = LutProcessor(context, cacheDir, profiling)
+  private val detail = DetailProcessor(context, cacheDir, gridWidth, profiling)
+  override val backend: String
+    get() = if (lut.backend == detail.backend) lut.backend
+      else "luz/cor ${lut.backend} · detalhe ${detail.backend}"
+  override val label: String = "Combinado (embutido)"
+
+  override fun run(source: Bitmap): NeuralEngine.FrameResult {
+    val started = SystemClock.elapsedRealtimeNanos()
+    val lit = lut.run(source)
+    try {
+      val result = detail.run(lit.bitmap)
+      val ms = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0
+      return NeuralEngine.FrameResult(result.bitmap, ms, backend)
+    } finally {
+      lit.bitmap.recycle()
+    }
+  }
+
+  override fun endProfiling(): String? = detail.endProfiling() ?: lut.endProfiling()
+
+  override fun close() {
+    lut.close()
+    detail.close()
+  }
+}
+
+/** Builds the processor for a selector choice, or throws [NeuralUnavailable]. */
+object NeuralProcessors {
+  fun create(
+    context: Context,
+    choice: NeuralModelChoice,
+    gridWidth: Int,
+    profiling: Boolean = false,
+  ): NeuralProcessor {
+    val cacheDir = File(context.cacheDir, "neural")
+    return when (choice) {
+      NeuralModelChoice.LUZ_COR -> LutProcessor(context, cacheDir, profiling)
+      NeuralModelChoice.DETALHE -> DetailProcessor(context, cacheDir, gridWidth, profiling)
+      NeuralModelChoice.COMBINADO -> CombinedProcessor(context, cacheDir, gridWidth, profiling)
+      NeuralModelChoice.IMPORTADO -> {
+        val prefs = AppPrefs(context)
+        val model = File(prefs.neuralModelPath)
+        when {
+          prefs.neuralModelPath.isNotBlank() && model.isFile &&
+            model.extension.equals("onnx", true) ->
+            NeuralEngine.load(model, cacheDir, profiling)
+          prefs.neuralDllPath.isNotBlank() && File(prefs.neuralDllPath).isFile ->
+            throw NeuralUnavailable(
+              "DLL do DLSS 5 reconhecida e guardada (${prefs.neuralDllInfo}), mas a conversão " +
+                "para execução ainda não está ligada — use um modelo embutido ou importe um .onnx."
+            )
+          prefs.neuralModelPath.isNotBlank() && model.isFile ->
+            throw NeuralUnavailable(
+              "Bundle importado, mas o runtime direto de bundle ainda não está ligado — " +
+                "use um modelo embutido ou importe um .onnx."
+            )
+          else -> throw NeuralUnavailable(
+            "Nenhum modelo importado — importe um .onnx em Configurações → Gráficos " +
+              "ou escolha um modelo embutido."
+          )
+        }
+      }
+    }
+  }
+}

@@ -32,6 +32,7 @@ enum class GameSetting(val key: String) {
   NEURAL("neural"),
   NEURAL_INTENSITY("neural_intensity"),
   NEURAL_GRID("neural_grid_width"),
+  NEURAL_MODEL("neural_model_choice"),
   LANGUAGE("language"),
   SCREEN_FORMAT("screen_format"),
   VIDEO_480P("480p"),
@@ -144,6 +145,7 @@ class RunSettings(private val app: AppPrefs, private val game: GameOverrides?) {
     game?.get(GameSetting.NEURAL_INTENSITY)?.toIntOrNull()?.coerceIn(0, 100) ?: app.neuralIntensityPercent
   val neuralGridWidth get() =
     game?.get(GameSetting.NEURAL_GRID)?.toIntOrNull()?.takeIf { it in AppPrefs.NEURAL_GRIDS } ?: app.neuralGridWidth
+  val neuralModelChoice get() = text(GameSetting.NEURAL_MODEL, app.neuralModelChoice)
   val language get() = text(GameSetting.LANGUAGE, app.language)
   val screenFormat get() = text(GameSetting.SCREEN_FORMAT, app.screenFormat)
   val video480p get() = bool(GameSetting.VIDEO_480P, app.video480p)

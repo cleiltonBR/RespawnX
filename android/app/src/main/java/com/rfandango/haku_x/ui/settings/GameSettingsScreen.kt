@@ -82,6 +82,7 @@ private val SECTIONS: List<Pair<Int, List<Overridable>>> = listOf(
     Overridable(GameSetting.NEURAL, R.string.settings_neural, ON_OFF, { it.neuralEnabled.toString() }, { onOff(it) }),
     Overridable(GameSetting.NEURAL_INTENSITY, R.string.settings_neural_intensity, (0..10).map { (it * 10).toString() }, { it.neuralIntensityPercent.toString() }, { "$it%" }),
     Overridable(GameSetting.NEURAL_GRID, R.string.settings_neural_grid, listOf("320", "384", "512", "640"), { it.neuralGridWidth.toString() }, { "${it}px de largura" }),
+    Overridable(GameSetting.NEURAL_MODEL, R.string.settings_neural_model, listOf("luz-cor", "detalhe", "combinado", "importado"), { it.neuralModelChoice }, { com.rfandango.haku_x.data.NeuralModelChoice.fromKey(it).label }),
     Overridable(GameSetting.ASYNC_SHADERS, R.string.settings_async_shaders, ON_OFF, { it.asyncShaders.toString() }, { onOff(it) }),
     Overridable(GameSetting.PREBUILD_SHADERS, R.string.settings_prebuild_shaders, ON_OFF, { it.prebuildShaders.toString() }, { onOff(it) }),
   ),

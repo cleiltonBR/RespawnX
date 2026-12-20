@@ -311,10 +311,15 @@ class AppPrefs(context: Context) {
     get() = sp.getString(KEY_LSFG_DLL_PATH, "") ?: ""
     set(value) = sp.edit { if (value.isBlank()) remove(KEY_LSFG_DLL_PATH) else putString(KEY_LSFG_DLL_PATH, value) }
 
-  /** Neural rendering (experimental): off by default, needs an imported model. */
+  /** Neural rendering (experimental): off by default; embedded models need no import. */
   var neuralEnabled: Boolean
     get() = sp.getBoolean(KEY_NEURAL_ENABLED, false)
     set(value) = sp.edit { putBoolean(KEY_NEURAL_ENABLED, value) }
+
+  /** Selected neural model: luz-cor / detalhe / combinado / importado. */
+  var neuralModelChoice: String
+    get() = sp.getString(KEY_NEURAL_MODEL_CHOICE, "luz-cor") ?: "luz-cor"
+    set(value) = sp.edit { putString(KEY_NEURAL_MODEL_CHOICE, value) }
 
   /** Blend of the neural result over the game picture, 0-100 percent. */
   var neuralIntensityPercent: Int
@@ -340,6 +345,16 @@ class AppPrefs(context: Context) {
   var neuralModelInfo: String
     get() = sp.getString(KEY_NEURAL_MODEL_INFO, "") ?: ""
     set(value) = sp.edit { if (value.isBlank()) remove(KEY_NEURAL_MODEL_INFO) else putString(KEY_NEURAL_MODEL_INFO, value) }
+
+  /** The DLSS 5 DLL the user imported (recognised and kept, never executed). */
+  var neuralDllPath: String
+    get() = sp.getString(KEY_NEURAL_DLL_PATH, "") ?: ""
+    set(value) = sp.edit { if (value.isBlank()) remove(KEY_NEURAL_DLL_PATH) else putString(KEY_NEURAL_DLL_PATH, value) }
+
+  /** Display name/size/version of the imported DLL, for the settings line. */
+  var neuralDllInfo: String
+    get() = sp.getString(KEY_NEURAL_DLL_INFO, "") ?: ""
+    set(value) = sp.edit { if (value.isBlank()) remove(KEY_NEURAL_DLL_INFO) else putString(KEY_NEURAL_DLL_INFO, value) }
 
   /** Last measured neural state (backend, ms, fps, fallback), PT-BR, for settings. */
   var neuralStatus: String
@@ -524,11 +539,14 @@ class AppPrefs(context: Context) {
     private const val KEY_LSFG_PERFORMANCE = "lsfg_performance"
     private const val KEY_LSFG_FLOW_SCALE = "lsfg_flow_scale"
     private const val KEY_NEURAL_ENABLED = "neural_enabled"
+    private const val KEY_NEURAL_MODEL_CHOICE = "neural_model_choice"
     private const val KEY_NEURAL_INTENSITY = "neural_intensity"
     private const val KEY_NEURAL_GRID = "neural_grid_width"
     private const val KEY_NEURAL_PERFORMANCE = "neural_performance"
     private const val KEY_NEURAL_MODEL_PATH = "neural_model_path"
     private const val KEY_NEURAL_MODEL_INFO = "neural_model_info"
+    private const val KEY_NEURAL_DLL_PATH = "neural_dll_path"
+    private const val KEY_NEURAL_DLL_INFO = "neural_dll_info"
     private const val KEY_NEURAL_STATUS = "neural_status"
     val NEURAL_GRIDS = setOf(320, 384, 512, 640)
     private const val KEY_CONSOLE_TIMING = "console_timing"
