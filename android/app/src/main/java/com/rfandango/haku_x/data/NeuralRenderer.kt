@@ -10,6 +10,7 @@ import ai.onnxruntime.platform.Fp16Conversions
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -431,6 +432,31 @@ object NeuralMath {
     return result
   }
 
+  /**
+   * Capture width for the overlay/benchmark. Light/colour is a pointwise
+   * colour correction baked into a cube, so it captures wider than the
+   * neural grid (up to 960px): at grid size the corrected image stretched
+   * over the screen read as visible colour cells ("todo pixelado",
+   * device test 2026-12-20). Detail/combined/imported reduce to their
+   * bucket/contract anyway, so they capture at grid size.
+   */
+  fun captureWidth(choice: NeuralModelChoice, gridWidth: Int): Int =
+    if (choice == NeuralModelChoice.LUZ_COR) {
+      maxOf(gridWidth, minOf(960, gridWidth * 3))
+    } else {
+      gridWidth
+    }
+
+  /**
+   * A correction that comes back (near-)black from a non-black capture
+   * is a broken model/graph, never an effect: blending it in by alpha
+   * just darkens the screen as intensity rises (device log 2026-12-20:
+   * detail overlay mean 0.000 from capture mean 0.115). The overlay
+   * refuses it by name instead of showing it.
+   */
+  fun blackOverlay(captureMean: Float, overlayMean: Float): Boolean =
+    captureMean > 0.03f && overlayMean < 0.005f
+
   /** Next grid width under sustained load, or -1 to disable, or same to keep. */
   fun adaptiveGrid(currentWidth: Int, medianMs: Double): Int = when {
     medianMs > 80.0 -> -1
@@ -558,6 +584,8 @@ class NeuralEngine private constructor(
     val inferenceMs: Double,
     val backend: String,
     val stages: NeuralStageTimes = NeuralStageTimes(),
+    /** Extra log detail (capture size, mean gain); never shown on screen. */
+    val note: String = "",
   )
 
   override fun run(source: Bitmap): FrameResult {
@@ -912,8 +940,10 @@ object NeuralBenchmark {
   fun run(context: android.content.Context, choice: NeuralModelChoice, gridWidth: Int): Outcome {
     val processor = NeuralProcessors.create(context, choice, gridWidth, profiling = true)
     try {
-      val w = gridWidth
-      val h = max(64, gridWidth * 9 / 16)
+      // Same capture width as the game overlay, so the measured ms is
+      // the real correction cost (light/colour captures wider).
+      val w = NeuralMath.captureWidth(choice, gridWidth)
+      val h = max(64, w * 9 / 16)
       val frame = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
       val pixels = IntArray(w * h)
       for (y in 0 until h) {
@@ -953,8 +983,10 @@ object NeuralBenchmark {
       }
       val verdict = if (median > 80.0) " \u00b7 lento demais para jogar" else ""
       val aux = if (processor.auxLabel.isBlank()) "" else " \u00b7 ${processor.auxLabel}"
+      val gridLabel = if (w != gridWidth) "grade ${gridWidth}px \u00b7 captura ${w}px"
+        else "grade ${w}px"
       val status = "Benchmark ${processor.label}: ${"%.1f".format(median)} ms/quadro \u00b7 " +
-        "${processor.backend} \u00b7 grade ${w}px$aux$partition$verdict"
+        "${processor.backend} \u00b7 $gridLabel$aux$partition$verdict"
       Log.i(
         "HakuXNeural",
         "NEURAL $status tempos=${times.joinToString { "%.1f".format(it) }} " +
@@ -985,6 +1017,9 @@ class NeuralOverlay(
   private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "hakux-neural") }
   @Volatile private var running = false
   private var engine: NeuralProcessor? = null
+  // Light/colour captures wider than the grid (pointwise cube lookup);
+  // stepped down before the hard ceiling disables the feature.
+  private var captureWidth = NeuralMath.captureWidth(choice, gridWidth)
   private var view: ImageView? = null
   private var shown: Bitmap? = null
   private val times = ArrayDeque<Double>()
@@ -1072,8 +1107,8 @@ class NeuralOverlay(
       handler.postDelayed({ capture() }, 250)
       return
     }
-    val gridH = max(64, (gridWidth.toFloat() * surf.height / surf.width).toInt() / 2 * 2)
-    val frame = Bitmap.createBitmap(gridWidth, gridH, Bitmap.Config.ARGB_8888)
+    val gridH = max(64, (captureWidth.toFloat() * surf.height / surf.width).toInt() / 2 * 2)
+    val frame = Bitmap.createBitmap(captureWidth, gridH, Bitmap.Config.ARGB_8888)
     val captureStarted = SystemClock.elapsedRealtimeNanos()
     try {
       PixelCopy.request(surf, frame, { result ->
@@ -1106,13 +1141,25 @@ class NeuralOverlay(
       // Stage times ride along so the next log shows where ms go:
       // capture (PixelCopy), pre/inference/post (processor), compose
       // (previous overlay swap on the UI thread).
+      val overlayMean = sampledMean(result.bitmap)
       Log.i(
         TAG,
         "NEURAL medias captura=${"%.3f".format(captureMean)} " +
-          "overlay=${"%.3f".format(sampledMean(result.bitmap))} " +
+          "overlay=${"%.3f".format(overlayMean)} " +
           "estágios(ms) captura=${"%.1f".format(captureMs)} ${result.stages.label()} " +
-          "composição=${"%.1f".format(lastComposeMs)} total=${"%.1f".format(result.inferenceMs)}",
+          "composição=${"%.1f".format(lastComposeMs)} total=${"%.1f".format(result.inferenceMs)}" +
+          if (result.note.isBlank()) "" else " ${result.note}",
       )
+      // Broken-graph guard: a black correction from a lit capture is
+      // refused by name instead of darkening the screen by alpha.
+      if (NeuralMath.blackOverlay(captureMean, overlayMean)) {
+        result.bitmap.recycle()
+        fail(
+          "o modelo ${eng.label} devolveu uma imagem preta neste aparelho — " +
+            "desligado, imagem normal"
+        )
+        return
+      }
       times.addLast(result.inferenceMs)
       while (times.size > 30) times.removeFirst()
       completions++
@@ -1130,12 +1177,29 @@ class NeuralOverlay(
       // for 30 samples at 1779 ms/frame meant ~53 s of stale, posterized
       // overlay on device before any reaction.
       if (times.size >= 3 && median > 80.0) {
-        result.bitmap.recycle()
-        fail(
-          "lento demais neste aparelho (${"%.0f".format(median)} ms por correção) — " +
-            "desligado, imagem normal"
-        )
-        return
+        // Wide light/colour capture steps down (960 -> 640 -> grid)
+        // before the feature disables itself.
+        val stepped = when {
+          captureWidth > 640 -> 640
+          captureWidth > gridWidth -> gridWidth
+          else -> captureWidth
+        }
+        if (stepped != captureWidth) {
+          Log.w(
+            TAG,
+            "NEURAL captura reduzida $captureWidth -> $stepped " +
+              "(mediana ${"%.1f".format(median)} ms)",
+          )
+          captureWidth = stepped
+          times.clear()
+        } else {
+          result.bitmap.recycle()
+          fail(
+            "lento demais neste aparelho (${"%.0f".format(median)} ms por correção) — " +
+              "desligado, imagem normal"
+          )
+          return
+        }
       }
       if (times.size >= 30) {
         val next = NeuralMath.adaptiveGrid(gridWidth, median)
@@ -1146,6 +1210,7 @@ class NeuralOverlay(
         } else if (next != gridWidth) {
           Log.w(TAG, "NEURAL grade reduzida $gridWidth -> $next (mediana ${"%.1f".format(median)} ms)")
           gridWidth = next
+          captureWidth = minOf(captureWidth, NeuralMath.captureWidth(choice, gridWidth))
           times.clear()
         }
       }
@@ -1159,6 +1224,9 @@ class NeuralOverlay(
         shown = result.bitmap
         view?.apply {
           setImageBitmap(result.bitmap)
+          // Explicit smooth (bilinear) upscale: each correction creates
+          // a fresh BitmapDrawable, so the flag is set every time.
+          (drawable as? BitmapDrawable)?.setFilterBitmap(true)
           visibility = View.VISIBLE
         }
         old?.recycle()

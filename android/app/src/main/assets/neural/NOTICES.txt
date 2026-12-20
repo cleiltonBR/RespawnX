@@ -20,8 +20,8 @@ Modelos livres embutidos neste app (funcionam sem importação):
   Modificação do HakuX: buckets de shape estático 320x180 e 384x216 com
   pesos armazenados em FP16 (valores idênticos aos pesos oficiais).
   SHA-256 dos modelos embutidos:
-  4be0695c4e2ecaf004c115b446750048abd0165f95a7231c6b308dd88da3b490
-  426e97211a4a12780701bf868ffcd0ab533ef3de05bca5dffe5adaf8e2228e9f
+  2053b9699dee03f35ceceba0dc037f9a21b786db78082b11d7cf0db40a15b468
+  369bd46e1e30c0d30a750da0861e1fe05321620bab3c2509998cadf0de80ad50
 
 Arquivo importado pelo usuário:
 

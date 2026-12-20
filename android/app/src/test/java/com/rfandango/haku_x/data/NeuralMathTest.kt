@@ -395,6 +395,70 @@ class NeuralMathTest {
   }
 
   @Test
+  fun capturaLuzCorMaisLargaQueGrade() {
+    // Correção pontual em cubo: captura até 960px, sem células de 320px.
+    assertEquals(960, NeuralMath.captureWidth(NeuralModelChoice.LUZ_COR, 320))
+    assertEquals(960, NeuralMath.captureWidth(NeuralModelChoice.LUZ_COR, 384))
+    assertEquals(960, NeuralMath.captureWidth(NeuralModelChoice.LUZ_COR, 640))
+    // Detalhe/combinado/importado reduzem para bucket/contrato: grade.
+    assertEquals(320, NeuralMath.captureWidth(NeuralModelChoice.DETALHE, 320))
+    assertEquals(320, NeuralMath.captureWidth(NeuralModelChoice.COMBINADO, 320))
+    assertEquals(320, NeuralMath.captureWidth(NeuralModelChoice.IMPORTADO, 320))
+  }
+
+  @Test
+  fun overlayPretoDeCapturaClaraEhRecusado() {
+    // Log do aparelho 2026-12-20: detalhe overlay 0,000 de captura 0,115.
+    assertTrue(NeuralMath.blackOverlay(0.115f, 0.000f))
+    assertTrue(!NeuralMath.blackOverlay(0.115f, 0.230f)) // luz/cor clareando
+    assertTrue(!NeuralMath.blackOverlay(0.000f, 0.000f)) // cena preta legitima
+    assertTrue(!NeuralMath.blackOverlay(0.020f, 0.000f)) // quase preto
+  }
+
+  @Test
+  fun ganhoDeMediaLimitado() {
+    assertEquals(1f, NeuralMath.meanGain(0.5f, 0.5f), 0.001f)
+    // Correção mais escura: ganho sobe, mas limitado a 1,18.
+    assertEquals(1.18f, NeuralMath.meanGain(0.5f, 0.25f), 0.001f)
+    assertEquals(1.111f, NeuralMath.meanGain(0.5f, 0.45f), 0.001f)
+    // Correção clareando cena escura (0,115 -> 0,230): só suaviza.
+    assertEquals(0.85f, NeuralMath.meanGain(0.115f, 0.230f), 0.001f)
+    assertEquals(1f, NeuralMath.meanGain(0f, 0.5f), 0f)
+  }
+
+  @Test
+  fun cuboDeCorIdentidadeTrilinear() {
+    val v = LutMath.VERTICES
+    val lut = FloatArray(3 * v * v * v)
+    for (b in 0 until v) for (g in 0 until v) for (r in 0 until v) {
+      val base = b * v * v + g * v + r
+      lut[base] = r / (v - 1f)
+      lut[v * v * v + base] = g / (v - 1f)
+      lut[2 * v * v * v + base] = b / (v - 1f)
+    }
+    val curves = LutMath.curveTables(FloatArray(6 * v * v * v))
+    val conv = FloatArray(27)
+    conv[6] = 1f; conv[9 + 7] = 1f; conv[18 + 8] = 1f
+    val cube = LutMath.colorCube(lut, curves, conv, FloatArray(3))
+    assertEquals(33 * 33 * 33 * 3, cube.size)
+    val pixels = intArrayOf(
+      (255 shl 24) or (200 shl 16) or (100 shl 8) or 50,
+      (255 shl 24) or (128 shl 16) or (128 shl 8) or 128,
+    )
+    val out = LutMath.applyCube(pixels, cube)
+    // Identidade dentro do erro trilinear do cubo 33^3.
+    assertEquals(200.0, ((out[0] shr 16) and 0xFF).toDouble(), 3.0)
+    assertEquals(100.0, ((out[0] shr 8) and 0xFF).toDouble(), 3.0)
+    assertEquals(50.0, (out[0] and 0xFF).toDouble(), 3.0)
+    assertEquals(128.0, ((out[1] shr 16) and 0xFF).toDouble(), 3.0)
+    // Ganho escala o cubo com clamp.
+    LutMath.scaleCube(cube, 2f)
+    val scaled = LutMath.applyCube(pixels, cube)
+    assertEquals(255, (scaled[0] shr 16) and 0xFF)
+    assertEquals(200.0, ((scaled[0] shr 8) and 0xFF).toDouble(), 12.0)
+  }
+
+  @Test
   fun estagiosSomamERotulam() {
     val total = NeuralStageTimes(1.0, 20.0, 3.0) + NeuralStageTimes(2.0, 30.0, 4.0)
     assertEquals(3.0, total.preMs, 0.0)

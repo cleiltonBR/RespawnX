@@ -76,13 +76,19 @@ object NeuralEmbedded {
     "lutwithbgrid-fivek.onnx",
     "8f1c3477b23af1e21f42fe562a6d891c815549b13f03f5d6d7b17662fc46c1ff",
   )
+  // PRelu slope stays [64,1,1] (per-channel). A "hardened" variant with
+  // slope flattened to [64] shipped briefly: CPU ORT refuses it (the
+  // slope broadcasts against width) and QNN accepted it but returned a
+  // black frame on device (overlay mean 0.000, 2026-12-20) — which is
+  // why raising intensity darkened the screen. These are the original
+  // buckets, equivalence-proven against the dynamic model.
   val DETAIL_320 = Asset(
     "realesr-general-x4v3-320x180.onnx",
-    "4be0695c4e2ecaf004c115b446750048abd0165f95a7231c6b308dd88da3b490",
+    "2053b9699dee03f35ceceba0dc037f9a21b786db78082b11d7cf0db40a15b468",
   )
   val DETAIL_384 = Asset(
     "realesr-general-x4v3-384x216.onnx",
-    "426e97211a4a12780701bf868ffcd0ab533ef3de05bca5dffe5adaf8e2228e9f",
+    "369bd46e1e30c0d30a750da0861e1fe05321620bab3c2509998cadf0de80ad50",
   )
 
   fun detailAsset(gridWidth: Int): Asset = if (gridWidth <= 320) DETAIL_320 else DETAIL_384
@@ -237,6 +243,103 @@ object LutMath {
       }
     }
     return out
+  }
+
+  /** Vertices per channel in the colour cube (33^3, trilinear). */
+  const val CUBE_STEPS = 33
+
+  /**
+   * The correction is pointwise (curves + 1x1 conv + LUT + limiter depend
+   * only on the pixel's own RGB), so it can be baked into a 33^3 colour
+   * cube once per correction and then applied by trilinear lookup to a
+   * much larger capture than the neural grid. That is what removes the
+   * pixelation: applying at grid size (320px) and stretching the result
+   * over the screen turned every grid pixel into a visible colour cell,
+   * however smooth the upscale filter. Harness (visual-harness.py):
+   * grid-320 stretched MAE 0.0254 vs exact full-res correction; cube at
+   * 960px trilinear MAE 0.0013. Entries are interleaved RGB floats
+   * sampled through the exact [apply] path.
+   */
+  fun colorCube(
+    lut: FloatArray,
+    curves: Array<FloatArray>,
+    convWeight: FloatArray = CONV_WEIGHT,
+    convBias: FloatArray = CONV_BIAS,
+  ): FloatArray {
+    val centers = IntArray(CUBE_STEPS * CUBE_STEPS * CUBE_STEPS)
+    var index = 0
+    for (r in 0 until CUBE_STEPS) for (g in 0 until CUBE_STEPS) {
+      for (b in 0 until CUBE_STEPS) {
+        centers[index++] = (255 shl 24) or ((r * 255 / (CUBE_STEPS - 1)) shl 16) or
+          ((g * 255 / (CUBE_STEPS - 1)) shl 8) or (b * 255 / (CUBE_STEPS - 1))
+      }
+    }
+    return apply(centers, lut, curves, convWeight, convBias)
+  }
+
+  /** Trilinear cube sample for 8-bit RGB; returns packed RGB bytes. */
+  fun cubeSample(cube: FloatArray, r: Int, g: Int, b: Int): Int {
+    val steps = CUBE_STEPS - 1
+    val rs = r * steps
+    val gs = g * steps
+    val bs = b * steps
+    val r0 = minOf(rs / 255, steps - 1)
+    val g0 = minOf(gs / 255, steps - 1)
+    val b0 = minOf(bs / 255, steps - 1)
+    val fr = (rs - r0 * 255) / 255f
+    val fg = (gs - g0 * 255) / 255f
+    val fb = (bs - b0 * 255) / 255f
+    val base = ((r0 * CUBE_STEPS + g0) * CUBE_STEPS + b0) * 3
+    val dr = CUBE_STEPS * CUBE_STEPS * 3
+    val dg = CUBE_STEPS * 3
+    var sr = 0f
+    var sg = 0f
+    var sb = 0f
+    for (corner in 0..7) {
+      val wr = if (corner and 4 != 0) fr else 1f - fr
+      val wg = if (corner and 2 != 0) fg else 1f - fg
+      val wb = if (corner and 1 != 0) fb else 1f - fb
+      val weight = wr * wg * wb
+      val i = base + (if (corner and 4 != 0) dr else 0) +
+        (if (corner and 2 != 0) dg else 0) + (if (corner and 1 != 0) 3 else 0)
+      sr += weight * cube[i]
+      sg += weight * cube[i + 1]
+      sb += weight * cube[i + 2]
+    }
+    return (((sr * 255f).toInt().coerceIn(0, 255)) shl 16) or
+      (((sg * 255f).toInt().coerceIn(0, 255)) shl 8) or
+      ((sb * 255f).toInt().coerceIn(0, 255))
+  }
+
+  /** Applies [cube] to ARGB [pixels]; returns ARGB ints. */
+  fun applyCube(pixels: IntArray, cube: FloatArray): IntArray {
+    val out = IntArray(pixels.size)
+    for (i in pixels.indices) {
+      val px = pixels[i]
+      out[i] = (255 shl 24) or cubeSample(
+        cube, (px shr 16) and 0xFF, (px shr 8) and 0xFF, px and 0xFF,
+      )
+    }
+    return out
+  }
+
+  /**
+   * Mean-preservation gain: intensity must read as "how much of the
+   * effect", never as a brightness knob. The gain nudges the corrected
+   * mean back toward the captured mean, clamped so the model's intended
+   * lift of a dark scene (device log: capture 0.115 -> overlay 0.230)
+   * is only softened, not cancelled, and a darker correction cannot
+   * drag the whole screen down as intensity rises.
+   */
+  fun meanGain(originalMean: Float, correctedMean: Float): Float {
+    if (originalMean <= 0.001f || correctedMean <= 0.001f) return 1f
+    return (originalMean / correctedMean).coerceIn(0.85f, 1.18f)
+  }
+
+  /** Scales every cube entry by [gain], in place. */
+  fun scaleCube(cube: FloatArray, gain: Float) {
+    if (gain == 1f) return
+    for (i in cube.indices) cube[i] = (cube[i] * gain).coerceIn(0f, 1f)
   }
 
   /**
@@ -637,18 +740,6 @@ private fun bitmapToNchw(source: Bitmap, w: Int, h: Int): FloatBuffer {
   return input
 }
 
-private fun rgbFloatsToBitmap(rgb: FloatArray, w: Int, h: Int): Bitmap {
-  val pixels = IntArray(w * h)
-  for (i in pixels.indices) {
-    pixels[i] = Color.rgb(
-      (rgb[i * 3] * 255f).toInt().coerceIn(0, 255),
-      (rgb[i * 3 + 1] * 255f).toInt().coerceIn(0, 255),
-      (rgb[i * 3 + 2] * 255f).toInt().coerceIn(0, 255),
-    )
-  }
-  return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
-}
-
 /** LUTwithBGrid light/colour processor (embedded, Apache-2.0). */
 class LutProcessor(
   context: Context,
@@ -721,12 +812,37 @@ class LutProcessor(
     val smoothLut = ema(emaLut, rawLut, alpha).also { emaLut = it }
     val smoothGrid = ema(emaGrid, rawGrid, alpha).also { emaGrid = it }
     val curves = LutMath.curveTables(smoothGrid)
-    val enhanced = LutMath.apply(pixels, smoothLut, curves)
-    val bitmap = rgbFloatsToBitmap(enhanced, source.width, source.height)
+    // Pointwise correction baked into a colour cube and applied by
+    // lookup at capture resolution (the overlay captures wider than the
+    // neural grid for this model): colour edges follow the real image
+    // instead of 320px cells stretched over the screen.
+    val cube = LutMath.colorCube(smoothLut, curves)
+    // Mean-preservation gain from the same sampled pixels: intensity
+    // blends toward a correction with (nearly) the captured brightness,
+    // so raising it strengthens colour/light without darkening.
+    var correctedMean = 0f
+    var sampledCorrected = 0
+    var j = 0
+    while (j < pixels.size) {
+      val px = pixels[j]
+      val packed = LutMath.cubeSample(
+        cube, (px shr 16) and 0xFF, (px shr 8) and 0xFF, px and 0xFF,
+      )
+      correctedMean += (((packed shr 16) and 0xFF) + ((packed shr 8) and 0xFF) +
+        (packed and 0xFF)) / 765f
+      sampledCorrected++
+      j += 97
+    }
+    correctedMean /= maxOf(1, sampledCorrected)
+    val gain = LutMath.meanGain(mean, correctedMean)
+    LutMath.scaleCube(cube, gain)
+    val outPixels = LutMath.applyCube(pixels, cube)
+    val bitmap = Bitmap.createBitmap(outPixels, source.width, source.height, Bitmap.Config.ARGB_8888)
     val ms = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0
     return NeuralEngine.FrameResult(
       bitmap, ms, backend,
       NeuralStageTimes(preMs, inferenceMs, ms - preMs - inferenceMs),
+      note = "captura=${source.width}x${source.height} ganhoMedia=${"%.3f".format(gain)}",
     )
   }
 
@@ -786,6 +902,13 @@ class DetailProcessor(
         if (buffer.remaining() != outW * outH * 3) {
           throw IllegalStateException("Saída de detalhe inesperada: ${buffer.remaining()} valores.")
         }
+        // Bulk-copy once, then plain array reads. Absolute FloatBuffer
+        // gets cost 134 ms of post-stage on device (2026-12-20 log:
+        // inference 8.5 ms, post 134-138 ms) — the whole detail budget
+        // was conversion, not the model.
+        val values = FloatArray(buffer.remaining())
+        buffer.rewind()
+        buffer.get(values)
         val plane = outW * outH
         for (y in 0 until targetH) {
           val row0 = (2 * y) * outW
@@ -795,8 +918,8 @@ class DetailProcessor(
             val i1 = row1 + 2 * x
             fun channel(c: Int): Int {
               val base = c * plane
-              val avg = (buffer.get(base + i0) + buffer.get(base + i0 + 1) +
-                buffer.get(base + i1) + buffer.get(base + i1 + 1)) * 0.25f
+              val avg = (values[base + i0] + values[base + i0 + 1] +
+                values[base + i1] + values[base + i1 + 1]) * 0.25f
               return (avg * 255f).toInt().coerceIn(0, 255)
             }
             pixels[y * targetW + x] = Color.rgb(channel(0), channel(1), channel(2))
@@ -838,7 +961,9 @@ class CombinedProcessor(
     try {
       val result = detail.run(lit.bitmap)
       val ms = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0
-      return NeuralEngine.FrameResult(result.bitmap, ms, backend, lit.stages + result.stages)
+      return NeuralEngine.FrameResult(
+        result.bitmap, ms, backend, lit.stages + result.stages, note = lit.note,
+      )
     } finally {
       lit.bitmap.recycle()
     }
