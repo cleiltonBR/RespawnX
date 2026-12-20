@@ -48,6 +48,7 @@
 #include <filesystem>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -94,6 +95,7 @@ std::string g_last_list_status;
 
 std::string g_shaders_dir; /* filesDir/reshade-shaders, from HAKUX_RESHADE_DIR */
 std::unordered_set<std::string> g_depth_effects; /* effect name stems that need depth */
+std::unordered_map<std::string, std::string> g_missing_texture_effects; /* stem -> missing source file */
 
 static GLADapiproc reshade_loader(const char *name)
 {
@@ -294,28 +296,136 @@ void scan_depth_effects(const std::string &shaders_root)
          g_depth_effects.size(), shaders_root.c_str());
 }
 
+
+/* Scan effect files for external texture sources (annotation
+ * source = "lut.png"). An effect whose texture is absent must never
+ * run: LUT sampling a missing/black texture maps every colour to
+ * black (tela preta com audio, 2026-12-20). Such effects are marked
+ * here, auto-disabled before present, refused in set_technique and
+ * shown with a PT-BR warning in the list. */
+void scan_missing_texture_effects(const fs::path &root)
+{
+    g_missing_texture_effects.clear();
+    const std::string shaders_root = (root / "Shaders").string();
+    struct stat st;
+    if (stat(shaders_root.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return;
+    std::vector<std::string> dirs{shaders_root};
+    while (!dirs.empty()) {
+        std::string dir = std::move(dirs.back()); dirs.pop_back();
+        DIR *d = opendir(dir.c_str()); if (d == nullptr) continue;
+        struct dirent *ent;
+        while ((ent = readdir(d)) != nullptr) {
+            const char *name = ent->d_name;
+            if (name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0'))) continue;
+            std::string path = dir + '/' + name;
+            struct stat fst;
+            if (stat(path.c_str(), &fst) != 0) continue;
+            if (S_ISDIR(fst.st_mode)) { dirs.push_back(std::move(path)); continue; }
+            const char *dot = strrchr(name, '.');
+            if (dot == nullptr || strcmp(dot, ".fx") != 0) continue;
+            FILE *f = fopen(path.c_str(), "rb"); if (f == nullptr) continue;
+            std::string src; char buf[8192]; size_t n;
+            while ((n = fread(buf, 1, sizeof(buf), f)) > 0) src.append(buf, n);
+            fclose(f);
+            size_t pos = 0;
+            while ((pos = src.find("source", pos)) != std::string::npos) {
+                size_t eq = src.find('=', pos);
+                size_t q1 = (eq == std::string::npos) ? eq : src.find('"', eq);
+                size_t q2 = (q1 == std::string::npos) ? q1 : src.find('"', q1 + 1);
+                if (q2 == std::string::npos) break;
+                std::string source = src.substr(q1 + 1, q2 - q1 - 1);
+                pos = q2 + 1;
+                if (source.empty()) continue;
+                std::error_code ec;
+                if (fs::exists(root / "Textures" / source, ec) ||
+                    fs::exists(root / "Shaders" / source, ec) ||
+                    fs::exists(root / source, ec) ||
+                    fs::exists(fs::path(dir) / source, ec))
+                    continue;
+                std::string stem(name, (size_t)(dot - name));
+                g_missing_texture_effects[stem] = source;
+                LOGW("efeito %s sem textura %s: sera desativado para nao escurecer a tela",
+                     stem.c_str(), source.c_str());
+                break;
+            }
+        }
+        closedir(d);
+    }
+}
+
+/* Disable enabled techniques whose effect lacks its texture. */
+void disable_missing_texture_techniques_locked(void)
+{
+    if (g_runtime == nullptr || g_runtime->is_loading() ||
+        g_missing_texture_effects.empty()) return;
+    reshade::api::effect_runtime *rt = g_runtime;
+    bool changed = false;
+    rt->enumerate_techniques(nullptr,
+        [&](reshade::api::effect_runtime *ert, reshade::api::effect_technique tech) {
+            if (!ert->get_technique_state(tech)) return;
+            char effect_name[256] = {};
+            ert->get_technique_effect_name(tech, effect_name);
+            const std::string stem = fs::path(effect_name).stem().string();
+            auto it = g_missing_texture_effects.find(stem);
+            if (it == g_missing_texture_effects.end()) return;
+            ert->set_technique_state(tech, false);
+            changed = true;
+            LOGW("efeito %s desativado: textura %s ausente", stem.c_str(), it->second.c_str());
+        });
+    if (changed) g_runtime->save_current_preset();
+}
+
 /* Write ReShade.ini (only when missing) so the runtime finds the
  * downloaded packs and keeps its cache/preset inside the app's
  * private storage. Returns the config path. */
 fs::path ensure_config(const fs::path &root)
 {
     const fs::path shaders = root / "Shaders";
+    const fs::path textures = root / "Textures";
     const fs::path cache = root / "cache";
     const fs::path preset = root / "ReShadePreset.ini";
     const fs::path config = root / "ReShade.ini";
     std::error_code ec;
     fs::create_directories(cache, ec);
+    fs::create_directories(textures, ec);
     if (!fs::exists(config, ec)) {
         FILE *f = fopen(config.string().c_str(), "w");
         if (f != nullptr) {
             fprintf(f, "[GENERAL]\n");
             fprintf(f, "EffectSearchPaths=%s\n", shaders.string().c_str());
+            fprintf(f, "TextureSearchPaths=%s\n", textures.string().c_str());
             fprintf(f, "IntermediateCachePath=%s\n", cache.string().c_str());
             fprintf(f, "PresetPath=%s\n", preset.string().c_str());
             fclose(f);
             LOGI("wrote %s", config.string().c_str());
         } else {
             LOGW("could not write %s", config.string().c_str());
+        }
+    } else {
+        /* Migration: configs written before TextureSearchPaths existed
+         * made the runtime fall back to ".\\" and LUT never found
+         * lut.png (tela preta). Insert the line, preserving the rest. */
+        FILE *f = fopen(config.string().c_str(), "rb");
+        std::string content;
+        if (f != nullptr) {
+            char buf[8192]; size_t n;
+            while ((n = fread(buf, 1, sizeof(buf), f)) > 0) content.append(buf, n);
+            fclose(f);
+        }
+        if (content.find("TextureSearchPaths") == std::string::npos) {
+            const std::string line = "TextureSearchPaths=" + textures.string() + "\n";
+            size_t pos = content.find("EffectSearchPaths");
+            size_t eol = (pos == std::string::npos) ? pos : content.find('\n', pos);
+            if (eol != std::string::npos) content.insert(eol + 1, line);
+            else content += (content.empty() || content.back() == '\n' ? "" : "\n") + line;
+            FILE *out = fopen(config.string().c_str(), "w");
+            if (out != nullptr) {
+                fwrite(content.data(), 1, content.size(), out);
+                fclose(out);
+                LOGI("migrou %s: TextureSearchPaths=%s", config.string().c_str(), textures.string().c_str());
+            } else {
+                LOGW("could not migrate %s", config.string().c_str());
+            }
         }
     }
     return config;
@@ -552,6 +662,7 @@ void reshade_hakux_on_swapchain(VkSwapchainKHR sc,
     g_reshade_base_path = root;
     const fs::path config = ensure_config(root);
     scan_depth_effects(g_shaders_dir + "/Shaders");
+    scan_missing_texture_effects(root);
 
     g_sc = new reshade::vulkan::object_data<VK_OBJECT_TYPE_SWAPCHAIN_KHR>(
         g_device, sc, *ci, nullptr);
@@ -658,6 +769,7 @@ bool reshade_hakux_active(void)
     try {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (g_runtime == nullptr || g_runtime_failed) return false;
+    disable_missing_texture_techniques_locked();
     if (!nc_present_postfx_master()) return false;
     if (any_technique_enabled_locked()) return true;
     /* The runtime is born with zero techniques and they are only
@@ -768,7 +880,7 @@ char *reshade_hakux_list_json(void)
      * effects are skipped entirely (hidden until depth is wired). */
     struct Uniform { std::string name, label; float minv, maxv, value; };
     struct Technique { std::string name; bool enabled; std::vector<Uniform> uniforms; };
-    struct Effect { std::string file; std::vector<Technique> techniques; };
+    struct Effect { std::string file; std::string warning; std::vector<Technique> techniques; };
     std::vector<Effect> effects;
 
     if (!loading) {
@@ -819,6 +931,10 @@ char *reshade_hakux_list_json(void)
                 }
                 Effect e;
                 e.file = effect;
+                auto mit = g_missing_texture_effects.find(stem);
+                if (mit != g_missing_texture_effects.end())
+                    e.warning = "Textura ausente: " + mit->second +
+                        " — efeito desativado para não escurecer a tela. Baixe os shaders novamente.";
                 e.techniques.push_back(std::move(t));
                 effects.push_back(std::move(e));
             });
@@ -844,7 +960,8 @@ char *reshade_hakux_list_json(void)
     for (const auto &e : effects) {
         if (!first_effect) json += ",";
         first_effect = false;
-        json += "{\"file\":\"" + json_escape(e.file) + "\",\"techniques\":[";
+        json += "{\"file\":\"" + json_escape(e.file) + "\",\"warning\":\"" +
+                json_escape(e.warning) + "\",\"techniques\":[";
         bool first_tech = true;
         for (const auto &t : e.techniques) {
             if (!first_tech) json += ",";
@@ -955,6 +1072,14 @@ void reshade_hakux_set_technique(const char *effect_file,
     try {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (g_runtime == nullptr || g_runtime->is_loading()) return;
+    if (enabled) {
+        const std::string stem = fs::path(effect_file).stem().string();
+        auto mit = g_missing_texture_effects.find(stem);
+        if (mit != g_missing_texture_effects.end()) {
+            LOGW("efeito %s nao ativado: textura %s ausente", stem.c_str(), mit->second.c_str());
+            return;
+        }
+    }
     reshade::api::effect_technique tech = g_runtime->find_technique(effect_file, technique);
     if (tech.handle == 0) {
         /* The runtime may report the effect with a path prefix; retry
@@ -1018,6 +1143,71 @@ void reshade_hakux_save_preset(void)
         LOGE("excecao em reshade_hakux_save_preset: %s", e.what());
     } catch (...) {
         LOGE("excecao desconhecida em reshade_hakux_save_preset");
+    }
+}
+
+
+/* Preset "Cores vivas": vivid but realistic colour from the packs
+ * already downloaded. Resets everything first (no stacking with a
+ * previous LUT/HSLShift), then enables Vibrance (saturation where it
+ * is low), Tonemap (gentle saturation/gamma/exposure), Curves (soft
+ * contrast) and FineSharp Mode1 (detail). Missing effects/uniforms
+ * are skipped, so a partial pack still applies what it has. */
+void reshade_hakux_preset_vivid(void)
+{
+    try {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_runtime == nullptr || g_runtime->is_loading()) return;
+    reshade::api::effect_runtime *rt = g_runtime;
+    rt->enumerate_techniques(nullptr,
+        [](reshade::api::effect_runtime *ert, reshade::api::effect_technique tech) {
+            ert->set_technique_state(tech, false);
+            char effect_name[256] = {};
+            ert->get_technique_effect_name(tech, effect_name);
+            ert->enumerate_uniform_variables(effect_name,
+                [](reshade::api::effect_runtime *urt, reshade::api::effect_uniform_variable var) {
+                    urt->reset_uniform_value(var);
+                });
+        });
+    auto enable = [&](const char *effect, const char *technique) {
+        const std::string stem = fs::path(effect).stem().string();
+        if (g_missing_texture_effects.count(stem) != 0) return;
+        reshade::api::effect_technique tech = g_runtime->find_technique(effect, technique);
+        if (tech.handle == 0) tech = g_runtime->find_technique(stem.c_str(), technique);
+        if (tech.handle != 0) {
+            g_runtime->set_technique_state(tech, true);
+            LOGI("preset Cores vivas: %s / %s on", effect, technique);
+        }
+    };
+    auto setf = [&](const char *effect, const char *variable, float value) {
+        reshade::api::effect_uniform_variable var =
+            g_runtime->find_uniform_variable(effect, variable);
+        if (var.handle == 0) {
+            const std::string stem = fs::path(effect).stem().string();
+            var = g_runtime->find_uniform_variable(stem.c_str(), variable);
+        }
+        if (var.handle != 0) g_runtime->set_uniform_value_float(var, &value, 1, 0);
+    };
+    enable("Vibrance.fx", "Vibrance");
+    setf("Vibrance.fx", "Vibrance", 0.35f);
+    setf("Vibrance.fx", "VibranceStrength", 0.35f);
+    setf("Vibrance.fx", "Strength", 0.35f);
+    enable("Tonemap.fx", "Tonemap");
+    setf("Tonemap.fx", "Saturation", 0.10f);
+    setf("Tonemap.fx", "Gamma", 0.97f);
+    setf("Tonemap.fx", "Exposure", 0.02f);
+    setf("Tonemap.fx", "Bleach", 0.0f);
+    enable("Curves.fx", "Curves");
+    setf("Curves.fx", "Contrast", 0.35f);
+    setf("Curves.fx", "Curves_contrast", 0.35f);
+    enable("FineSharp.fx", "Mode1");
+    g_runtime->save_current_preset();
+    nc_present_note_reshade_change();
+    LOGI("preset Cores vivas aplicado");
+    } catch (const std::exception &e) {
+        LOGE("excecao em reshade_hakux_preset_vivid: %s", e.what());
+    } catch (...) {
+        LOGE("excecao desconhecida em reshade_hakux_preset_vivid");
     }
 }
 
@@ -1106,6 +1296,12 @@ JNIEXPORT void JNICALL
 Java_com_rfandango_haku_1x_NativeCoreActivity_nativeReshadeSavePreset(JNIEnv *, jclass)
 {
     reshade_hakux_save_preset();
+}
+
+JNIEXPORT void JNICALL
+Java_com_rfandango_haku_1x_NativeCoreActivity_nativeReshadePresetVivid(JNIEnv *, jclass)
+{
+    reshade_hakux_preset_vivid();
 }
 
 JNIEXPORT void JNICALL

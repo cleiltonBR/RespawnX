@@ -2847,6 +2847,15 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       for (ei in 0 until effects.length()) {
         val effect = effects.optJSONObject(ei) ?: continue
         sb.append(effect.optString("file")).append(':')
+        val warning = effect.optString("warning", "")
+        if (warning.isNotEmpty()) {
+          addQuickRow(container, TextView(this).apply {
+            text = warning
+            setTextColor(Color.rgb(255, 150, 150))
+            textSize = 13f
+            setPadding(dp(4), dp(2), dp(4), dp(6))
+          })
+        }
         val techniques = effect.optJSONArray("techniques") ?: continue
         for (ti in 0 until techniques.length()) {
           val tech = techniques.optJSONObject(ti) ?: continue
@@ -2899,6 +2908,18 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         refreshGraphics()
         showSubmenuRef("postfx")
       }.view)
+      addQuickRow(container, quickAction("Preset: Cores vivas") {
+        prefs.postfxEnabled = true
+        try { nativeReshadePresetVivid() } catch (e: UnsatisfiedLinkError) { }
+        refreshGraphics()
+        showSubmenuRef("postfx")
+      })
+      addQuickRow(container, TextView(this).apply {
+        text = "Cores vivas: Vibrance + Tonemap + Curves + FineSharp — cores vívidas e realistas, sem LUT."
+        setTextColor(Color.rgb(184, 232, 184))
+        textSize = 13f
+        setPadding(dp(4), dp(2), dp(4), dp(6))
+      })
       val effects = list.optJSONArray("effects") ?: return
       for (ei in 0 until effects.length()) {
         val effect = effects.optJSONObject(ei) ?: continue
@@ -3832,6 +3853,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     external fun nativeReshadeSetUniform(effectFile: String, variable: String, value: Float)
     @JvmStatic
     external fun nativeReshadeSavePreset()
+    @JvmStatic
+    external fun nativeReshadePresetVivid()
     @JvmStatic
     external fun nativeReshadeReset()
 

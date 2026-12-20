@@ -93,6 +93,8 @@ void reshade_hakux_set_uniform(const char *effect_file,
  * does not save: it runs on every drag step). */
 void reshade_hakux_save_preset(void);
 void reshade_hakux_reset(void);
+/* Preset "Cores vivas" (Vibrance+Tonemap+Curves+FineSharp). */
+void reshade_hakux_preset_vivid(void);
 
 #ifdef __cplusplus
 }
