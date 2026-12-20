@@ -190,6 +190,17 @@ fun SettingsScreen(
   var conversionProgress by remember { mutableStateOf<Pair<Long, Long>?>(null) }
   var conversionCancel by remember { mutableStateOf<AtomicBoolean?>(null) }
 
+  val pickDataFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+    val chosen = uri?.let { DataFolder.fileFromTreeUri(it) }
+    if (chosen != null) {
+      dataFolderBusy = true
+      scope.launch {
+        val r = withContext(Dispatchers.IO) { DataFolder.migrateTo(context, chosen) }
+        dataFolderBusy = false; dataFolderPath = DataFolder.rootPath(context)
+        snackbar.notify(scope, if (r.isSuccess) "Dados migrados para " + chosen.absolutePath else "Falha: " + (r.exceptionOrNull()?.message ?: ""))
+      }
+    }
+  }
   val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
     val old = replacing
     replacing = null
@@ -419,9 +430,9 @@ fun SettingsScreen(
       if (selectedSettingsCategory == "display") {
       Section(stringResource(R.string.settings_section_display))
       Section("PASTA DE DADOS")
-      ListItem(headlineContent = { Text("Onde os dados do RespawnX ficam") }, supportingContent = { Text(dataFolderPath ?: "Pasta privada do aplicativo (inacessível). Toque para usar Download/RespawnX, fora de Android/data.") }, modifier = Modifier.clickable(enabled = !dataFolderBusy) {
+      ListItem(headlineContent = { Text("Onde os dados do RespawnX ficam") }, supportingContent = { Text((dataFolderPath ?: "Pasta privada do aplicativo (inacessível).") + " Toque para escolher ou criar qualquer pasta no gerenciador de arquivos, fora de Android/data.") }, modifier = Modifier.clickable(enabled = !dataFolderBusy) {
         if (!DataFolder.hasAllFilesAccess()) { context.startActivity(DataFolder.permissionIntent(context)) }
-        else { dataFolderBusy = true; scope.launch { val r = withContext(Dispatchers.IO) { DataFolder.migrateTo(context, DataFolder.defaultRoot()) }; dataFolderBusy = false; dataFolderPath = DataFolder.rootPath(context); snackbar.notify(scope, if (r.isSuccess) "Dados migrados para " + DataFolder.defaultRoot().absolutePath else "Falha: " + (r.exceptionOrNull()?.message ?: "")) } }
+        else pickDataFolder.launch(null)
       })
       if (dataFolderBusy) Hint("Migrando dados… não feche o aplicativo. A origem é mantida.")
       if (!DataFolder.hasAllFilesAccess()) Hint("É preciso permitir o acesso a todos os arquivos para escolher a pasta livre.")

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.Settings
 import java.io.File
 
@@ -44,6 +45,22 @@ object DataFolder {
 
   fun defaultRoot(): File = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "RespawnX")
 
+  /**
+   * Converte a pasta escolhida no gerenciador de arquivos do sistema
+   * (OpenDocumentTree, onde a pessoa pode criar uma pasta nova ou escolher
+   * qualquer existente) no caminho real correspondente. Com a permissão de
+   * acesso a todos os arquivos, o núcleo usa esse caminho direto.
+   */
+  fun fileFromTreeUri(uri: Uri): File? {
+    val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull() ?: return null
+    val parts = docId.split(":", limit = 2)
+    val volume = parts[0]
+    val rel = parts.getOrElse(1) { "" }
+    val base = if (volume.equals("primary", true)) Environment.getExternalStorageDirectory()
+               else File("/storage", volume)
+    return if (rel.isEmpty()) base else File(base, rel)
+  }
+
   /** Arquivo/pasta interna resolvida na pasta livre, ou no filesDir privado. */
   fun file(context: Context, internal: String): File {
     val r = root(context) ?: return File(context.filesDir, internal)
@@ -66,8 +83,9 @@ object DataFolder {
     check(createStructure(newRoot)) { "Não foi possível criar a estrutura em ${newRoot.absolutePath}" }
     for ((internal, visible) in MAP) {
       if (internal == "native") continue
-      val src = File(context.filesDir, internal)
+      val src = file(context, internal)
       if (!src.exists()) continue
+      if (src.canonicalPath == File(newRoot, visible).canonicalPath) continue
       onProgress(visible)
       val dst = File(newRoot, visible)
       copyVerified(src, dst)

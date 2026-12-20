@@ -61,6 +61,18 @@ fun SetupScreen(onDone: () -> Unit) {
     }
   }
 
+  var dataPath by remember { mutableStateOf(DataFolder.rootPath(context)) }
+  val pickDataFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+    val chosen = uri?.let { DataFolder.fileFromTreeUri(it) }
+    if (chosen != null) Thread {
+      val r = DataFolder.migrateTo(context, chosen)
+      android.os.Handler(android.os.Looper.getMainLooper()).post {
+        dataPath = DataFolder.rootPath(context)
+        Toast.makeText(context, if (r.isSuccess) "Dados em " + chosen.absolutePath else "Falha: " + (r.exceptionOrNull()?.message ?: ""), Toast.LENGTH_LONG).show()
+      }
+    }.start()
+  }
+
   val pickLsfgDll = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
     if (uri != null) {
       runCatching { LosslessDllStore.import(context, uri) }
@@ -79,11 +91,12 @@ fun SetupScreen(onDone: () -> Unit) {
     OnboardingLead(stringResource(R.string.setup_subtitle))
     OnboardingCard("Pasta de dados") {
       Text("Escolha onde saves, mods, configurações e demais dados ficam — fora de Android/data, acessível no gerenciador de arquivos. É preciso permitir o acesso a todos os arquivos.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      Text(DataFolder.rootPath(context) ?: "Ainda na pasta privada do aplicativo.", style = MaterialTheme.typography.bodyMedium)
+      Text(dataPath ?: "Ainda na pasta privada do aplicativo.", style = MaterialTheme.typography.bodyMedium)
       OutlinedButton(onClick = {
         if (!DataFolder.hasAllFilesAccess()) context.startActivity(DataFolder.permissionIntent(context))
-        else Thread { val r = DataFolder.migrateTo(context, DataFolder.defaultRoot()); android.os.Handler(android.os.Looper.getMainLooper()).post { Toast.makeText(context, if (r.isSuccess) "Dados em " + DataFolder.defaultRoot().absolutePath else "Falha: " + (r.exceptionOrNull()?.message ?: ""), Toast.LENGTH_LONG).show() } }.start()
-      }) { Text(if (DataFolder.hasAllFilesAccess()) "Usar Download/RespawnX" else "Permitir acesso a todos os arquivos") }
+        else pickDataFolder.launch(null)
+      }) { Text(if (DataFolder.hasAllFilesAccess()) "Escolher pasta…" else "Permitir acesso a todos os arquivos") }
+      Text("No gerenciador de arquivos você pode criar uma pasta nova ou escolher qualquer pasta existente.", style = MaterialTheme.typography.bodySmall)
       Text("Agora não: você pode escolher depois em Configurações > Interface.", style = MaterialTheme.typography.bodySmall)
     }
     OnboardingCard(stringResource(R.string.setup_disc_title)) {
