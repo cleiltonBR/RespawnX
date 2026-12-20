@@ -2466,6 +2466,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         startLabel = "0,5x",
         endLabel = "8,0x",
         onValueChange = { prefs.renderScaleHalfSteps = it + 1 },
+        onCommit = { nativeSetRenderScale2(it + 1) }, // ao vivo, no próximo quadro
         onDragStart = { setMenuDimmed(true, scaleRow.view) },
         onDragEnd = { setMenuDimmed(false, null) },
       )
@@ -2569,10 +2570,14 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     }
 
     fun lsfgRows(container: LinearLayout) {
+      fun applyLsfgLive() = nativeSetLsfg(
+        prefs.lsfgEnabled, prefs.lsfgMultiplier, prefs.lsfgPerformanceMode,
+        prefs.lsfgFlowScalePercent, AppPrefs(this@NativeCoreActivity).lsfgDllPath,
+      )
       addQuickRow(container, quickSwitch(
         "Geração de quadros LSFG",
         prefs.lsfgEnabled,
-      ) { prefs.lsfgEnabled = it }.view)
+      ) { prefs.lsfgEnabled = it; applyLsfgLive() }.view)
       lateinit var lsfgMultiplierRow: CycleRow
       lsfgMultiplierRow = quickCycle(
         "Multiplicador de quadros",
@@ -2580,6 +2585,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       ) {
         val next = if (prefs.lsfgMultiplier >= 4) 2 else prefs.lsfgMultiplier + 1
         prefs.lsfgMultiplier = next
+        applyLsfgLive()
         lsfgMultiplierRow.valueView.text = "${next}×"
       }
       addQuickRow(container, lsfgMultiplierRow.view)
@@ -2589,6 +2595,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         if (prefs.lsfgPerformanceMode) "Desempenho" else "Qualidade",
       ) {
         prefs.lsfgPerformanceMode = !prefs.lsfgPerformanceMode
+        applyLsfgLive()
         lsfgModeRow.valueView.text = if (prefs.lsfgPerformanceMode) "Desempenho" else "Qualidade"
       }
       addQuickRow(container, lsfgModeRow.view)
@@ -2602,6 +2609,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         startLabel = "25%",
         endLabel = "100%",
         onValueChange = { prefs.lsfgFlowScalePercent = flowValues[it.coerceIn(0, flowValues.lastIndex)] },
+        onCommit = { applyLsfgLive() },
         onDragStart = { setMenuDimmed(true, flowRow.view) },
         onDragEnd = { setMenuDimmed(false, null) },
       )
@@ -3833,6 +3841,10 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
 
     @JvmStatic
     external fun nativeSetRenderScale2(scale2: Int)
+
+    /** LSFG do menu rápido, ao vivo: liga/desliga, multiplicador, modo e Flow Scale. */
+    @JvmStatic
+    external fun nativeSetLsfg(enabled: Boolean, multiplier: Int, performance: Boolean, flowScale: Int, dllPath: String)
 
     /** The emulation paused (onPause) or resumed (onResume). */
     @JvmStatic

@@ -20,6 +20,7 @@
 #include "hw/xbox/hle/prop.h"
 #include <time.h>
 #include <stdatomic.h>
+#include <pthread.h>
 
 static int g_aspect = NC_ASPECT_AUTO;
 static bool g_widescreen;
@@ -133,6 +134,59 @@ void nc_present_set_lsfg(const char *path, int multiplier, bool performance, int
     g_lsfg_flow_scale = flow_scale < 25 ? 25 : flow_scale > 100 ? 100 : flow_scale;
     hle_present_set_lsfg(g_lsfg_multiplier, g_lsfg_performance, g_lsfg_flow_scale);
     g_lsfg_load_attempted = false;
+}
+
+/* Live LSFG change from the quick menu (UI thread): queued here and applied
+ * on the present thread at the next frame, so the DLL path and shader reload
+ * never race presentation. Before this, LSFG was read only from launch
+ * arguments, so toggling it waited for a restart or a savestate load. */
+static pthread_mutex_t g_lsfg_live_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct {
+    bool pending, enabled, performance;
+    char *path;
+    int multiplier, flow_scale;
+} g_lsfg_live;
+
+void nc_present_set_lsfg_live(bool enabled, const char *path, int multiplier,
+                              bool performance, int flow_scale)
+{
+    pthread_mutex_lock(&g_lsfg_live_lock);
+    free(g_lsfg_live.path);
+    g_lsfg_live.path = path && path[0] ? strdup(path) : NULL;
+    g_lsfg_live.enabled = enabled;
+    g_lsfg_live.multiplier = multiplier;
+    g_lsfg_live.performance = performance;
+    g_lsfg_live.flow_scale = flow_scale;
+    g_lsfg_live.pending = true;
+    pthread_mutex_unlock(&g_lsfg_live_lock);
+}
+
+static void lsfg_apply_live(void)
+{
+    pthread_mutex_lock(&g_lsfg_live_lock);
+    if (!g_lsfg_live.pending) {
+        pthread_mutex_unlock(&g_lsfg_live_lock);
+        return;
+    }
+    const bool enabled = g_lsfg_live.enabled;
+    const bool performance = g_lsfg_live.performance;
+    const int multiplier = g_lsfg_live.multiplier;
+    const int flow_scale = g_lsfg_live.flow_scale;
+    char *path = g_lsfg_live.path;
+    g_lsfg_live.path = NULL;
+    g_lsfg_live.pending = false;
+    pthread_mutex_unlock(&g_lsfg_live_lock);
+    if (enabled && performance != g_lsfg_performance && hle_lsfg_shader_count()) {
+        /* FP16 variant is picked at shader load: reload for the new mode. */
+        hle_present_lsfg_reset();
+        hle_lsfg_clear_shaders();
+    }
+    nc_present_set_lsfg(enabled ? path : NULL, enabled ? multiplier : 1,
+                        performance, flow_scale);
+    free(path);
+    nc_log("hakuX-lsfg", "live: %s, multiplier %dx, performance %s, flow %d%%",
+           enabled ? "on" : "off", enabled ? multiplier : 1,
+           performance ? "on" : "off", flow_scale);
 }
 
 static void lsfg_load_when_vulkan_ready(void)
@@ -292,6 +346,7 @@ bool nc_present_frame(struct ANativeWindow *win)
         return true;
     }
     uint32_t ww = 0, wh = 0, fw = 0, fh = 0;
+    lsfg_apply_live();
     lsfg_load_when_vulkan_ready();
     if (!hle_present_begin(win, &ww, &wh)) {
         return false;

@@ -303,7 +303,7 @@ void hle_present_lsfg_stats(float *input_fps, float *output_fps)
 
 void hle_present_set_lsfg(int multiplier, bool performance, int flow_scale)
 {
-    const int next_multiplier = multiplier < 2 ? 2 : multiplier > 4 ? 4 : multiplier;
+    const int next_multiplier = multiplier < 1 ? 1 : multiplier > 4 ? 4 : multiplier; /* 1 = off, live */
     if (g_ps.sc)
         g_ps.stale = true; /* also re-evaluate capacity if the DLL was just imported */
     g_ps.lsfg_multiplier = next_multiplier;
@@ -384,6 +384,8 @@ static const LsfgPassSpec k_lsfg_passes[25] = {
     {302, 1, 1, 2, 6},  /* beta[4] */
 };
 
+static void idle(void);
+
 static void lsfg_pipeline_destroy(void)
 {
     if (g_ps.lsfg_descriptor_pool) {
@@ -417,6 +419,28 @@ static void lsfg_pipeline_destroy(void)
         }
     }
     g_ps.lsfg_pipelines_ready = false;
+}
+
+/* Live LSFG performance/quality switch: the FP16 shader variant is chosen
+ * when the DLL's shaders load, so changing it drops modules/pipelines and
+ * lets the presenter reload. Present thread only, before a frame begins. */
+void hle_present_lsfg_reset(void)
+{
+    if (!g_ps.lsfg_modules_ready && !g_ps.lsfg_pipelines_ready) return;
+    idle();
+    lsfg_pipeline_destroy();
+    for (unsigned i = 0; i < ARRAY_SIZE(k_lsfg_passes); ++i) {
+        if (g_ps.lsfg_modules[i]) {
+            T.vkDestroyShaderModule(g_hvk.dev, g_ps.lsfg_modules[i], NULL);
+            g_ps.lsfg_modules[i] = VK_NULL_HANDLE;
+        }
+    }
+    g_ps.lsfg_modules_ready = false;
+    g_ps.lsfg_modules_failed = false;
+    g_ps.lsfg_pipelines_failed = false;
+    g_ps.lsfg_history_count = 0;
+    g_ps.lsfg_history_ready = false;
+    g_ps.stale = true;
 }
 
 static bool lsfg_pipelines_init(void)
@@ -3419,7 +3443,7 @@ static bool make_swapchain(uint32_t w, uint32_t h)
     const bool lsfg_can_request_images = hle_lsfg_shader_count() == ARRAY_SIZE(k_lsfg_passes) &&
         g_hvk.caps.lsfg_memory_model && g_hvk.caps.lsfg_null_descriptor;
     if (lsfg_can_request_images)
-        n += (uint32_t)(g_ps.lsfg_multiplier < 2 ? 1 : g_ps.lsfg_multiplier - 1);
+        n += (uint32_t)(g_ps.lsfg_multiplier > 1 ? g_ps.lsfg_multiplier - 1 : 0);
     if (caps.maxImageCount) {
         n = MIN(n, caps.maxImageCount);
     }
@@ -4229,7 +4253,7 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, b
         lsfg_mipmap_dispatch(cb, (unsigned)(g_ps.serial % ARRAY_SIZE(g_ps.lsfg_mipmap_sets))) &&
         lsfg_alpha_dispatch(cb, g_ps.serial) && lsfg_beta_dispatch(cb, g_ps.serial)) {
         const unsigned configured_generations =
-            g_ps.lsfg_multiplier < 2 ? 1u : (unsigned)(g_ps.lsfg_multiplier - 1);
+            g_ps.lsfg_multiplier > 1 ? (unsigned)(g_ps.lsfg_multiplier - 1) : 0u;
         const unsigned wanted = MIN(configured_generations, g_ps.lsfg_extra_budget);
         for (unsigned i = 0; i < wanted; ++i) {
             uint32_t image_index = 0;

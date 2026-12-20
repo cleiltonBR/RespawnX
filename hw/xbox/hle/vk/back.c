@@ -2484,7 +2484,26 @@ static void dispatch(const HleCmdHdr *h)
             pix_after(NULL);
         }
         break;
-    case HLE_OP_SWAP:     cmd_swap(p); break;
+    case HLE_OP_SWAP:
+        cmd_swap(p);
+        /* Live render scale from the quick menu: applied at this swap
+         * boundary, never mid-frame. Surfaces keep their identities and
+         * are recreated at the new scale on next use; the display slots
+         * follow. Before this, the scale was read only at DEVICE_CREATE/
+         * RESET, so a change waited for a restart or a savestate load. */
+        if (g_back.disp_w) {
+            uint32_t scale2 = MIN(MAX(hle_host_render_scale2(), 1), 16);
+            if (scale2 != g_hle_rscale2) {
+                flush_idle();
+                hle_log("hakuX-hle-back", "render scale %.1fx -> %.1fx (live)",
+                        g_hle_rscale2 * 0.5f, scale2 * 0.5f);
+                g_hle_rscale2 = scale2;
+                hle_surf_rescale_all();
+                hle_disp_init(hle_scale2_extent(g_back.disp_w, scale2),
+                              hle_scale2_extent(g_back.disp_h, scale2));
+            }
+        }
+        break;
     case HLE_OP_KICK:
         if (((const HleCmdFence *)p)->value) {
             pend_boundary(((const HleCmdFence *)p)->value);

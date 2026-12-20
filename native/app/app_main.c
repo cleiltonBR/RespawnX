@@ -336,6 +336,16 @@ EXPORT JNIEXPORT void JNICALL Java_com_rfandango_haku_1x_NativeCoreActivity_nati
     nc_hle_set_render_scale2(scale2);
 }
 
+/* LSFG from the quick menu, live (present.c queues it for the next frame). */
+EXPORT JNIEXPORT void JNICALL Java_com_rfandango_haku_1x_NativeCoreActivity_nativeSetLsfg(JNIEnv *env, jclass cls,
+        jboolean enabled, jint multiplier, jboolean performance, jint flow_scale, jstring jpath)
+{
+    const char *path = jpath ? (*env)->GetStringUTFChars(env, jpath, NULL) : NULL;
+    nc_present_set_lsfg_live(enabled != JNI_FALSE, path, multiplier,
+                             performance != JNI_FALSE, flow_scale);
+    if (path) (*env)->ReleaseStringUTFChars(env, jpath, path);
+}
+
 /* Savestates (native/state): the running game saved to path, on the
  * caller's thread (not the UI's: a frame and the write). Null: saved; else
  * why not. */

@@ -22,6 +22,7 @@ enum { HLE_UPSCALE_BILINEAR, HLE_UPSCALE_SGSR, HLE_UPSCALE_FSR };
 bool hle_present_unchanged(struct ANativeWindow *win, uint64_t key);
 /* LSFG runtime options shared with the Vulkan frame-generation chain. */
 void hle_present_set_lsfg(int multiplier, bool performance, int flow_scale);
+void hle_present_lsfg_reset(void);
 
 /* ReShade-style post-processing (color-only, no depth): runs in the present
  * stage after the final filter pass, as a chain of fullscreen passes over a

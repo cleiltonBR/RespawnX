@@ -51,6 +51,7 @@ bool nc_present_postfx_master(void);
 void nc_present_note_reshade_change(void);
 /* Lossless Scaling shader resources and generation tuning, loaded once Vulkan is ready. */
 void nc_present_set_lsfg(const char *path, int multiplier, bool performance, int flow_scale);
+void nc_present_set_lsfg_live(bool enabled, const char *path, int multiplier, bool performance, int flow_scale);
 /* Frames the title presented per second over the last half second, their
  * average interval, and the last one's (ms). */
 void nc_present_stats(float *fps, float *avg_ms, float *last_ms);

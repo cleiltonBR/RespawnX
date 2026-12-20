@@ -587,6 +587,62 @@ VkImage hle_surf_down(VkCommandBuffer cb, HleVkSurf *o, VkImageLayout layout,
     return d;
 }
 
+/* Live render-scale change (quick menu): keep every surface's identity and
+ * descriptor, drop only its image/views; the next use recreates the image at
+ * the new scale (hle_surf_ensure / ensure_view). Content is not carried over:
+ * render targets are redrawn by the next frame. Caller guarantees no open
+ * recording and an idle queue (back.c flush_idle at a swap boundary), and
+ * sets g_hle_rscale2 first. */
+void hle_surf_rescale_all(void)
+{
+    for (unsigned i = 0; i < HLE_MAX_DOWN; i++) {
+        if (g_down[i].img) {
+            T.vkDestroyImage(g_hvk.dev, g_down[i].img, NULL);
+            T.vkFreeMemory(g_hvk.dev, g_down[i].mem, NULL);
+        }
+    }
+    memset(g_down, 0, sizeof(g_down));
+    for (unsigned i = 0; i < HLE_MAX_VIEW_RETIRE; i++) {
+        if (g_vretire[i].v) {
+            T.vkDestroyImageView(g_hvk.dev, g_vretire[i].v, NULL);
+            g_vretire[i].v = VK_NULL_HANDLE;
+        }
+    }
+    /* Views first: an image must not go while views of it live. */
+    for (unsigned i = 0; i < HLE_MAX_VK_SURF; i++) {
+        HleVkSurf *s = &g_surf[i];
+        if (!s->alive) continue;
+        VkImageView *views[] = { &s->view, &s->sview, &s->oview, &s->zr_depth,
+                                 &s->zr_stencil, &s->cube_view };
+        for (unsigned v = 0; v < ARRAY_SIZE(views); v++) {
+            if (*views[v]) {
+                T.vkDestroyImageView(g_hvk.dev, *views[v], NULL);
+                *views[v] = VK_NULL_HANDLE;
+            }
+        }
+        s->owner_img = VK_NULL_HANDLE;
+        s->view_gen = ++g_view_gen;
+        s->oview_gen = ++g_view_gen;
+    }
+    for (unsigned i = 0; i < HLE_MAX_VK_SURF; i++) {
+        HleVkSurf *s = &g_surf[i];
+        if (!s->alive || s->d.parent) continue;
+        if (s->img) T.vkDestroyImage(g_hvk.dev, s->img, NULL);
+        if (s->mem) T.vkFreeMemory(g_hvk.dev, s->mem, NULL);
+        s->img = VK_NULL_HANDLE;
+        s->mem = VK_NULL_HANDLE;
+        s->layout = VK_IMAGE_LAYOUT_UNDEFINED;
+        s->dirty = 0;
+        s->rendered_levels = 0;
+        s->sview_levels = 0;
+        s->oview_levels = 0;
+        s->zr_src = 0;
+        s->scale2 = surf_scale2(&s->d, s->aspect);
+        s->w = hle_scale2_extent(s->d.w, s->scale2);
+        s->h = hle_scale2_extent(s->d.h, s->scale2);
+    }
+}
+
 void hle_surf_destroy_all(void)
 {
     hle_vk_queue_lock();

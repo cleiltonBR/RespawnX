@@ -115,6 +115,7 @@ void hle_surf_stamp_parked(uint64_t value);
 void hle_surf_reap(uint64_t completed);
 /* Caller guarantees no open recording (back.c flush_idle). */
 void hle_surf_destroy_all(void);
+void hle_surf_rescale_all(void);
 /* Recording generation tracking (debug check in destroy_now). */
 void hle_surf_rec_begin(void);
 void hle_surf_rec_end(void);
