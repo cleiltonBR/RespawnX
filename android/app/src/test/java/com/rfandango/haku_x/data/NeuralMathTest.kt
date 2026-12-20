@@ -41,11 +41,11 @@ class NeuralMathTest {
 
   @Test
   fun contratoRecusaFormatosForaDoSuportado() {
-    // canais errados, saída de outro tamanho, batch fixo maior que 1, dinâmico espacial
+    // canais errados, saída de outro tamanho, batch fixo maior que 1
+    // (dinâmico espacial resolve na grade: ver contratoDinamicoResolveNaGrade)
     assertNull(NeuralMath.contract(longArrayOf(1, 1, 224, 384), longArrayOf(1, 3, 224, 384)))
     assertNull(NeuralMath.contract(longArrayOf(1, 3, 224, 384), longArrayOf(1, 3, 112, 192)))
     assertNull(NeuralMath.contract(longArrayOf(2, 3, 224, 384), longArrayOf(2, 3, 224, 384)))
-    assertNull(NeuralMath.contract(longArrayOf(1, 3, -1, -1), longArrayOf(1, 3, -1, -1)))
     assertNull(NeuralMath.contract(longArrayOf(1, 3, 224), longArrayOf(1, 3, 224)))
   }
 
@@ -225,8 +225,8 @@ class NeuralMathTest {
 
   @Test
   fun valoresAuxiliaresRuidoHistoricoEscalarMascara() {
-    val contract = NeuralMath.contract(
-      longArrayOf(1, 3, 4, 4), longArrayOf(1, 3, 4, 4))!!
+    // contrato direto: contract() recusa grade menor que 64 (guarda de modelo)
+    val contract = NeuralMath.Contract(3, 3, 4, 4, false)
     val proxy = FloatArray(4 * 4 * 3) { 0.5f }
     val history = FloatArray(4 * 4 * 3) { it / 48f }
 
