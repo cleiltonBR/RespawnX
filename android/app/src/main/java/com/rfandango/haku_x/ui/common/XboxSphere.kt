@@ -42,6 +42,7 @@ fun XboxSphere(modifier: Modifier = Modifier, size: Dp = 36.dp) {
   val tertiary = MaterialTheme.colorScheme.tertiary
   val onSurface = MaterialTheme.colorScheme.onSurface
   val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+  val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
   Canvas(modifier = modifier.size(size)) {
     val radius = size.toPx() / 2f
     val center = Offset(size.toPx() / 2f, size.toPx() / 2f)
@@ -62,7 +63,7 @@ fun XboxSphere(modifier: Modifier = Modifier, size: Dp = 36.dp) {
           onSurface,
           onSurfaceVariant,
           onSurfaceVariant.copy(alpha = 0.75f),
-          MaterialTheme.colorScheme.surfaceVariant,
+          surfaceVariant,
         ),
         center = Offset(center.x - radius * 0.35f, center.y - radius * 0.4f),
         radius = radius * 1.25f,
