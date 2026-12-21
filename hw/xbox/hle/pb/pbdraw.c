@@ -152,6 +152,9 @@ typedef struct PbTex {
     uint64_t checked;                   /* the epoch it was last checked at */
     uint64_t edge_hash[2];              /* its bytes on its first and last pages, at definition */
     bool ok;                            /* defined (else it can't be: not again) */
+    bool custom_retry;                  /* replacement pending (arena was full) */
+    uint64_t retry_epoch;               /* epoch of its last attempt */
+    unsigned retries;                   /* attempts in a row (bounded) */
 } PbTex;
 
 static struct {
@@ -2733,6 +2736,13 @@ static uint32_t texture(unsigned s, bool *unset, bool *lin)
         coh_pend_wait(t->pa, t->bytes);             /* a copy queued into it lands first */
         redefine = tex_written(t);
     }
+    /* A custom replacement the arena refused (or a definition that failed)
+     * is retried next epoch, bounded: keeping the original for the whole
+     * session because one frame's ring was full is the bug this fixes. */
+    if (!redefine && t->custom_retry && t->retries < 16 && t->retry_epoch != g_pd.epoch) {
+        t->checked = g_pd.epoch;
+        redefine = true;
+    }
     static uint32_t pal[256];
     uint32_t npal = 0, pal_hash = 0;
     const uint8_t *pal_mem = NULL;
@@ -2774,7 +2784,11 @@ static uint32_t texture(unsigned s, bool *unset, bool *lin)
         const uint32_t h5[5] = { HLE_COMMON_TYPE_TEXTURE | 1, off, 0, fmt, size };
         uint32_t bytes = 0;
         coh_pend_wait(pa, hle_draw_tex_bytes(h5));  /* a copy queued into its texels lands first */
-        t->ok = hle_draw_tex_define(t->id, h5, pal, npal, &bytes) != 0;
+        bool custom_retry = false;
+        t->ok = hle_draw_tex_define(t->id, h5, pal, npal, &bytes, &custom_retry) != 0;
+        t->custom_retry = custom_retry || !t->ok;
+        t->retry_epoch = g_pd.epoch;
+        t->retries = t->custom_retry ? t->retries + 1 : 0;
         t->pa = pa;
         t->bytes = bytes;
         t->pal_hash = pal_hash;

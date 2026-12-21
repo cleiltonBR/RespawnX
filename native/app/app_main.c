@@ -522,7 +522,11 @@ EXPORT JNIEXPORT jfloatArray JNICALL Java_com_rfandango_haku_1x_NativeCoreActivi
     uint32_t replaced = 0, probes = 0;
     uint64_t total_ns = 0, resolve_ns = 0, hash_ns = 0, decode_ns = 0, mips_ns = 0;
     hle_customtex_stats(&replaced, &total_ns, &resolve_ns, &hash_ns, &decode_ns, &mips_ns, &probes);
-    float v[7];
+    uint32_t preload_state = 0, preload_done = 0, preload_total = 0, cached = 0;
+    uint64_t cached_bytes = 0;
+    hle_customtex_preload_stats(&preload_state, &preload_done, &preload_total,
+                                &cached, &cached_bytes);
+    float v[12];
     v[0] = (float)replaced;
     v[1] = (float)total_ns / 1000000.0f;
     v[2] = (float)resolve_ns / 1000000.0f;
@@ -530,9 +534,16 @@ EXPORT JNIEXPORT jfloatArray JNICALL Java_com_rfandango_haku_1x_NativeCoreActivi
     v[4] = (float)decode_ns / 1000000.0f;
     v[5] = (float)mips_ns / 1000000.0f;
     v[6] = (float)probes;
-    jfloatArray a = (*env)->NewFloatArray(env, 7);
+    /* whole-pack preload: [7] state, [8] done, [9] total, [10] cached,
+     * [11] cached MiB */
+    v[7] = (float)preload_state;
+    v[8] = (float)preload_done;
+    v[9] = (float)preload_total;
+    v[10] = (float)cached;
+    v[11] = (float)cached_bytes / 1048576.0f;
+    jfloatArray a = (*env)->NewFloatArray(env, 12);
     if (a) {
-        (*env)->SetFloatArrayRegion(env, a, 0, 7, v);
+        (*env)->SetFloatArrayRegion(env, a, 0, 12, v);
     }
     return a;
 }
@@ -894,6 +905,10 @@ EXPORT int SDL_main(int argc, char *argv[])
             nc_log("hakuX-app", "CUSTOMTEX_ENV missing: no customtex_dir argument reached native core");
         }
     }
+    /* The whole custom-texture pack decoded before the game starts: a
+     * level's textures are replaced from its first frame, not region by
+     * region as the player walks. Progress shows in the overlay. */
+    hle_customtex_preload();
     nc_present_set_nis(nis_enabled, nis_sharpness);
     if (postfx_seen) nc_present_set_postfx(&postfx_args);
     nc_present_set_lsfg(lsfg_dll_path, lsfg_multiplier, lsfg_performance != 0, lsfg_flow_scale);

@@ -15,8 +15,10 @@ uint32_t hle_draw_arena_alloc16(uint32_t len, uint8_t **ptr);
 /* The texels of header words h5 (P8: palette pal, npal entries) defined as
  * object id's image (HLE_OP_TEX); id, or 0 if they can't be. *bytes: the
  * span of guest memory they came from. */
+/* *custom_retry: a custom replacement could not be uploaded this time
+ * (arena full); redefine next epoch instead of keeping the original. */
 uint32_t hle_draw_tex_define(uint32_t id, const uint32_t h5[5], const uint32_t *pal, uint32_t npal,
-                             uint32_t *bytes);
+                             uint32_t *bytes, bool *custom_retry);
 /* The span of guest memory header words h5's texels take (0: not a texture) */
 uint32_t hle_draw_tex_bytes(const uint32_t h5[5]);
 /* The video overlay's surface (header words h5, YUY2 / UYVY) as B8G8R8A8 in
@@ -60,5 +62,10 @@ void hle_customtex_stats(uint32_t *replaced, uint64_t *total_ns, uint64_t *resol
                          uint64_t *hash_ns, uint64_t *decode_ns, uint64_t *mips_ns,
                          uint32_t *probes);
 void hle_customtex_stats_reset(void);
+/* Decode the whole custom-texture pack in parallel before the core starts
+ * (progress: hle_customtex_preload_stats, state 0 none/1 loading/2 done). */
+void hle_customtex_preload(void);
+void hle_customtex_preload_stats(uint32_t *state, uint32_t *done, uint32_t *total,
+                                 uint32_t *cached, uint64_t *cached_bytes);
 
 #endif

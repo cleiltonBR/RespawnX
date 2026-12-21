@@ -199,7 +199,18 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       texView?.let { v ->
         val t = nativeGetCustomTexStats()
         val count = if (t != null && t.size >= 1) t[0].toInt() else 0
-        v.text = getString(R.string.custom_tex_counter, count)
+        /* Whole-pack preload (before the game starts): real progress,
+         * shown even with the counter overlay off. */
+        val preloadState = if (t != null && t.size >= 12) t[7].toInt() else 0
+        if (preloadState == 1) {
+          val done = t!![8].toInt()
+          val total = t[9].toInt().coerceAtLeast(1)
+          v.visibility = View.VISIBLE
+          v.text = "Carregando texturas personalizadas: $done/$total (${done * 100 / total}%)"
+        } else {
+          if (!customTexOn) v.visibility = View.GONE
+          v.text = getString(R.string.custom_tex_counter, count)
+        }
         v.setTextColor(pal.primaryInt)
         /* Transient message: once the count settles (same value on two
          * consecutive polls), show it once for that count. The fixed
@@ -738,7 +749,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     hitchesOn = BuildConfig.DEBUG && prefs.getBoolean(PREF_SHOW_HITCHES, true)
     if (!hitchesOn) hitchView?.visibility = View.GONE
     fpsHandler.removeCallbacks(fpsRunnable)
-    if (fpsOn || ramOn || fsrOn || nisOn || casOn || gpuOn || lsfgOverlayOn || hitchesOn || BuildConfig.DEBUG) {
+    if (fpsOn || ramOn || fsrOn || nisOn || casOn || gpuOn || lsfgOverlayOn || customTexOn || hitchesOn || BuildConfig.DEBUG) {
       fpsHandler.postDelayed(fpsRunnable, FPS_INTERVAL_MS)
     }
     fpsHandler.removeCallbacks(fatalRunnable)

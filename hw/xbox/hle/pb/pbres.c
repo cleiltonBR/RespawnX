@@ -15,6 +15,7 @@
 #include "hw/xbox/hle/vk/back.h"
 #include "hw/xbox/hle/vk/guest_ram.h"
 #include <dirent.h>
+#include <sys/sysinfo.h>
 #include <time.h>
 
 #if defined(__aarch64__)
@@ -594,11 +595,9 @@ static bool tex_custom_png_resolve(uint32_t id, uint32_t fmt, uint32_t w, uint32
  * upload memory. The filename remains keyed to the ORIGINAL dump dimensions
  * (and the texture's guest data address), so HD replacements keep the same
  * stable tex_<address>_<original WxH>_f<fmt>.png name. */
-static bool tex_custom_png_dimensions(uint32_t id, uint32_t fmt, uint32_t key_w, uint32_t key_h,
-                                      uint32_t *out_w, uint32_t *out_h)
+static bool tex_custom_png_dimensions_path(const char *path, uint32_t id, bool quiet,
+                                           uint32_t *out_w, uint32_t *out_h)
 {
-    char path[PATH_MAX];
-    if (!tex_custom_png_path(path, sizeof(path), id, fmt, key_w, key_h, NULL, NULL, NULL, NULL)) return false;
     FILE *f = fopen(path, "rb");
     if (!f) return false;
     uint8_t header[24];
@@ -608,21 +607,29 @@ static bool tex_custom_png_dimensions(uint32_t id, uint32_t fmt, uint32_t key_w,
               png_be32(header + 8) == 13 && !memcmp(header + 12, "IHDR", 4);
     fclose(f);
     if (!ok) {
-        hle_log("hakuX-hle-front", "CUSTOMTEX reject=invalid-IHDR id=%08x path=%s", id, path);
+        if (!quiet) hle_log("hakuX-hle-front", "CUSTOMTEX reject=invalid-IHDR id=%08x path=%s", id, path);
         return false;
     }
     uint32_t w = png_be32(header + 16), h = png_be32(header + 20);
     /* Bound allocations: at most 16384 per axis and 256 MiB decoded RGBA. */
     if (!w || !h || w > 16384 || h > 16384 || (uint64_t)w * h * 4 > 256u * 1024u * 1024u) {
-        hle_log("hakuX-hle-front", "CUSTOMTEX reject=dimensions id=%08x png=%ux%u path=%s",
+        if (!quiet) hle_log("hakuX-hle-front", "CUSTOMTEX reject=dimensions id=%08x png=%ux%u path=%s",
                 id, w, h, path);
         return false;
     }
-    hle_log("hakuX-hle-front", "CUSTOMTEX validated id=%08x png=%ux%u path=%s",
+    if (!quiet) hle_log("hakuX-hle-front", "CUSTOMTEX validated id=%08x png=%ux%u path=%s",
             id, w, h, path);
     *out_w = w;
     *out_h = h;
     return true;
+}
+
+static bool tex_custom_png_dimensions(uint32_t id, uint32_t fmt, uint32_t key_w, uint32_t key_h,
+                                      uint32_t *out_w, uint32_t *out_h)
+{
+    char path[PATH_MAX];
+    if (!tex_custom_png_path(path, sizeof(path), id, fmt, key_w, key_h, NULL, NULL, NULL, NULL)) return false;
+    return tex_custom_png_dimensions_path(path, id, false, out_w, out_h);
 }
 
 static bool tex_custom_png(uint32_t id, uint32_t fmt, uint32_t key_w, uint32_t key_h,
@@ -798,14 +805,10 @@ static void unfilter_row(uint8_t *cur, const uint8_t *prev, size_t n, size_t bpp
     }
 }
 
-static bool tex_custom_png(uint32_t id, uint32_t fmt, uint32_t key_w, uint32_t key_h,
-                           uint32_t w, uint32_t h, uint32_t depth, uint32_t levels,
-                           uint32_t faces, uint8_t *dst, uint32_t total)
+static bool tex_custom_png_file(const char *path, uint32_t w, uint32_t h,
+                                uint8_t *dst, uint32_t total)
 {
-    if (!w || !h || depth != 1 || faces != 1) return false; /* PNG replaces the base level; the caller builds the mip chain from it. */
-
-    char path[PATH_MAX];
-    if (!tex_custom_png_path(path, sizeof(path), id, fmt, key_w, key_h, NULL, NULL, NULL, NULL)) return false;
+    if (!w || !h) return false; /* PNG replaces the base level; the caller builds the mip chain from it. */
 
     FILE *f = fopen(path, "rb");
     if (!f) return false;
@@ -895,6 +898,17 @@ static bool tex_custom_png(uint32_t id, uint32_t fmt, uint32_t key_w, uint32_t k
     free(raw);
     free(idat);
     return ok;
+}
+
+static bool tex_custom_png(uint32_t id, uint32_t fmt, uint32_t key_w, uint32_t key_h,
+                           uint32_t w, uint32_t h, uint32_t depth, uint32_t levels,
+                           uint32_t faces, uint8_t *dst, uint32_t total)
+{
+    (void)levels;
+    if (depth != 1 || faces != 1) return false;
+    char path[PATH_MAX];
+    if (!tex_custom_png_path(path, sizeof(path), id, fmt, key_w, key_h, NULL, NULL, NULL, NULL)) return false;
+    return tex_custom_png_file(path, w, h, dst, total);
 }
 
 /* Content-hash index (texture_hashes.txt in the custom-textures dir,
@@ -1092,6 +1106,229 @@ static void tex_custom_png_mip_chain(uint8_t *base, uint32_t w, uint32_t h, uint
     }
 }
 
+/* ---- decoded custom-texture cache + whole-pack preload ----------------------
+ * The pack is decoded once, in parallel, before the core starts
+ * (hle_customtex_preload, called from app_main): when a level presents a
+ * texture, replacing it is a memcpy of the ready mip chain, not a PNG
+ * decode on the draw thread in the middle of the level. The cache is
+ * capped by the phone's RAM (a quarter of it, 512 MiB..4 GiB) and evicts
+ * least-recently-used entries; an evicted or failed texture still decodes
+ * on demand exactly as before, and that decode re-enters the cache. */
+typedef struct TexCacheEntry {
+    uint32_t id, w, h, fmt;             /* the file's recorded key */
+    uint32_t png_w, png_h, levels;
+    uint32_t chain_total;
+    uint8_t *data;                      /* base level + mip chain, contiguous */
+    uint64_t last_use;
+    unsigned pins;
+    struct TexCacheEntry *next;
+} TexCacheEntry;
+static TexCacheEntry *g_tex_cache;
+static uint64_t g_tex_cache_bytes, g_tex_cache_cap, g_tex_cache_tick;
+static uint32_t g_tex_cache_n, g_tex_cache_evicted;
+static pthread_mutex_t g_tex_cache_lock = PTHREAD_MUTEX_INITIALIZER;
+/* Preload progress for the overlay: state 0 none, 1 loading, 2 done. */
+static uint32_t g_preload_state, g_preload_done, g_preload_total;
+static uint32_t g_preload_failed, g_preload_skipped;
+
+static uint64_t tex_cache_cap(void)
+{
+    if (!g_tex_cache_cap) {
+        struct sysinfo si;
+        uint64_t total = sysinfo(&si) == 0 ? (uint64_t)si.totalram * si.mem_unit : 0;
+        uint64_t cap = total / 4;
+        if (cap < 512ull * 1024 * 1024) cap = 512ull * 1024 * 1024;
+        if (cap > 4ull * 1024 * 1024 * 1024) cap = 4ull * 1024 * 1024 * 1024;
+        g_tex_cache_cap = cap;
+    }
+    return g_tex_cache_cap;
+}
+
+/* Bytes of the full mip chain of a png_w x png_h replacement. */
+static uint64_t tex_chain_total(uint32_t png_w, uint32_t png_h, uint32_t *levels_out)
+{
+    uint32_t levels = tex_mip_levels(png_w, png_h);
+    uint64_t total = 0;
+    for (uint32_t l = 0; l < levels; l++) {
+        uint32_t row;
+        total += level_bytes(hle_fmt_info(HLE_XFMT_A8R8G8B8),
+                             MAX(png_w >> l, 1u), MAX(png_h >> l, 1u), &row);
+    }
+    if (total > UINT32_MAX) {           /* absurdly large PNG: base level only */
+        levels = 1;
+        total = (uint64_t)png_w * png_h * 4;
+    }
+    if (levels_out) *levels_out = levels;
+    return total;
+}
+
+/* Insert a decoded chain (takes ownership of data on success). Evicts LRU
+ * unpinned entries until it fits the cap; false when it cannot fit. */
+static bool tex_cache_insert(uint32_t id, uint32_t w, uint32_t h, uint32_t fmt,
+                             uint32_t png_w, uint32_t png_h, uint32_t levels,
+                             uint8_t *data, uint32_t chain_total)
+{
+    if (chain_total > tex_cache_cap()) return false;
+    pthread_mutex_lock(&g_tex_cache_lock);
+    for (TexCacheEntry *e = g_tex_cache; e; e = e->next) {
+        if (e->id == id && e->w == w && e->h == h && e->fmt == fmt) {
+            e->last_use = ++g_tex_cache_tick;
+            pthread_mutex_unlock(&g_tex_cache_lock);
+            return false;               /* already cached; caller frees its copy */
+        }
+    }
+    while (g_tex_cache_bytes + chain_total > g_tex_cache_cap) {
+        TexCacheEntry **victim = NULL;
+        for (TexCacheEntry **pp = &g_tex_cache; *pp; pp = &(*pp)->next) {
+            if (!(*pp)->pins && (!victim || (*pp)->last_use < (*victim)->last_use))
+                victim = pp;
+        }
+        if (!victim) {
+            pthread_mutex_unlock(&g_tex_cache_lock);
+            return false;
+        }
+        TexCacheEntry *dead = *victim;
+        *victim = dead->next;
+        g_tex_cache_bytes -= dead->chain_total;
+        g_tex_cache_n--;
+        g_tex_cache_evicted++;
+        free(dead->data);
+        free(dead);
+    }
+    TexCacheEntry *e = malloc(sizeof(*e));
+    if (!e) {
+        pthread_mutex_unlock(&g_tex_cache_lock);
+        return false;
+    }
+    *e = (TexCacheEntry){ .id = id, .w = w, .h = h, .fmt = fmt,
+                          .png_w = png_w, .png_h = png_h, .levels = levels,
+                          .chain_total = chain_total, .data = data,
+                          .last_use = ++g_tex_cache_tick, .next = g_tex_cache };
+    g_tex_cache = e;
+    g_tex_cache_bytes += chain_total;
+    g_tex_cache_n++;
+    pthread_mutex_unlock(&g_tex_cache_lock);
+    return true;
+}
+
+/* The cached chain for a recorded key, pinned until tex_cache_unpin. */
+static TexCacheEntry *tex_cache_get(uint32_t id, uint32_t w, uint32_t h, uint32_t fmt)
+{
+    pthread_mutex_lock(&g_tex_cache_lock);
+    for (TexCacheEntry *e = g_tex_cache; e; e = e->next) {
+        if (e->id == id && e->w == w && e->h == h && e->fmt == fmt) {
+            e->last_use = ++g_tex_cache_tick;
+            e->pins++;
+            pthread_mutex_unlock(&g_tex_cache_lock);
+            return e;
+        }
+    }
+    pthread_mutex_unlock(&g_tex_cache_lock);
+    return NULL;
+}
+
+static void tex_cache_unpin(TexCacheEntry *e)
+{
+    pthread_mutex_lock(&g_tex_cache_lock);
+    if (e->pins) e->pins--;
+    pthread_mutex_unlock(&g_tex_cache_lock);
+}
+
+void hle_customtex_preload_stats(uint32_t *state, uint32_t *done, uint32_t *total,
+                                 uint32_t *cached, uint64_t *cached_bytes)
+{
+    if (state) *state = hle_atomic_read(&g_preload_state);
+    if (done) *done = hle_atomic_read(&g_preload_done);
+    if (total) *total = hle_atomic_read(&g_preload_total);
+    pthread_mutex_lock(&g_tex_cache_lock);
+    if (cached) *cached = g_tex_cache_n;
+    if (cached_bytes) *cached_bytes = g_tex_cache_bytes;
+    pthread_mutex_unlock(&g_tex_cache_lock);
+}
+
+typedef struct {
+    const char *dir;
+    uint32_t next;                      /* atomic work index */
+} PreloadWork;
+
+static void *tex_preload_worker(void *arg)
+{
+    PreloadWork *work = arg;
+    for (;;) {
+        uint32_t i = __atomic_fetch_add(&work->next, 1, __ATOMIC_RELAXED);
+        if (i >= g_tex_dir_n) break;
+        const TexDirEntry *e = &g_tex_dir_entries[i];
+        char path[PATH_MAX];
+        uint32_t png_w = 0, png_h = 0, levels = 1;
+        bool ok = snprintf(path, sizeof(path), "%s/%s", work->dir, e->name) < (int)sizeof(path) &&
+                  tex_custom_png_dimensions_path(path, e->id, true, &png_w, &png_h);
+        uint64_t chain = ok ? tex_chain_total(png_w, png_h, &levels) : 0;
+        if (!ok || chain > tex_cache_cap()) {
+            if (ok) __atomic_fetch_add(&g_preload_skipped, 1, __ATOMIC_RELAXED);
+            else __atomic_fetch_add(&g_preload_failed, 1, __ATOMIC_RELAXED);
+        } else {
+            uint8_t *data = malloc((size_t)chain);
+            if (data && tex_custom_png_file(path, png_w, png_h, data, png_w * png_h * 4)) {
+                tex_custom_png_mip_chain(data, png_w, png_h, levels);
+                if (!tex_cache_insert(e->id, e->w, e->h, e->fmt, png_w, png_h,
+                                      levels, data, (uint32_t)chain))
+                    free(data);         /* evicted-room or duplicate: on demand later */
+            } else {
+                free(data);
+                __atomic_fetch_add(&g_preload_failed, 1, __ATOMIC_RELAXED);
+            }
+        }
+        __atomic_fetch_add(&g_preload_done, 1, __ATOMIC_RELAXED);
+    }
+    return NULL;
+}
+
+/* Decode the whole custom-texture pack before the game starts, in
+ * parallel, with real progress for the overlay (hle_customtex_preload_stats).
+ * Synchronous: the core starts only when the pack is ready, so a level's
+ * textures are all replaced from its first frame, not region by region. */
+void hle_customtex_preload(void)
+{
+    const char *dir = getenv("HAKUX_CUSTOM_TEXTURE_DIR");
+    if (!dir || !*dir) return;
+    tex_custom_index_load();
+    hle_atomic_set(&g_preload_total, (uint32_t)g_tex_dir_n);
+    hle_atomic_set(&g_preload_done, 0);
+    if (!g_tex_dir_n) {
+        hle_atomic_set(&g_preload_state, 2);
+        return;
+    }
+    hle_atomic_set(&g_preload_state, 1);
+    (void)tex_cache_cap();              /* settled before the workers read it */
+    uint64_t t0 = customtex_now_ns();
+    long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+    unsigned workers = cpus < 2 ? 2 : cpus > 8 ? 8 : (unsigned)cpus;
+    if (workers > g_tex_dir_n) workers = (unsigned)g_tex_dir_n;
+    PreloadWork work = { .dir = dir, .next = 0 };
+    pthread_t threads[8];
+    unsigned started = 0;
+    for (unsigned i = 0; i < workers; i++) {
+        if (pthread_create(&threads[i], NULL, tex_preload_worker, &work) != 0) break;
+        started++;
+    }
+    if (!started) {
+        tex_preload_worker(&work);      /* no threads: still the whole pack */
+    } else {
+        for (unsigned i = 0; i < started; i++) pthread_join(threads[i], NULL);
+    }
+    hle_atomic_set(&g_preload_state, 2);
+    uint32_t cached;
+    uint64_t cached_bytes;
+    hle_customtex_preload_stats(NULL, NULL, NULL, &cached, &cached_bytes);
+    hle_log("hakuX-hle-front",
+            "CUSTOMTEX preload: %u/%u texturas prontas (%u em cache, %.0f MiB de %.0f MiB, "
+            "%u falhas, %u grandes demais, %u despejadas) em %.1fs com %u threads",
+            hle_atomic_read(&g_preload_done), hle_atomic_read(&g_preload_total),
+            cached, cached_bytes / 1048576.0, tex_cache_cap() / 1048576.0,
+            hle_atomic_read(&g_preload_failed), hle_atomic_read(&g_preload_skipped),
+            g_tex_cache_evicted, (customtex_now_ns() - t0) / 1e9, started ? started : 1);
+}
+
 /* The texels of texture d (header words h5; P8: palette pal, npal entries)
  * unswizzled or converted into the arena as object id's image (HLE_OP_TEX);
  * false if they can't be (format, memory, arena). id is the host object
@@ -1100,7 +1337,8 @@ static void tex_custom_png_mip_chain(uint8_t *base, uint32_t w, uint32_t h, uint
  * the dump filename, the PNG lookup and the content-hash index are keyed
  * by — the host id is a per-session counter and must never name a file. */
 static bool tex_define(uint32_t id, uint32_t key, const uint32_t h5[5], const HleResDesc *dp,
-                       const HleResInfo *rip, const uint32_t *pal, uint32_t npal)
+                       const HleResInfo *rip, const uint32_t *pal, uint32_t npal,
+                       bool *custom_retry)
 {
     const HleResDesc d = *dp;
     const HleResInfo ri = *rip;
@@ -1288,7 +1526,13 @@ static bool tex_define(uint32_t id, uint32_t key, const uint32_t h5[5], const Hl
         }
     }
     bool png_dims_ok = false;
-    if (png_found) {
+    TexCacheEntry *cached = png_found ? tex_cache_get(png_res_id, png_res_w, png_res_h, png_res_fmt)
+                                      : NULL;
+    if (cached) {                       /* preloaded: ready chain, no decode here */
+        png_w = cached->png_w;
+        png_h = cached->png_h;
+        png_dims_ok = true;
+    } else if (png_found) {
         uint64_t t0 = customtex_now_ns();
         png_dims_ok = tex_custom_png_dimensions(png_res_id, png_res_fmt, d.w, d.h, &png_w, &png_h) &&
                       png_w <= UINT32_MAX / 4 / png_h;
@@ -1301,31 +1545,42 @@ static bool tex_define(uint32_t id, uint32_t key, const uint32_t h5[5], const Hl
         /* The replacement carries the full mip chain, not just the base
          * level: the arena holds every level back to back, so the back
          * end's per-level upload copies them unchanged. */
-        uint32_t png_levels = tex_mip_levels(png_w, png_h);
-        uint64_t png_chain_total = 0;
-        for (uint32_t l = 0; l < png_levels; l++) {
-            uint32_t row;
-            png_chain_total += level_bytes(hle_fmt_info(HLE_XFMT_A8R8G8B8),
-                                           MAX(png_w >> l, 1u), MAX(png_h >> l, 1u), &row);
-        }
-        if (png_chain_total > UINT32_MAX) { /* absurdly large PNG: base level only */
-            png_levels = 1;
-            png_chain_total = png_total;
-        }
+        uint32_t png_levels;
+        uint64_t png_chain_total = tex_chain_total(png_w, png_h, &png_levels);
         uint8_t *png_dst = NULL;
         uint32_t png_off = arena_alloc((uint32_t)png_chain_total, 16, &png_dst);
         if (png_off == HLE_ARENA_FULL) {
-            hle_log("hakuX-hle-front", "CUSTOMTEX reject=arena-allocation id=%08x bytes=%u",
+            /* Not for good: the caller redefines this texture next epoch
+             * (pbdraw.c), when the ring has retired/wrapped. */
+            if (custom_retry) *custom_retry = true;
+            hle_log("hakuX-hle-front", "CUSTOMTEX reject=arena-allocation id=%08x bytes=%u (nova tentativa no proximo quadro)",
                     id, (uint32_t)png_chain_total);
         }
         uint64_t t0 = customtex_now_ns();
-        bool png_decoded = png_off != HLE_ARENA_FULL &&
-            tex_custom_png(png_res_id, png_res_fmt, d.w, d.h, png_w, png_h, depth, levels, faces,
-                           png_dst, png_total);
+        bool png_decoded = false;
+        if (png_off != HLE_ARENA_FULL && cached && cached->chain_total == png_chain_total) {
+            memcpy(png_dst, cached->data, (size_t)png_chain_total);
+            png_decoded = true;
+        } else if (png_off != HLE_ARENA_FULL) {
+            png_decoded = tex_custom_png(png_res_id, png_res_fmt, d.w, d.h, png_w, png_h,
+                                         depth, levels, faces, png_dst, png_total);
+        }
         uint64_t decode_ns = customtex_now_ns() - t0;
         if (png_decoded) {
             t0 = customtex_now_ns();
-            tex_custom_png_mip_chain(png_dst, png_w, png_h, png_levels);
+            if (!cached || cached->chain_total != png_chain_total) {
+                tex_custom_png_mip_chain(png_dst, png_w, png_h, png_levels);
+                /* Keep the decoded chain: a redefine (Load State, eviction
+                 * from the texture table) must not decode it again. */
+                uint8_t *copy = malloc((size_t)png_chain_total);
+                if (copy) {
+                    memcpy(copy, png_dst, (size_t)png_chain_total);
+                    if (!tex_cache_insert(png_res_id, png_res_w, png_res_h, png_res_fmt,
+                                          png_w, png_h, png_levels, copy,
+                                          (uint32_t)png_chain_total))
+                        free(copy);
+                }
+            }
             uint64_t mips_ns = customtex_now_ns() - t0;
             g_customtex_decode_ns += decode_ns;
             g_customtex_mips_ns += mips_ns;
@@ -1365,6 +1620,7 @@ static bool tex_define(uint32_t id, uint32_t key, const uint32_t h5[5], const Hl
         }
     }
 
+    if (cached) tex_cache_unpin(cached);
     if (png_found && !custom_png_loaded) {
         hle_log("hakuX-hle-front",
                 "CUSTOMTEX reject=decode-or-upload id=%08x key_fmt=%x original=%ux%u png=%ux%u",
@@ -1430,7 +1686,7 @@ uint32_t hle_draw_tex_bytes(const uint32_t h5[5])
 }
 
 uint32_t hle_draw_tex_define(uint32_t id, const uint32_t h5[5], const uint32_t *pal, uint32_t npal,
-                             uint32_t *bytes)
+                             uint32_t *bytes, bool *custom_retry)
 {
     HleResDesc d;
     HleResInfo ri;
@@ -1454,7 +1710,8 @@ uint32_t hle_draw_tex_define(uint32_t id, const uint32_t h5[5], const uint32_t *
     if (d.fmt == HLE_XFMT_YUY2 || d.fmt == HLE_XFMT_UYVY) {
         return yuv_define(id, key, h5, &d) ? id : 0;   /* movies: converted to A8R8G8B8 */
     }
-    return tex_define(id, key, h5, &d, &ri, pal, npal) ? id : 0;
+    if (custom_retry) *custom_retry = false;
+    return tex_define(id, key, h5, &d, &ri, pal, npal, custom_retry) ? id : 0;
 }
 
 /* The overlay is not a texture object: the video decoder rewrites it every
