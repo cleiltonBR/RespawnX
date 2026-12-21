@@ -1,7 +1,9 @@
 package com.rfandango.haku_x
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Rect
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
@@ -20,6 +22,11 @@ import com.rfandango.haku_x.overlay.ControlId
 import com.rfandango.haku_x.overlay.ControlKind
 import com.rfandango.haku_x.overlay.ControlPainter
 import com.rfandango.haku_x.overlay.ControlSpec
+import com.rfandango.haku_x.overlay.GenreHud
+import com.rfandango.haku_x.overlay.GenreHudPainter
+import com.rfandango.haku_x.overlay.HudConfig
+import com.rfandango.haku_x.overlay.HudFunction
+import com.rfandango.haku_x.overlay.HudIcon
 import com.rfandango.haku_x.overlay.OverlayLayout
 import com.rfandango.haku_x.overlay.OverlayStore
 import kotlin.math.abs
@@ -142,6 +149,11 @@ class OnScreenController @JvmOverloads constructor(
 
   /** The jewel was tapped, or the swipe up from the lower screen. */
   var onMenuButtonTapped: (() -> Unit)? = null
+  /** Segunda etapa: HUD por gênero + barra rápida (Start/pausa/salvar/carregar). */
+  var hudConfig: HudConfig = HudConfig()
+    set(value) { field = value; resetAllInputs(); invalidate() }
+  var onQuickSave: (() -> Unit)? = null
+  var onQuickLoad: (() -> Unit)? = null
   /** Editing: the selected control changed (null: none). */
   var onSelectionChanged: ((ControlId?) -> Unit)? = null
   /** Editing: a size, visibility or the opacity changed. */
@@ -198,6 +210,15 @@ class OnScreenController @JvmOverloads constructor(
   private var dpadBits = 0
   private var menuPointer = -1
   private var menuPressed = false
+  // HUD de gênero: função segurada por ponteiro, barra rápida e deslize de câmera.
+  private val heldGenre = HashMap<String, Int>()
+  private var quickPointer = -1
+  private var quickAction: String? = null
+  private var cameraPointer = -1
+  private var cameraLastX = 0f
+  private var cameraLastY = 0f
+  private var cameraLastMs = 0L
+  private val cameraAxis = PointF()
 
   /** Only the jewel shows (a gamepad is attached, or the user hid the controls). */
   var minimal = false
@@ -218,13 +239,25 @@ class OnScreenController @JvmOverloads constructor(
     }
 
   /** Not drawn and not touchable while playing. */
-  private fun off(s: ControlSpec) = !s.visible || (minimal && (s.id != ControlId.MENU || jewelHidden))
+  private fun off(s: ControlSpec): Boolean {
+    if (!s.visible || (minimal && (s.id != ControlId.MENU || jewelHidden))) return true
+    if (hudConfig.active && !editing) {
+      // O HUD de gênero substitui face/gemas/gatilhos/direcional/menu/back/start;
+      // ficam o analógico esquerdo e (se ligado) o direito.
+      return when (s.id) {
+        ControlId.LEFT_STICK, ControlId.LEFT_STICK_CLICK -> false
+        ControlId.RIGHT_STICK, ControlId.RIGHT_STICK_CLICK -> !hudConfig.rightStick
+        else -> true
+      }
+    }
+    return false
+  }
 
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
   private val swipeUp = SwipeUpGestureRecognizer(
     minDistancePx = { max(height * 0.14f, touchSlop * 8f) },
     touchSlopPx = { touchSlop },
-    canStartAt = { x, y -> y >= height * 0.35f && hit(x, y) == null },
+    canStartAt = { x, y -> y >= height * 0.35f && hit(x, y) == null && genreHit(x, y) == null && !(hudConfig.active && hudConfig.cameraSwipe) },
     onTriggered = {
       releaseAll()
       onMenuButtonTapped?.invoke()
@@ -315,6 +348,7 @@ class OnScreenController @JvmOverloads constructor(
       drawControl(canvas, s)
       canvas.restore()
     }
+    if (!editing && hudConfig.active && !minimal) drawGenreHud(canvas)
     if (editing) {
       val sel = selected
       if (sel != null) {
@@ -381,6 +415,8 @@ class OnScreenController @JvmOverloads constructor(
   /* What the controls show while playing: a touch that changes none of it draws nothing. */
   private fun shown(): Int {
     var h = held.keys.hashCode()
+    h = 31 * h + heldGenre.keys.hashCode()
+    h = 31 * h + (quickAction?.hashCode() ?: 0)
     h = 31 * h + dpadBits
     h = 31 * h + if (menuPressed) 1 else 0
     for (i in 0..1) {
@@ -586,7 +622,28 @@ class OnScreenController @JvmOverloads constructor(
   }
 
   private fun down(x: Float, y: Float, pointer: Int, timeMs: Long) {
-    val id = hit(x, y) ?: return
+    if (hudConfig.active && !minimal) {
+      quickHit(x, y)?.let { q ->
+        if (quickPointer == -1) { quickPointer = pointer; quickAction = q.id }
+        return
+      }
+      genreHit(x, y)?.let { f ->
+        if (f.id !in heldGenre) pressGenre(f, pointer)
+        return
+      }
+    }
+    val id = hit(x, y)
+    if (id == null) {
+      // Deslize de câmera: dedo em área livre (metade direita) controla a mira.
+      if (hudConfig.active && hudConfig.cameraSwipe && !minimal &&
+        cameraPointer == -1 && x > width * 0.32f
+      ) {
+        cameraPointer = pointer
+        cameraLastX = x; cameraLastY = y; cameraLastMs = timeMs
+        removeCallbacks(cameraDecay)
+      }
+      return
+    }
     when (id.kind) {
       ControlKind.MENU -> if (menuPointer == -1) {
         menuPointer = pointer
@@ -617,6 +674,25 @@ class OnScreenController @JvmOverloads constructor(
   }
 
   private fun move(x: Float, y: Float, pointer: Int, timeMs: Long) {
+    if (pointer == cameraPointer) {
+      cameraMove(x, y, timeMs)
+      return
+    }
+    if (pointer == quickPointer) {
+      quickAction = quickHit(x, y)?.id
+      return
+    }
+    heldGenre.entries.firstOrNull { it.value == pointer }?.let { (fid, _) ->
+      val f = GenreHud.functions(hudConfig.genre).firstOrNull { it.id == fid }
+      if (f != null) {
+        val size = hudConfig.size.coerceIn(0.6f, 1.6f)
+        if (hypot(x - f.xFrac * width, y - f.yFrac * height) > f.rFrac * height * size * 1.45f) {
+          releaseGenre(fid)
+          genreHit(x, y)?.let { if (it.id !in heldGenre) pressGenre(it, pointer) }
+        }
+      }
+      return
+    }
     val l = layout ?: return
     if (pointer == menuPointer) {
       val s = l[ControlId.MENU]
@@ -649,6 +725,17 @@ class OnScreenController @JvmOverloads constructor(
   }
 
   private fun up(pointer: Int) {
+    if (pointer == cameraPointer) {
+      cameraPointer = -1
+      removeCallbacks(cameraDecay)
+      postOnAnimation(cameraDecay)
+    }
+    if (pointer == quickPointer) {
+      quickAction?.let { fireQuick(it) }
+      quickAction = null
+      quickPointer = -1
+    }
+    heldGenre.entries.filter { it.value == pointer }.map { it.key }.forEach(::releaseGenre)
     if (pointer == menuPointer) {
       if (menuPressed) {
         onMenuButtonTapped?.invoke()
@@ -669,6 +756,12 @@ class OnScreenController @JvmOverloads constructor(
   }
 
   private fun releaseAll() {
+    cameraPointer = -1
+    cameraAxis.set(0f, 0f)
+    removeCallbacks(cameraDecay)
+    quickAction = null
+    quickPointer = -1
+    heldGenre.keys.toList().forEach(::releaseGenre)
     swipeUp.reset()
     menuPressed = false
     menuPointer = -1
@@ -886,6 +979,157 @@ class OnScreenController @JvmOverloads constructor(
     ControlId.RIGHT_STICK_CLICK -> Button.RIGHT_STICK_BUTTON
     else -> null
   }
+
+  // ---------------------------------------------------------- HUD de gênero
+
+  private data class QuickItem(val id: String, val label: String, val icon: HudIcon, val cx: Float, val w: Float)
+
+  private fun quickItems(): List<QuickItem> {
+    if (!hudConfig.quickBar || width == 0) return emptyList()
+    val h = height.toFloat()
+    val items = listOf(
+      Triple("start", "START", HudIcon.START),
+      Triple("pausa", "Pausa", HudIcon.PAUSA),
+      Triple("salvar", "Salvar rápido", HudIcon.SALVAR),
+      Triple("carregar", "Carregar rápido", HudIcon.CARREGAR),
+    )
+    val widths = listOf(0.16f, 0.15f, 0.24f, 0.27f).map { it * h * hudConfig.size.coerceIn(0.6f, 1.6f) }
+    val gap = h * 0.018f
+    var x = width / 2f - (widths.sum() + gap * (items.size - 1)) / 2f
+    return items.mapIndexed { i, (id, label, icon) ->
+      val cx = x + widths[i] / 2f
+      x += widths[i] + gap
+      QuickItem(id, label, icon, cx, widths[i])
+    }
+  }
+
+  private fun quickBarY() = height * 0.075f
+  private fun quickBarH() = height * 0.085f * hudConfig.size.coerceIn(0.6f, 1.6f)
+
+  private var genreAtlasRes = 0
+  private var genreAtlas: Bitmap? = null
+  private val genrePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+  private val genreSrc = Rect()
+  private val genreDst = RectF()
+
+  private fun genreAtlasBitmap(): Bitmap? {
+    val res = GenreHud.atlasRes(context, hudConfig.colorId)
+    if (res != genreAtlasRes) {
+      genreAtlasRes = res
+      genreAtlas = if (res != 0) BitmapFactory.decodeResource(resources, res) else null
+    }
+    return genreAtlas
+  }
+
+  private fun drawGenreSprite(canvas: Canvas, cell: Int, cx: Float, cy: Float, r: Float, pressed: Boolean): Boolean {
+    val atlas = genreAtlasBitmap() ?: return false
+    if (cell < 0) return false
+    val col = cell % 5
+    val row = cell / 5
+    genreSrc.set(col * 256, row * 256, col * 256 + 256, row * 256 + 256)
+    val rr = r * if (pressed) 0.93f else 1f
+    genreDst.set(cx - rr, cy - rr, cx + rr, cy + rr)
+    genrePaint.alpha = ((hudConfig.opacity.coerceIn(0.1f, 1f) + if (pressed) 0.3f else 0.15f)
+      .coerceAtMost(1f) * 255).toInt()
+    canvas.drawBitmap(atlas, genreSrc, genreDst, genrePaint)
+    genrePaint.alpha = 255
+    return true
+  }
+
+  private fun drawGenreHud(canvas: Canvas) {
+    val cfg = hudConfig
+    val color = GenreHud.resolveColor(context, cfg.colorId)
+    val size = cfg.size.coerceIn(0.6f, 1.6f)
+    for (f in GenreHud.functions(cfg.genre)) {
+      val cx = f.xFrac * width
+      val cy = f.yFrac * height
+      val r = f.rFrac * height * size
+      // Arte real do sprite (igual às imagens); vetor só se o atlas faltar.
+      if (!drawGenreSprite(canvas, GenreHud.cellFor(cfg.genre, f.id), cx, cy, r * 1.18f, f.id in heldGenre)) {
+        GenreHudPainter.drawButton(
+          canvas, cx, cy, r,
+          pressed = f.id in heldGenre, opacity = cfg.opacity.coerceIn(0.1f, 1f),
+          color = color, icon = f.icon, label = f.label,
+        )
+      }
+    }
+    for (q in quickItems()) {
+      GenreHudPainter.drawPill(
+        canvas, q.cx, quickBarY(), q.w, quickBarH(),
+        pressed = quickAction == q.id, opacity = cfg.opacity.coerceIn(0.1f, 1f),
+        color = color, icon = q.icon, label = q.label,
+      )
+    }
+  }
+
+  private fun genreHit(x: Float, y: Float): HudFunction? {
+    if (!hudConfig.active) return null
+    val size = hudConfig.size.coerceIn(0.6f, 1.6f)
+    return GenreHud.functions(hudConfig.genre)
+      .filter { hypot(x - it.xFrac * width, y - it.yFrac * height) <= it.rFrac * height * size * 1.25f }
+      .minByOrNull { hypot(x - it.xFrac * width, y - it.yFrac * height) }
+  }
+
+  private fun quickHit(x: Float, y: Float): QuickItem? {
+    if (!hudConfig.active) return null
+    if (abs(y - quickBarY()) > quickBarH() * 0.75f) return null
+    return quickItems().firstOrNull { abs(x - it.cx) <= it.w / 2f }
+  }
+
+  private fun pressGenre(f: HudFunction, pointer: Int) {
+    heldGenre[f.id] = pointer
+    listener?.onButtonPressed(hudConfig.buttonFor(f))
+  }
+
+  private fun releaseGenre(id: String) {
+    if (heldGenre.remove(id) != null) {
+      val f = GenreHud.functions(hudConfig.genre).firstOrNull { it.id == id } ?: return
+      listener?.onButtonReleased(hudConfig.buttonFor(f))
+    }
+  }
+
+  private fun fireQuick(id: String) {
+    when (id) {
+      "start" -> {
+        listener?.onButtonPressed(Button.START)
+        postDelayed({ listener?.onButtonReleased(Button.START) }, 120)
+      }
+      "pausa" -> onMenuButtonTapped?.invoke()
+      "salvar" -> onQuickSave?.invoke()
+      "carregar" -> onQuickLoad?.invoke()
+    }
+  }
+
+  /* Deslize de toque = analógico direito: velocidade do dedo vira eixo,
+   * com decaimento suave ao parar/soltar (como FPS mobile). */
+  private val cameraDecay = object : Runnable {
+    override fun run() {
+      cameraAxis.x *= 0.78f
+      cameraAxis.y *= 0.78f
+      if (hypot(cameraAxis.x, cameraAxis.y) < 0.02f) {
+        cameraAxis.set(0f, 0f)
+        listener?.onStickMoved(Stick.RIGHT, 0f, 0f)
+        return
+      }
+      listener?.onStickMoved(Stick.RIGHT, cameraAxis.x, cameraAxis.y)
+      postOnAnimation(this)
+    }
+  }
+
+  private fun cameraMove(x: Float, y: Float, timeMs: Long) {
+    val dt = (timeMs - cameraLastMs).coerceIn(1L, 100L).toFloat()
+    val scale = height.coerceAtLeast(1) * 0.55f
+    // px/ms -> eixo: deslize rápido satura, lento mira fino.
+    val vx = (x - cameraLastX) / dt * 16f / scale * 3.2f
+    val vy = (y - cameraLastY) / dt * 16f / scale * 3.2f
+    cameraAxis.x = (cameraAxis.x * 0.45f + vx * 0.55f).coerceIn(-1f, 1f)
+    cameraAxis.y = (cameraAxis.y * 0.45f + vy * 0.55f).coerceIn(-1f, 1f)
+    cameraLastX = x; cameraLastY = y; cameraLastMs = timeMs
+    if (stickPointer[1] == -1) {
+      listener?.onStickMoved(Stick.RIGHT, cameraAxis.x, cameraAxis.y)
+    }
+  }
+
 
   // ---------------------------------------------------------------- editing
 

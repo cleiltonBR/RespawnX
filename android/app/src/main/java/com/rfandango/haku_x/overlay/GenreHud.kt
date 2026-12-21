@@ -1,0 +1,427 @@
+package com.rfandango.haku_x.overlay
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.SweepGradient
+import android.graphics.Typeface
+import com.rfandango.haku_x.OnScreenController
+import com.rfandango.haku_x.R
+import com.rfandango.haku_x.ui.theme.AppTheme
+import com.rfandango.haku_x.ui.theme.RespawnPalettes
+import com.rfandango.haku_x.ui.theme.respawnPalette
+import kotlin.math.min
+
+/** Segunda etapa (2026-12-21): HUD de botões por gênero/função. */
+enum class HudGenre(val id: String, val label: String) {
+  TEMA("tema", "Estilo do tema"),
+  TIRO("tiro", "Tiro"),
+  LUTA("luta", "Luta"),
+  CORRIDA("corrida", "Corrida");
+
+  companion object {
+    fun from(id: String?) = entries.firstOrNull { it.id == id } ?: TEMA
+  }
+}
+
+enum class HudIcon {
+  ATIRAR, MIRA, RECARREGAR, GRANADA, PULAR, AGACHAR,
+  SOCO, CHUTE, DEFESA, ESPECIAL,
+  ACELERAR, FREAR, NITRO, CAMERA, FREIO_MAO,
+  START, PAUSA, SALVAR, CARREGAR,
+}
+
+data class HudFunction(
+  val id: String,
+  val label: String,
+  val icon: HudIcon,
+  val defaultButton: OnScreenController.Button,
+  val xFrac: Float,
+  val yFrac: Float,
+  val rFrac: Float,
+)
+
+object GenreHud {
+  private val B = OnScreenController.Button.entries
+
+  fun functions(genre: HudGenre): List<HudFunction> = when (genre) {
+    HudGenre.TEMA -> emptyList()
+    HudGenre.TIRO -> listOf(
+      HudFunction("atirar", "Atirar", HudIcon.ATIRAR, OnScreenController.Button.RIGHT_TRIGGER, 0.905f, 0.56f, 0.108f),
+      HudFunction("mira", "Mira", HudIcon.MIRA, OnScreenController.Button.LEFT_TRIGGER, 0.795f, 0.38f, 0.078f),
+      HudFunction("recarregar", "Recarregar", HudIcon.RECARREGAR, OnScreenController.Button.X, 0.775f, 0.66f, 0.066f),
+      HudFunction("granada", "Granada", HudIcon.GRANADA, OnScreenController.Button.WHITE, 0.905f, 0.325f, 0.062f),
+      HudFunction("pular", "Pular", HudIcon.PULAR, OnScreenController.Button.A, 0.675f, 0.80f, 0.062f),
+      HudFunction("agachar", "Agachar", HudIcon.AGACHAR, OnScreenController.Button.B, 0.905f, 0.835f, 0.062f),
+    )
+    HudGenre.LUTA -> listOf(
+      HudFunction("soco", "Soco", HudIcon.SOCO, OnScreenController.Button.X, 0.815f, 0.54f, 0.088f),
+      HudFunction("chute", "Chute", HudIcon.CHUTE, OnScreenController.Button.A, 0.92f, 0.68f, 0.088f),
+      HudFunction("defesa", "Defesa", HudIcon.DEFESA, OnScreenController.Button.LEFT_TRIGGER, 0.775f, 0.36f, 0.072f),
+      HudFunction("especial", "Especial", HudIcon.ESPECIAL, OnScreenController.Button.Y, 0.905f, 0.345f, 0.078f),
+      HudFunction("pular", "Pular", HudIcon.PULAR, OnScreenController.Button.B, 0.705f, 0.76f, 0.068f),
+    )
+    HudGenre.CORRIDA -> listOf(
+      HudFunction("acelerar", "Acelerar", HudIcon.ACELERAR, OnScreenController.Button.RIGHT_TRIGGER, 0.90f, 0.62f, 0.105f),
+      HudFunction("frear", "Frear", HudIcon.FREAR, OnScreenController.Button.LEFT_TRIGGER, 0.775f, 0.68f, 0.082f),
+      HudFunction("nitro", "Nitro", HudIcon.NITRO, OnScreenController.Button.A, 0.905f, 0.36f, 0.078f),
+      HudFunction("camera", "Câmera", HudIcon.CAMERA, OnScreenController.Button.Y, 0.765f, 0.42f, 0.066f),
+      HudFunction("freio_mao", "Freio de mão", HudIcon.FREIO_MAO, OnScreenController.Button.B, 0.675f, 0.84f, 0.064f),
+    )
+  }
+
+  /** Botões que uma função pode assumir no remapeamento. */
+  val remappable: List<OnScreenController.Button> = listOf(
+    OnScreenController.Button.A, OnScreenController.Button.B,
+    OnScreenController.Button.X, OnScreenController.Button.Y,
+    OnScreenController.Button.WHITE, OnScreenController.Button.BLACK,
+    OnScreenController.Button.LEFT_TRIGGER, OnScreenController.Button.RIGHT_TRIGGER,
+    OnScreenController.Button.LEFT_STICK_BUTTON, OnScreenController.Button.RIGHT_STICK_BUTTON,
+    OnScreenController.Button.START, OnScreenController.Button.BACK,
+  )
+
+  fun buttonLabel(b: OnScreenController.Button): String = when (b) {
+    OnScreenController.Button.LEFT_TRIGGER -> "LT"
+    OnScreenController.Button.RIGHT_TRIGGER -> "RT"
+    OnScreenController.Button.LEFT_STICK_BUTTON -> "LS"
+    OnScreenController.Button.RIGHT_STICK_BUTTON -> "RS"
+    else -> b.name
+  }
+
+  /** "atirar=RIGHT_TRIGGER;mira=LEFT_TRIGGER" <-> mapa função->botão. */
+  fun parseMap(raw: String?): Map<String, OnScreenController.Button> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    return raw.split(';').mapNotNull { part ->
+      val k = part.substringBefore('=', "").trim()
+      val v = part.substringAfter('=', "").trim()
+      val btn = B.firstOrNull { it.name == v } ?: return@mapNotNull null
+      if (k.isEmpty()) null else k to btn
+    }.toMap()
+  }
+
+  fun encodeMap(map: Map<String, OnScreenController.Button>): String =
+    map.entries.joinToString(";") { "${it.key}=${it.value.name}" }
+
+  /** Cores do HUD: verde militar (tiro), cor do tema atual, ou cada tema. */
+  val colorChoices: List<Pair<String, String>> =
+    listOf("militar" to "Verde militar", "tema" to "Cor do tema") +
+      RespawnPalettes.map { it.id to it.label }
+
+  fun colorLabel(id: String): String =
+    colorChoices.firstOrNull { it.first == id }?.second ?: "Verde militar"
+
+  fun resolveColor(context: Context, colorId: String): Int = when {
+    colorId == "tema" -> AppTheme.palette(context).primaryInt
+    colorId == "militar" -> MILITAR
+    else -> respawnPalette(colorId)?.primaryInt ?: MILITAR
+  }
+
+  const val MILITAR = 0xFF69C24A.toInt()
+
+  /** Atlas de sprites reais do HUD (1280x1024, grade 5x4 de 256) por cor. */
+  fun atlasRes(context: Context, colorId: String): Int {
+    val id = if (colorId == "tema") AppTheme.palette(context).id else colorId
+    return when (id) {
+      "militar" -> R.drawable.genero_atlas_verde_militar
+      "tema-cristal" -> R.drawable.genero_atlas_cristal
+      "tema-esmeralda" -> R.drawable.genero_atlas_esmeralda
+      "tema-dourado" -> R.drawable.genero_atlas_dourado
+      "tema-rubi" -> R.drawable.genero_atlas_rubi
+      "tema-safira" -> R.drawable.genero_atlas_safira
+      "tema-ametista" -> R.drawable.genero_atlas_ametista
+      "tema-prata-platina" -> R.drawable.genero_atlas_prata_platina
+      "tema-carbono" -> R.drawable.genero_atlas_carbono
+      "tema-militar" -> R.drawable.genero_atlas_militar
+      "tema-retro-arcade" -> R.drawable.genero_atlas_retro_arcade
+      "tema-oceano" -> R.drawable.genero_atlas_oceano
+      else -> R.drawable.genero_atlas_verde_militar
+    }
+  }
+
+  /** Célula do atlas de uma função (ordem do manifest das artes). */
+  fun cellFor(genre: HudGenre, functionId: String): Int = when (genre) {
+    HudGenre.TIRO -> listOf("atirar", "mira", "recarregar", "granada", "pular", "agachar").indexOf(functionId)
+    HudGenre.LUTA -> 6 + listOf("soco", "chute", "defesa", "especial", "pular").indexOf(functionId)
+    HudGenre.CORRIDA -> 11 + listOf("acelerar", "frear", "nitro", "camera", "freio_mao").indexOf(functionId)
+    HudGenre.TEMA -> -1
+  }
+
+  fun quickCell(id: String): Int = when (id) {
+    "start" -> 16; "pausa" -> 17; "salvar" -> 18; "carregar" -> 19; else -> -1
+  }
+}
+
+/** Configuração viva do HUD de gênero (por jogo sobre o global). */
+class HudConfig {
+  var genre: HudGenre = HudGenre.TEMA
+  var colorId: String = "militar"
+  var opacity: Float = 0.65f
+  var size: Float = 1f
+  var rightStick: Boolean = false
+  var cameraSwipe: Boolean = true
+  var quickBar: Boolean = true
+  var map: Map<String, OnScreenController.Button> = emptyMap()
+
+  fun buttonFor(f: HudFunction): OnScreenController.Button = map[f.id] ?: f.defaultButton
+  val active: Boolean get() = genre != HudGenre.TEMA
+}
+
+/**
+ * Desenho dos botões de função no estilo das imagens aprovadas: círculo de
+ * vidro translúcido (o jogo aparece por baixo), aro metálico brilhante na
+ * cor escolhida, brilho especular, ícone da função e rótulo embaixo.
+ */
+object GenreHudPainter {
+  private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+  private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.ROUND
+    strokeJoin = Paint.Join.ROUND
+  }
+  private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    textAlign = Paint.Align.CENTER
+    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+    setShadowLayer(4f, 0f, 1f, Color.BLACK)
+  }
+  private val rect = RectF()
+  private val path = Path()
+
+  private fun mix(a: Int, b: Int, t: Float): Int {
+    fun ch(shift: Int): Int {
+      val x = (a shr shift) and 0xFF
+      val y = (b shr shift) and 0xFF
+      return (x + (y - x) * t).toInt().coerceIn(0, 255)
+    }
+    return Color.argb(255, ch(16), ch(8), ch(0))
+  }
+
+  private fun withAlpha(color: Int, alpha: Float): Int =
+    Color.argb((alpha.coerceIn(0f, 1f) * 255).toInt(), Color.red(color), Color.green(color), Color.blue(color))
+
+  fun drawButton(
+    canvas: Canvas, cx: Float, cy: Float, r: Float,
+    pressed: Boolean, opacity: Float, color: Int,
+    icon: HudIcon, label: String,
+  ) {
+    val dark = mix(color, Color.BLACK, 0.72f)
+    val light = mix(color, Color.WHITE, 0.55f)
+    val bodyAlpha = (if (pressed) 0.62f else 0.40f) * opacity
+    // Corpo de vidro translúcido.
+    fill.shader = RadialGradient(
+      cx - r * 0.35f, cy - r * 0.4f, r * 1.5f,
+      intArrayOf(withAlpha(light, bodyAlpha), withAlpha(color, bodyAlpha * 0.8f), withAlpha(dark, bodyAlpha)),
+      floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP,
+    )
+    canvas.drawCircle(cx, cy, r, fill)
+    fill.shader = null
+    // Aro metálico varrido.
+    stroke.shader = SweepGradient(
+      cx, cy,
+      intArrayOf(light, color, dark, light, color, dark, light),
+      floatArrayOf(0f, 0.18f, 0.38f, 0.55f, 0.72f, 0.88f, 1f),
+    )
+    stroke.strokeWidth = r * 0.09f
+    stroke.alpha = (opacity * 255).toInt().coerceIn(0, 255)
+    canvas.drawCircle(cx, cy, r - stroke.strokeWidth / 2f, stroke)
+    stroke.shader = null
+    stroke.alpha = 255
+    // Brilho especular.
+    fill.shader = LinearGradient(
+      cx, cy - r, cx, cy + r * 0.2f,
+      intArrayOf(withAlpha(Color.WHITE, 0.38f * opacity), withAlpha(Color.WHITE, 0f)),
+      null, Shader.TileMode.CLAMP,
+    )
+    rect.set(cx - r * 0.82f, cy - r * 0.88f, cx + r * 0.82f, cy + r * 0.1f)
+    canvas.drawOval(rect, fill)
+    fill.shader = null
+    // Ícone + rótulo.
+    iconPaint.color = withAlpha(if (pressed) Color.WHITE else light, min(1f, opacity + 0.25f))
+    iconPaint.strokeWidth = r * 0.11f
+    drawIcon(canvas, cx, cy - r * 0.08f, r * 0.52f, icon)
+    if (label.isNotEmpty()) {
+      labelPaint.color = withAlpha(Color.WHITE, min(1f, opacity + 0.3f))
+      labelPaint.textSize = r * 0.30f
+      canvas.drawText(label, cx, cy + r * 1.32f, labelPaint)
+    }
+  }
+
+  /** Pílula da barra rápida (START / Pausa / Salvar rápido / Carregar rápido). */
+  fun drawPill(
+    canvas: Canvas, cx: Float, cy: Float, w: Float, h: Float,
+    pressed: Boolean, opacity: Float, color: Int, icon: HudIcon, label: String,
+  ) {
+    val dark = mix(color, Color.BLACK, 0.7f)
+    val light = mix(color, Color.WHITE, 0.5f)
+    val a = (if (pressed) 0.66f else 0.45f) * opacity
+    rect.set(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f)
+    fill.shader = LinearGradient(
+      cx, cy - h / 2f, cx, cy + h / 2f,
+      intArrayOf(withAlpha(light, a), withAlpha(dark, a)), null, Shader.TileMode.CLAMP,
+    )
+    canvas.drawRoundRect(rect, h / 2f, h / 2f, fill)
+    fill.shader = null
+    stroke.shader = null
+    stroke.color = withAlpha(light, min(1f, opacity + 0.2f))
+    stroke.strokeWidth = h * 0.045f
+    canvas.drawRoundRect(rect, h / 2f, h / 2f, stroke)
+    iconPaint.color = withAlpha(Color.WHITE, min(1f, opacity + 0.3f))
+    iconPaint.strokeWidth = h * 0.09f
+    drawIcon(canvas, cx - w / 2f + h * 0.52f, cy, h * 0.30f, icon)
+    labelPaint.color = withAlpha(Color.WHITE, min(1f, opacity + 0.3f))
+    labelPaint.textSize = h * 0.36f
+    labelPaint.textAlign = Paint.Align.LEFT
+    canvas.drawText(label, cx - w / 2f + h * 0.92f, cy + h * 0.13f, labelPaint)
+    labelPaint.textAlign = Paint.Align.CENTER
+  }
+
+  private fun drawIcon(canvas: Canvas, cx: Float, cy: Float, s: Float, icon: HudIcon) {
+    fun line(x1: Float, y1: Float, x2: Float, y2: Float) =
+      canvas.drawLine(cx + x1 * s, cy + y1 * s, cx + x2 * s, cy + y2 * s, iconPaint)
+    fun circle(x: Float, y: Float, r: Float, filled: Boolean = false) {
+      val old = iconPaint.style
+      if (filled) iconPaint.style = Paint.Style.FILL
+      canvas.drawCircle(cx + x * s, cy + y * s, r * s, iconPaint)
+      iconPaint.style = old
+    }
+    fun arc(x: Float, y: Float, r: Float, start: Float, sweep: Float) {
+      rect.set(cx + (x - r) * s, cy + (y - r) * s, cx + (x + r) * s, cy + (y + r) * s)
+      canvas.drawArc(rect, start, sweep, false, iconPaint)
+    }
+    path.reset()
+    when (icon) {
+      HudIcon.ATIRAR -> { // bala com clarão
+        path.moveTo(cx, cy - s); path.lineTo(cx + 0.34f * s, cy - 0.25f * s)
+        path.lineTo(cx + 0.34f * s, cy + 0.75f * s); path.lineTo(cx - 0.34f * s, cy + 0.75f * s)
+        path.lineTo(cx - 0.34f * s, cy - 0.25f * s); path.close()
+        canvas.drawPath(path, iconPaint)
+        line(-0.34f, 0.35f, 0.34f, 0.35f)
+        line(-0.85f, -0.85f, -0.55f, -0.55f); line(0.85f, -0.85f, 0.55f, -0.55f)
+        line(0f, -1.15f, 0f, -1.0f)
+      }
+      HudIcon.MIRA -> {
+        circle(0f, 0f, 0.72f); circle(0f, 0f, 0.10f, filled = true)
+        line(0f, -1.05f, 0f, -0.45f); line(0f, 0.45f, 0f, 1.05f)
+        line(-1.05f, 0f, -0.45f, 0f); line(0.45f, 0f, 1.05f, 0f)
+      }
+      HudIcon.RECARREGAR -> {
+        arc(0f, 0f, 0.72f, -40f, 290f)
+        line(0.72f, -0.55f, 0.95f, -0.95f); line(0.72f, -0.55f, 0.30f, -0.62f)
+        rect.set(cx - 0.16f * s, cy - 0.42f * s, cx + 0.16f * s, cy + 0.55f * s)
+        canvas.drawRoundRect(rect, 0.08f * s, 0.08f * s, iconPaint)
+      }
+      HudIcon.GRANADA -> {
+        circle(0f, 0.28f, 0.62f)
+        line(-0.3f, -0.25f, 0.3f, -0.25f); line(0f, -0.25f, 0f, -0.55f)
+        circle(0.42f, -0.72f, 0.28f)
+        arc(0f, 0.28f, 0.62f, 200f, 140f)
+      }
+      HudIcon.PULAR -> { // bota + seta para cima
+        path.moveTo(cx - 0.55f * s, cy - 0.1f * s); path.lineTo(cx - 0.05f * s, cy - 0.1f * s)
+        path.lineTo(cx - 0.05f * s, cy + 0.45f * s); path.lineTo(cx + 0.65f * s, cy + 0.72f * s)
+        path.lineTo(cx + 0.65f * s, cy + 0.95f * s); path.lineTo(cx - 0.55f * s, cy + 0.95f * s)
+        path.close(); canvas.drawPath(path, iconPaint)
+        line(0.35f, -0.35f, 0.35f, -0.95f); line(0.08f, -0.68f, 0.35f, -0.98f); line(0.62f, -0.68f, 0.35f, -0.98f)
+      }
+      HudIcon.AGACHAR -> { // soldado agachado (silhueta simples)
+        circle(-0.35f, -0.62f, 0.30f)
+        line(-0.35f, -0.32f, 0.05f, 0.25f); line(0.05f, 0.25f, 0.55f, 0.25f)
+        line(0.55f, 0.25f, 0.55f, 0.85f); line(0.05f, 0.25f, -0.25f, 0.85f)
+        line(-0.2f, -0.1f, 0.45f, -0.25f)
+        line(-0.8f, 0.95f, 0.85f, 0.95f)
+      }
+      HudIcon.SOCO -> { // punho
+        rect.set(cx - 0.62f * s, cy - 0.55f * s, cx + 0.62f * s, cy + 0.35f * s)
+        canvas.drawRoundRect(rect, 0.28f * s, 0.28f * s, iconPaint)
+        line(-0.3f, -0.55f, -0.3f, 0.1f); line(0.02f, -0.55f, 0.02f, 0.1f); line(0.34f, -0.55f, 0.34f, 0.1f)
+        line(-0.35f, 0.35f, -0.35f, 0.9f); line(0.35f, 0.35f, 0.35f, 0.9f); line(-0.35f, 0.9f, 0.35f, 0.9f)
+      }
+      HudIcon.CHUTE -> { // perna chutando
+        line(-0.7f, -0.8f, -0.1f, -0.05f); line(-0.1f, -0.05f, 0.55f, -0.35f)
+        line(0.55f, -0.35f, 0.95f, -0.15f); line(0.55f, -0.35f, 0.5f, 0.15f)
+        arc(0.1f, 0.35f, 0.75f, 15f, 80f)
+        line(-0.85f, 0.85f, 0.85f, 0.85f)
+      }
+      HudIcon.DEFESA -> { // escudo
+        path.moveTo(cx, cy - 0.95f * s)
+        path.lineTo(cx + 0.72f * s, cy - 0.62f * s); path.lineTo(cx + 0.72f * s, cy + 0.15f * s)
+        path.quadTo(cx + 0.72f * s, cy + 0.75f * s, cx, cy + 1.0f * s)
+        path.quadTo(cx - 0.72f * s, cy + 0.75f * s, cx - 0.72f * s, cy + 0.15f * s)
+        path.lineTo(cx - 0.72f * s, cy - 0.62f * s); path.close()
+        canvas.drawPath(path, iconPaint)
+        line(0f, -0.55f, 0f, 0.55f)
+      }
+      HudIcon.ESPECIAL -> { // estrela de energia
+        for (i in 0 until 5) {
+          val a1 = Math.toRadians(-90.0 + i * 72.0)
+          val a2 = Math.toRadians(-90.0 + i * 72.0 + 36.0)
+          val x1 = cx + (kotlin.math.cos(a1) * 0.95f * s).toFloat()
+          val y1 = cy + (kotlin.math.sin(a1) * 0.95f * s).toFloat()
+          val x2 = cx + (kotlin.math.cos(a2) * 0.42f * s).toFloat()
+          val y2 = cy + (kotlin.math.sin(a2) * 0.42f * s).toFloat()
+          if (i == 0) path.moveTo(x1, y1) else path.lineTo(x1, y1)
+          path.lineTo(x2, y2)
+        }
+        path.close(); canvas.drawPath(path, iconPaint)
+      }
+      HudIcon.ACELERAR -> { // pedal + velocímetro
+        arc(0f, 0.25f, 0.85f, 180f, 180f)
+        line(0f, 0.25f, 0.55f, -0.35f); circle(0f, 0.25f, 0.12f, filled = true)
+        line(-0.7f, 0.75f, 0.7f, 0.75f)
+      }
+      HudIcon.FREAR -> { // disco de freio
+        circle(0f, 0f, 0.85f); circle(0f, 0f, 0.32f)
+        for (i in 0 until 6) {
+          val a = Math.toRadians(i * 60.0)
+          circle((kotlin.math.cos(a) * 0.58f).toFloat(), (kotlin.math.sin(a) * 0.58f).toFloat(), 0.09f, filled = true)
+        }
+      }
+      HudIcon.NITRO -> { // chama
+        path.moveTo(cx, cy - 1.0f * s)
+        path.quadTo(cx + 0.75f * s, cy - 0.1f * s, cx + 0.45f * s, cy + 0.55f * s)
+        path.quadTo(cx + 0.25f * s, cy + 0.95f * s, cx, cy + 0.95f * s)
+        path.quadTo(cx - 0.25f * s, cy + 0.95f * s, cx - 0.45f * s, cy + 0.55f * s)
+        path.quadTo(cx - 0.75f * s, cy - 0.1f * s, cx, cy - 1.0f * s)
+        canvas.drawPath(path, iconPaint)
+        circle(0f, 0.45f, 0.22f)
+      }
+      HudIcon.CAMERA -> {
+        rect.set(cx - 0.85f * s, cy - 0.5f * s, cx + 0.85f * s, cy + 0.62f * s)
+        canvas.drawRoundRect(rect, 0.16f * s, 0.16f * s, iconPaint)
+        circle(0f, 0.06f, 0.34f); circle(0.58f, -0.28f, 0.08f, filled = true)
+        line(-0.35f, -0.5f, -0.2f, -0.78f); line(0.2f, -0.5f, 0.35f, -0.78f)
+      }
+      HudIcon.FREIO_MAO -> { // alavanca
+        line(-0.55f, 0.85f, 0.35f, -0.45f)
+        circle(0.48f, -0.62f, 0.30f)
+        line(-0.85f, 0.9f, 0.55f, 0.9f)
+        arc(-0.55f, 0.85f, 0.4f, 270f, 90f)
+      }
+      HudIcon.START -> {
+        path.moveTo(cx - 0.45f * s, cy - 0.75f * s)
+        path.lineTo(cx + 0.75f * s, cy); path.lineTo(cx - 0.45f * s, cy + 0.75f * s)
+        path.close(); canvas.drawPath(path, iconPaint)
+      }
+      HudIcon.PAUSA -> {
+        line(-0.35f, -0.75f, -0.35f, 0.75f); line(0.35f, -0.75f, 0.35f, 0.75f)
+      }
+      HudIcon.SALVAR -> { // disquete + seta para baixo
+        rect.set(cx - 0.72f * s, cy - 0.8f * s, cx + 0.72f * s, cy + 0.8f * s)
+        canvas.drawRect(rect, iconPaint)
+        rect.set(cx - 0.4f * s, cy - 0.8f * s, cx + 0.4f * s, cy - 0.25f * s)
+        canvas.drawRect(rect, iconPaint)
+        line(0f, 0.05f, 0f, 0.55f); line(-0.25f, 0.32f, 0f, 0.58f); line(0.25f, 0.32f, 0f, 0.58f)
+      }
+      HudIcon.CARREGAR -> { // relógio + seta para cima
+        circle(0f, 0f, 0.85f)
+        line(0f, 0f, 0f, -0.55f); line(0f, 0f, 0.42f, 0.2f)
+      }
+    }
+  }
+}

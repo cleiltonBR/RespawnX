@@ -42,6 +42,8 @@ import com.rfandango.haku_x.data.GameOverrides
 import com.rfandango.haku_x.data.GameSetting
 import com.rfandango.haku_x.data.PerGameDriver
 import com.rfandango.haku_x.data.RecommendedSettings
+import com.rfandango.haku_x.overlay.GenreHud
+import com.rfandango.haku_x.overlay.HudGenre
 import com.rfandango.haku_x.ui.common.ChoiceDialog
 import com.rfandango.haku_x.ui.common.HakuXGreen
 import com.rfandango.haku_x.ui.common.Hint
@@ -108,6 +110,14 @@ private val SECTIONS: List<Pair<Int, List<Overridable>>> = listOf(
     Overridable(GameSetting.ASPECT, R.string.settings_aspect, ASPECTS, { it.aspectRatio }, { stringResource(aspectLabel(it)) }),
     Overridable(GameSetting.SHOW_FPS, R.string.settings_show_fps, ON_OFF, { it.showFps.toString() }, { onOff(it) }),
     Overridable(GameSetting.CONTROLLER_VIBRATION, R.string.controllers_vibration_title, ON_OFF, { it.controllerVibration.toString() }, { onOff(it) }),
+    // Segunda etapa: HUD por gênero deste jogo (remapeamento no menu rápido).
+    Overridable(GameSetting.HUD_GENRE, 0, HudGenre.entries.map { it.id }, { it.hudGenre }, { HudGenre.from(it).label }, "HUD por gênero (botões deste jogo)"),
+    Overridable(GameSetting.HUD_COLOR, 0, GenreHud.colorChoices.map { it.first }, { it.hudColor }, { GenreHud.colorLabel(it) }, "Cor dos botões do HUD"),
+    Overridable(GameSetting.HUD_OPACITY, 0, (1..10).map { (it / 10.0f).toString() }, { it.hudOpacity.toString() }, { "${(it.toFloat() * 100).toInt()}%" }, "Transparência dos botões do HUD"),
+    Overridable(GameSetting.HUD_SIZE, 0, listOf("0.6", "0.8", "1.0", "1.2", "1.4", "1.6"), { it.hudSize.toString() }, { "${(it.toFloat() * 100).toInt()}%" }, "Tamanho dos botões do HUD"),
+    Overridable(GameSetting.HUD_RIGHT_STICK, 0, ON_OFF, { it.hudRightStick.toString() }, { onOff(it) }, "Analógico direito na tela"),
+    Overridable(GameSetting.HUD_CAMERA_SWIPE, 0, ON_OFF, { it.hudCameraSwipe.toString() }, { onOff(it) }, "Câmera deslizando o dedo"),
+    Overridable(GameSetting.HUD_QUICK_BAR, 0, ON_OFF, { it.hudQuickBar.toString() }, { onOff(it) }, "Barra rápida (Start/pausa/salvar/carregar)"),
   ),
   R.string.settings_section_console to listOfNotNull(
     Overridable(GameSetting.LANGUAGE, R.string.settings_language, LANGUAGES, { it.language }, { languageLabel(it) }),

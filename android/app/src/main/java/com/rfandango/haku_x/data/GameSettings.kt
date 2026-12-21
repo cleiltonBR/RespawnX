@@ -60,6 +60,15 @@ enum class GameSetting(val key: String) {
   TEXTURE_DUMP_FORMAT("texture_dump_format"),
   SHOW_FPS("show_fps"),
   CONTROLLER_VIBRATION("controller_vibration"),
+  // Segunda etapa: HUD por gênero deste jogo.
+  HUD_GENRE("hud_genre"),
+  HUD_COLOR("hud_color"),
+  HUD_OPACITY("hud_opacity"),
+  HUD_SIZE("hud_size"),
+  HUD_RIGHT_STICK("hud_right_stick"),
+  HUD_CAMERA_SWIPE("hud_camera_swipe"),
+  HUD_QUICK_BAR("hud_quick_bar"),
+  HUD_MAP("hud_map"),
 }
 
 /**
@@ -191,6 +200,14 @@ class RunSettings(private val app: AppPrefs, private val game: GameOverrides?) {
       ?: app.textureDumpFormat
   val showFps get() = bool(GameSetting.SHOW_FPS, app.showFps)
   val controllerVibration get() = bool(GameSetting.CONTROLLER_VIBRATION, app.controllerVibration)
+  val hudGenre get() = text(GameSetting.HUD_GENRE, app.hudGenre)
+  val hudColor get() = text(GameSetting.HUD_COLOR, app.hudColor)
+  val hudOpacity get() = game?.get(GameSetting.HUD_OPACITY)?.toFloatOrNull()?.coerceIn(0.1f, 1f) ?: app.hudOpacity
+  val hudSize get() = game?.get(GameSetting.HUD_SIZE)?.toFloatOrNull()?.coerceIn(0.6f, 1.6f) ?: app.hudSize
+  val hudRightStick get() = bool(GameSetting.HUD_RIGHT_STICK, app.hudRightStick)
+  val hudCameraSwipe get() = bool(GameSetting.HUD_CAMERA_SWIPE, app.hudCameraSwipe)
+  val hudQuickBar get() = bool(GameSetting.HUD_QUICK_BAR, app.hudQuickBar)
+  val hudMap get() = text(GameSetting.HUD_MAP, app.hudMap)
 
   fun videoFlags(): Int = AppPrefs.videoFlags(screenFormat, video480p, video720p, video1080i, pal60)
   fun xboxLanguage(): Int = AppPrefs.xboxLanguage(language)
@@ -284,6 +301,30 @@ class GameProfileSettings(private val app: AppPrefs, private val game: GameOverr
   var aspectRatio: String
     get() = run.aspectRatio
     set(v) = write(GameSetting.ASPECT, v) { app.aspectRatio = v }
+  var hudGenre: String
+    get() = run.hudGenre
+    set(v) = write(GameSetting.HUD_GENRE, v) { app.hudGenre = v }
+  var hudColor: String
+    get() = run.hudColor
+    set(v) = write(GameSetting.HUD_COLOR, v) { app.hudColor = v }
+  var hudOpacity: Float
+    get() = run.hudOpacity
+    set(v) = write(GameSetting.HUD_OPACITY, v.coerceIn(0.1f, 1f)) { app.hudOpacity = v }
+  var hudSize: Float
+    get() = run.hudSize
+    set(v) = write(GameSetting.HUD_SIZE, v.coerceIn(0.6f, 1.6f)) { app.hudSize = v }
+  var hudRightStick: Boolean
+    get() = run.hudRightStick
+    set(v) = write(GameSetting.HUD_RIGHT_STICK, v) { app.hudRightStick = v }
+  var hudCameraSwipe: Boolean
+    get() = run.hudCameraSwipe
+    set(v) = write(GameSetting.HUD_CAMERA_SWIPE, v) { app.hudCameraSwipe = v }
+  var hudQuickBar: Boolean
+    get() = run.hudQuickBar
+    set(v) = write(GameSetting.HUD_QUICK_BAR, v) { app.hudQuickBar = v }
+  var hudMap: String
+    get() = run.hudMap
+    set(v) = write(GameSetting.HUD_MAP, v) { app.hudMap = v }
 }
 
 /**
@@ -297,6 +338,7 @@ class GameProfileSettings(private val app: AppPrefs, private val game: GameOverr
  * whole before a switch and restored from the backup. Runs on the SDL
  * thread at launch (getArguments), like the custom-texture import.
  */
+
 object PerGameDriver {
   const val SYSTEM = "system"
   private const val TAG = "PerGameDriver"

@@ -72,6 +72,9 @@ import com.rfandango.haku_x.data.SaveStateStore
 import com.rfandango.haku_x.data.XboxDisc
 import com.rfandango.haku_x.data.hdd.Dashboard
 import com.rfandango.haku_x.input.PadRouter
+import com.rfandango.haku_x.overlay.GenreHud
+import com.rfandango.haku_x.overlay.HudConfig
+import com.rfandango.haku_x.overlay.HudGenre
 import com.rfandango.haku_x.overlay.OverlayEditorBar
 import com.rfandango.haku_x.ui.theme.AppTheme
 import java.io.File
@@ -1561,11 +1564,47 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     }
     overlay.setControllerListener(OverlayBridge())
     overlay.onMenuButtonTapped = { showMenu() }
+    overlay.onQuickSave = {
+      if (nativeStatesAvailable()) { overlay.resetAllInputs(); saveStates.save(1) }
+    }
+    overlay.onQuickLoad = {
+      if (nativeStatesAvailable() && saveStates.state(1).exists()) {
+        overlay.resetAllInputs(); saveStates.load(1)
+      } else {
+        Toast.makeText(this, "Nenhum estado salvo rápido (slot 1).", Toast.LENGTH_SHORT).show()
+      }
+    }
     overlay.drawGate = overlayPacer::mayDraw
     mLayout?.addView(overlay)
     overlayPacer.attach(overlay)
     onScreenController = overlay
+    applyHudConfig()
     updateControllerVisibility()
+  }
+
+  /** Segunda etapa: aplica o HUD de gênero deste jogo (perfil sobre o global). */
+  private fun applyHudConfig() {
+    val run = RunSettings(AppPrefs(this), gameOverrides())
+    onScreenController?.hudConfig = HudConfig().apply {
+      genre = HudGenre.from(run.hudGenre).let { chosen ->
+        // Medal of Honor / Call of Duty já nascem com o HUD de tiro verde
+        // militar, salvo escolha explícita do usuário (global ou do jogo).
+        if (chosen != HudGenre.TEMA) chosen else {
+          val name = gameName().lowercase()
+          val key = gameKey()
+          if ("medal of honor" in name || "call of duty" in name ||
+            key.startsWith("4541005E") || key.startsWith("4541001A")
+          ) HudGenre.TIRO else chosen
+        }
+      }
+      colorId = run.hudColor
+      opacity = run.hudOpacity
+      size = run.hudSize
+      rightStick = run.hudRightStick
+      cameraSwipe = run.hudCameraSwipe
+      quickBar = run.hudQuickBar
+      map = GenreHud.parseMap(run.hudMap)
+    }
   }
 
   /**
@@ -2710,6 +2749,79 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       }
     }
 
+
+    fun hudRows(container: LinearLayout) {
+      fun refresh() { applyHudConfig(); dismissPanel(); showQuickPanel("hud") }
+      val genres = HudGenre.entries
+      lateinit var genreRow: CycleRow
+      genreRow = quickCycle("Botões deste jogo", HudGenre.from(prefs.hudGenre).label) {
+        val i = genres.indexOf(HudGenre.from(prefs.hudGenre))
+        prefs.hudGenre = genres[(i + 1) % genres.size].id
+        refresh()
+      }
+      addQuickRow(container, genreRow.view)
+      val colors = GenreHud.colorChoices
+      lateinit var colorRow: CycleRow
+      colorRow = quickCycle("Cor dos botões", GenreHud.colorLabel(prefs.hudColor)) {
+        val i = colors.indexOfFirst { it.first == prefs.hudColor }.coerceAtLeast(0)
+        prefs.hudColor = colors[(i + 1) % colors.size].first
+        applyHudConfig()
+        colorRow.valueView.text = GenreHud.colorLabel(prefs.hudColor)
+      }
+      addQuickRow(container, colorRow.view)
+      addQuickRow(container, makeSliderRow(
+        title = "Transparência dos botões",
+        initial = ((prefs.hudOpacity - 0.1f) / 0.9f * 18).toInt().coerceIn(0, 18),
+        max = 18,
+        valueLabel = { "${(10 + it * 5)}%" },
+        startLabel = "10%", endLabel = "100%",
+        onValueChange = { prefs.hudOpacity = 0.1f + it * 0.05f; applyHudConfig() },
+      ).view)
+      addQuickRow(container, makeSliderRow(
+        title = "Tamanho dos botões",
+        initial = ((prefs.hudSize - 0.6f) / 0.05f).toInt().coerceIn(0, 20),
+        max = 20,
+        valueLabel = { "${60 + it * 5}%" },
+        startLabel = "60%", endLabel = "160%",
+        onValueChange = { prefs.hudSize = 0.6f + it * 0.05f; applyHudConfig() },
+      ).view)
+      addQuickRow(container, quickSwitch("Analógico direito na tela", prefs.hudRightStick) {
+        prefs.hudRightStick = it; applyHudConfig()
+      }.view)
+      addQuickRow(container, quickSwitch("Câmera deslizando o dedo", prefs.hudCameraSwipe) {
+        prefs.hudCameraSwipe = it; applyHudConfig()
+      }.view)
+      addQuickRow(container, quickSwitch("Barra rápida (Start/pausa/salvar/carregar)", prefs.hudQuickBar) {
+        prefs.hudQuickBar = it; applyHudConfig()
+      }.view)
+      val genre = HudGenre.from(prefs.hudGenre)
+      if (genre != HudGenre.TEMA) {
+        addQuickRow(container, TextView(this@NativeCoreActivity).apply {
+          text = "Remapear funções (toque para trocar o botão):"
+          setTextColor(pal.secondaryInt); textSize = 14f
+          setPadding(dp(4), dp(8), dp(4), dp(4))
+        })
+        val current = GenreHud.parseMap(prefs.hudMap).toMutableMap()
+        for (f in GenreHud.functions(genre)) {
+          lateinit var row: CycleRow
+          row = quickCycle(f.label, GenreHud.buttonLabel(current[f.id] ?: f.defaultButton)) {
+            val buttons = GenreHud.remappable
+            val cur = current[f.id] ?: f.defaultButton
+            val next = buttons[(buttons.indexOf(cur).coerceAtLeast(0) + 1) % buttons.size]
+            current[f.id] = next
+            prefs.hudMap = GenreHud.encodeMap(current)
+            applyHudConfig()
+            row.valueView.text = GenreHud.buttonLabel(next)
+          }
+          addQuickRow(container, row.view)
+        }
+        addQuickRow(container, quickAction("Restaurar botões padrão do gênero") {
+          prefs.hudMap = ""
+          refresh()
+        })
+      }
+    }
+
     fun themeRows(container: LinearLayout) {
       val current = AppTheme.palette(this@NativeCoreActivity).id
       fun pick(id: String) {
@@ -2740,6 +2852,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         add(MenuEntry("graphics", MenuIconKind.MONITOR, "Imagem e gráficos", "FSR 1.0, CAS, NIS, resolução e filtros"))
         add(MenuEntry("postfx", MenuIconKind.SPARKLE, "Pós-processamento", "ReShade: efeitos .fx com parâmetros"))
         add(MenuEntry("tema", MenuIconKind.DIAMOND, "Tema e estilo dos botões", "Cristal, esmeralda, dourado e mais"))
+        add(MenuEntry("hud", MenuIconKind.CHIP, "HUD por gênero", "Tiro, luta, corrida, câmera por deslize"))
         add(MenuEntry("lsfg", MenuIconKind.TEXT_LSFG, "LSFG • Geração de quadros", "Multiplicador, desempenho e Flow Scale"))
         if (nativeStatesAvailable()) {
           add(MenuEntry("save", MenuIconKind.DOWNLOAD, getString(R.string.overlay_menu_save_state), "Salvar o progresso em um slot"))
@@ -2763,7 +2876,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     lateinit var showSubmenuRef: (String) -> Unit
     fun onMenuEntry(entry: MenuEntry) {
       when (entry.id) {
-        "graphics", "lsfg", "overlay", "postfx", "tema" -> showSubmenuRef(entry.id)
+        "graphics", "lsfg", "overlay", "postfx", "tema", "hud" -> showSubmenuRef(entry.id)
         "showControls" -> {
           val on = !(controlsShown ?: !hasGamepad())
           controlsShown = on
@@ -2818,6 +2931,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
           rightIcon.kind = MenuIconKind.DIAMOND
           rightTitle.text = "Tema e estilo dos botões"
           themeRows(rightContent)
+          rightFooter.visibility = View.GONE
+        }
+        "hud" -> {
+          rightIcon.kind = MenuIconKind.CHIP
+          rightTitle.text = "HUD por gênero"
+          hudRows(rightContent)
           rightFooter.visibility = View.GONE
         }
       }

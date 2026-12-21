@@ -96,6 +96,8 @@ import com.rfandango.haku_x.ui.theme.RespawnPalettes
 import com.rfandango.haku_x.ui.theme.appInDarkTheme
 import com.rfandango.haku_x.ui.theme.respawnPalette
 import com.rfandango.haku_x.ui.update.UpdateDialog
+import com.rfandango.haku_x.overlay.GenreHud
+import com.rfandango.haku_x.overlay.HudGenre
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -147,6 +149,13 @@ fun SettingsScreen(
   var touchDead by remember { mutableStateOf(prefs.touchDeadZone) }
   var touchCurve by remember { mutableStateOf(prefs.touchCurve) }
   var touchSens by remember { mutableStateOf(prefs.touchSensitivityRight) }
+  var hudGenre by remember { mutableStateOf(prefs.hudGenre) }
+  var hudColor by remember { mutableStateOf(prefs.hudColor) }
+  var hudOpacity by remember { mutableStateOf(prefs.hudOpacity) }
+  var hudSize by remember { mutableStateOf(prefs.hudSize) }
+  var hudRightStick by remember { mutableStateOf(prefs.hudRightStick) }
+  var hudCameraSwipe by remember { mutableStateOf(prefs.hudCameraSwipe) }
+  var hudQuickBar by remember { mutableStateOf(prefs.hudQuickBar) }
   var dataFolderPath by remember { mutableStateOf(DataFolder.rootPath(context)) }
   var dataFolderBusy by remember { mutableStateOf(false) }
   var libraryCoverScale by remember { mutableStateOf(prefs.libraryCoverScale) }
@@ -429,6 +438,14 @@ fun SettingsScreen(
       ListItem(headlineContent = { Text("Zona morta do analógico touch") }, supportingContent = { Column { Text("${(touchDead * 100).toInt()}%"); Slider(value = touchDead, onValueChange = { touchDead = it }, onValueChangeFinished = { prefs.touchDeadZone = touchDead; TouchStickOptions.deadZone = touchDead }, valueRange = 0f..0.3f) } })
       ListItem(headlineContent = { Text("Curva de resposta da mira") }, supportingContent = { Column { Text("%.1f".format(touchCurve)); Slider(value = touchCurve, onValueChange = { touchCurve = it }, onValueChangeFinished = { prefs.touchCurve = touchCurve; TouchStickOptions.responseExponent = touchCurve }, valueRange = 1f..2.5f) } })
       ListItem(headlineContent = { Text("Sensibilidade do analógico direito (touch)") }, supportingContent = { Column { Text("%.1f".format(touchSens)); Slider(value = touchSens, onValueChange = { touchSens = it }, onValueChangeFinished = { prefs.touchSensitivityRight = touchSens; TouchStickOptions.sensitivityRight = touchSens }, valueRange = 0.3f..2f) } })
+      Section("HUD POR GÊNERO")
+      ListItem(headlineContent = { Text("Botões por gênero (padrão)") }, supportingContent = { Text(HudGenre.from(hudGenre).label + " — toque para trocar. Cada jogo pode ter o seu nas configurações dele e no menu rápido.") }, modifier = Modifier.clickable { val g = HudGenre.entries; hudGenre = g[(g.indexOf(HudGenre.from(hudGenre)) + 1) % g.size].id; prefs.hudGenre = hudGenre })
+      ListItem(headlineContent = { Text("Cor dos botões do HUD") }, supportingContent = { Text(GenreHud.colorLabel(hudColor) + " — toque para trocar.") }, modifier = Modifier.clickable { val c = GenreHud.colorChoices; hudColor = c[(c.indexOfFirst { it.first == hudColor }.coerceAtLeast(0) + 1) % c.size].first; prefs.hudColor = hudColor })
+      ListItem(headlineContent = { Text("Transparência dos botões do HUD") }, supportingContent = { Column { Text("${(hudOpacity * 100).toInt()}%"); Slider(value = hudOpacity, onValueChange = { hudOpacity = it }, onValueChangeFinished = { prefs.hudOpacity = hudOpacity }, valueRange = 0.1f..1f) } } })
+      ListItem(headlineContent = { Text("Tamanho dos botões do HUD") }, supportingContent = { Column { Text("${(hudSize * 100).toInt()}%"); Slider(value = hudSize, onValueChange = { hudSize = it }, onValueChangeFinished = { prefs.hudSize = hudSize }, valueRange = 0.6f..1.6f) } } })
+      SwitchItem(title = "Analógico direito na tela (HUD de gênero)", summary = "Desligado: só o deslize de câmera. Ligado: o analógico direito aparece também.", checked = hudRightStick, onChange = { hudRightStick = it; prefs.hudRightStick = it })
+      SwitchItem(title = "Câmera deslizando o dedo", summary = "Deslizar o dedo na tela controla a mira, como FPS mobile.", checked = hudCameraSwipe, onChange = { hudCameraSwipe = it; prefs.hudCameraSwipe = it })
+      SwitchItem(title = "Barra rápida no HUD", summary = "START, pausa, salvar rápido e carregar rápido no topo da tela.", checked = hudQuickBar, onChange = { hudQuickBar = it; prefs.hudQuickBar = it })
       }
       if (selectedSettingsCategory == "display") {
       Section(stringResource(R.string.settings_section_display))

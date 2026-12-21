@@ -144,6 +144,31 @@ class AppPrefs(context: Context) {
   var touchSensitivityRight: Float
     get() = sp.getFloat("touch_stick_sensitivity_right", 1f)
     set(v) { sp.edit().putFloat("touch_stick_sensitivity_right", v).apply() }
+  // Segunda etapa: HUD de botões por gênero (global; por jogo em GameSettings).
+  var hudGenre: String
+    get() = sp.getString("hud_genre", "tema") ?: "tema"
+    set(v) { sp.edit().putString("hud_genre", v).apply() }
+  var hudColor: String
+    get() = sp.getString("hud_color", "militar") ?: "militar"
+    set(v) { sp.edit().putString("hud_color", v).apply() }
+  var hudOpacity: Float
+    get() = sp.getFloat("hud_opacity", 0.65f).coerceIn(0.1f, 1f)
+    set(v) { sp.edit().putFloat("hud_opacity", v.coerceIn(0.1f, 1f)).apply() }
+  var hudSize: Float
+    get() = sp.getFloat("hud_size", 1f).coerceIn(0.6f, 1.6f)
+    set(v) { sp.edit().putFloat("hud_size", v.coerceIn(0.6f, 1.6f)).apply() }
+  var hudRightStick: Boolean
+    get() = sp.getBoolean("hud_right_stick", false)
+    set(v) { sp.edit().putBoolean("hud_right_stick", v).apply() }
+  var hudCameraSwipe: Boolean
+    get() = sp.getBoolean("hud_camera_swipe", true)
+    set(v) { sp.edit().putBoolean("hud_camera_swipe", v).apply() }
+  var hudQuickBar: Boolean
+    get() = sp.getBoolean("hud_quick_bar", true)
+    set(v) { sp.edit().putBoolean("hud_quick_bar", v).apply() }
+  var hudMap: String
+    get() = sp.getString("hud_map", "") ?: ""
+    set(v) { sp.edit().putString("hud_map", v).apply() }
   var bannerStatic: Boolean
     get() = sp.getBoolean(KEY_BANNER_STATIC, false)
     set(value) = sp.edit { putBoolean(KEY_BANNER_STATIC, value) }
