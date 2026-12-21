@@ -110,20 +110,21 @@ class OverlayEditorBar(
 
   private fun refresh() {
     val sel = controller.selectedControl()
-    title.text = sel?.title ?: context.getString(R.string.overlay_editor_pick)
+    val hasSel = controller.hasSelection()
+    title.text = controller.selectedTitle() ?: context.getString(R.string.overlay_editor_pick)
     // Size and opacity: the selected control's, or with none selected all of them.
     val scale = controller.scalePercent()
     size.text = when {
-      sel != null -> "${scale ?: 100}%"
+      hasSel -> "${scale ?: 100}%"
       scale != null -> context.getString(R.string.overlay_editor_size_all, scale)
       else -> context.getString(R.string.overlay_editor_size_mixed)
     }
-    hideShow.isEnabled = sel != null && sel != ControlId.MENU
+    hideShow.isEnabled = hasSel && sel != ControlId.MENU
     hideShow.alpha = if (hideShow.isEnabled) 1f else 0.35f
     hideShow.setText(if (controller.isSelectedVisible()) R.string.overlay_editor_hide else R.string.overlay_editor_show)
     val percent = controller.opacityPercent()
     opacity.text = when {
-      sel != null -> context.getString(R.string.overlay_editor_opacity, percent ?: 0)
+      hasSel -> context.getString(R.string.overlay_editor_opacity, percent ?: 0)
       percent != null -> context.getString(R.string.overlay_editor_opacity_all, percent)
       else -> context.getString(R.string.overlay_editor_opacity_mixed)
     }

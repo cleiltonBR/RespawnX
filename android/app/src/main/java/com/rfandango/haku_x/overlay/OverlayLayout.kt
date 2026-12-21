@@ -42,6 +42,21 @@ class ControlSpec(
   fun copy() = ControlSpec(id, cx, cy, radius, visible, opacity)
 }
 
+/**
+ * Where a genre-HUD item (function button, quick-bar button or its D-Pad)
+ * was put by the layout editor: centre as fractions of the overlay, size as
+ * a multiple of the item's default radius. Keyed "genre:item" in the file.
+ */
+class GenrePlacement(
+  var x: Float,
+  var y: Float,
+  var scale: Float = 1f,
+  var visible: Boolean = true,
+  var opacity: Float = 1f,
+) {
+  fun copy() = GenrePlacement(x, y, scale, visible, opacity)
+}
+
 /** All controls. */
 class OverlayLayout(val controls: MutableMap<ControlId, ControlSpec>) {
   operator fun get(id: ControlId): ControlSpec = controls.getValue(id)
@@ -83,7 +98,33 @@ object OverlayStore {
     return layout
   }
 
-  fun save(context: Context, layout: OverlayLayout, w: Float, h: Float) {
+  /** The genre-HUD placements the editor saved, by "genre:item" key. */
+  fun loadGenre(context: Context): MutableMap<String, GenrePlacement> {
+    val out = LinkedHashMap<String, GenrePlacement>()
+    val file = File(context.filesDir, FILE)
+    if (!file.isFile) return out
+    try {
+      val genre = JSONObject(file.readText()).optJSONObject("genre") ?: return out
+      for (key in genre.keys()) {
+        val c = genre.optJSONObject(key) ?: continue
+        out[key] = GenrePlacement(
+          c.optDouble("x", 0.5).toFloat().coerceIn(0f, 1f),
+          c.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f),
+          c.optDouble("s", 1.0).toFloat().coerceIn(0.4f, 2.5f),
+          c.optBoolean("v", true),
+          c.optDouble("o", 1.0).toFloat().coerceIn(MIN_OPACITY, 1f),
+        )
+      }
+    } catch (_: Exception) {
+      return LinkedHashMap()
+    }
+    return out
+  }
+
+  fun save(
+    context: Context, layout: OverlayLayout, w: Float, h: Float,
+    genre: Map<String, GenrePlacement>? = null,
+  ) {
     val controls = JSONObject()
     for ((id, spec) in layout.controls) {
       controls.put(id.name, JSONObject().apply {
@@ -94,9 +135,23 @@ object OverlayStore {
         put("o", spec.opacity.toDouble())
       })
     }
+    // Genre placements ride in the same file; a save that does not carry
+    // them (the settings editor) keeps the ones already there.
+    val kept = genre ?: loadGenre(context)
+    val genreJson = JSONObject()
+    for ((key, pl) in kept) {
+      genreJson.put(key, JSONObject().apply {
+        put("x", pl.x.toDouble())
+        put("y", pl.y.toDouble())
+        put("s", pl.scale.toDouble())
+        put("v", pl.visible)
+        put("o", pl.opacity.toDouble())
+      })
+    }
     val root = JSONObject().apply {
-      put("version", 2)
+      put("version", 3)
       put("controls", controls)
+      put("genre", genreJson)
     }
     val file = File(context.filesDir, FILE)
     val tmp = File(context.filesDir, "$FILE.tmp")

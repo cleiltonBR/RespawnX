@@ -24,6 +24,7 @@ import com.rfandango.haku_x.overlay.ControlPainter
 import com.rfandango.haku_x.overlay.ControlSpec
 import com.rfandango.haku_x.overlay.GenreHud
 import com.rfandango.haku_x.overlay.GenreHudPainter
+import com.rfandango.haku_x.overlay.GenrePlacement
 import com.rfandango.haku_x.overlay.HudConfig
 import com.rfandango.haku_x.overlay.HudFunction
 import com.rfandango.haku_x.overlay.HudIcon
@@ -241,9 +242,10 @@ class OnScreenController @JvmOverloads constructor(
   /** Not drawn and not touchable while playing. */
   private fun off(s: ControlSpec): Boolean {
     if (!s.visible || (minimal && (s.id != ControlId.MENU || jewelHidden))) return true
-    if (hudConfig.active && !editing) {
-      // O HUD de gênero substitui face/gemas/gatilhos/direcional/menu/back/start;
-      // ficam o analógico esquerdo e (se ligado) o direito.
+    if (hudConfig.active) {
+      // O HUD de gênero substitui face/gemas/gatilhos/direcional/menu/back/start
+      // jogando E editando (o editor mostra o estilo selecionado, não o
+      // tradicional); ficam o analógico esquerdo e (se ligado) o direito.
       return when (s.id) {
         ControlId.LEFT_STICK, ControlId.LEFT_STICK_CLICK -> false
         ControlId.RIGHT_STICK, ControlId.RIGHT_STICK_CLICK -> !hudConfig.rightStick
@@ -273,9 +275,14 @@ class OnScreenController @JvmOverloads constructor(
       field = value
       resetAllInputs()
       select(null)
+      selectGenre(null)
       invalidate()
     }
   private var selected: ControlId? = null
+  /** Editing a genre-HUD item instead: its "genre:item" key (see genreItems). */
+  private var selectedGenre: String? = null
+  /** Where the editor put the genre-HUD items, by "genre:item" key. */
+  private var genrePlacements: MutableMap<String, GenrePlacement> = LinkedHashMap()
   private var dragPointer = -1
   private var dragMode = Drag.NONE
   private val dragOffset = PointF()
@@ -302,6 +309,7 @@ class OnScreenController @JvmOverloads constructor(
     val current = layout
     if (current == null || oldw == 0 || oldh == 0) {
       layout = OverlayStore.load(context, w.toFloat(), h.toFloat())
+      genrePlacements = OverlayStore.loadGenre(context)
     } else {
       // Keep (unsaved) edits through a size change: everything scales with the view.
       val sx = w.toFloat() / oldw
@@ -329,7 +337,12 @@ class OnScreenController @JvmOverloads constructor(
     }
     val cached = !editing && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && canvas.isHardwareAccelerated
     for (s in l.controls.values) {
-      if (!editing && off(s)) {
+      // Editing shows the selected style: with a genre HUD on, the
+      // traditional buttons it replaces stay out of the editor too (a
+      // hidden stick still shows faint, so it can be shown again).
+      if ((!editing && off(s)) ||
+        (editing && hudConfig.active && s.id !in genreSticks())
+      ) {
         continue
       }
       // Each control at its own opacity; editing, a hidden one stays faint
@@ -348,11 +361,17 @@ class OnScreenController @JvmOverloads constructor(
       drawControl(canvas, s)
       canvas.restore()
     }
-    if (!editing && hudConfig.active && !minimal) drawGenreHud(canvas)
+    // The genre HUD (its D-Pad included) draws while editing exactly as
+    // while playing, so what is edited is what stays on screen after.
+    if (hudConfig.active && !minimal) drawGenreHud(canvas)
     if (editing) {
       val sel = selected
+      val selGenre = selectedGenre?.let { genreItem(it) }
       if (sel != null) {
         drawSelection(canvas, l[sel])
+      } else if (selGenre != null) {
+        val (cx, cy, r) = genreGeo(selGenre)
+        drawSelectionBox(canvas, cx, cy, r, selGenre.title, genrePlacement(selGenre)?.visible != false)
       } else {
         editPaint.style = Paint.Style.FILL
         editPaint.textSize = 15f * density
@@ -473,7 +492,13 @@ class OnScreenController @JvmOverloads constructor(
 
   private fun drawSelection(canvas: Canvas, s: ControlSpec) {
     val b = s.radius * ControlPainter.reach(s.id.kind)
-    box.set(s.cx - b, s.cy - b, s.cx + b, s.cy + b)
+    drawSelectionBox(canvas, s.cx, s.cy, b, s.id.title, s.visible)
+  }
+
+  private fun drawSelectionBox(
+    canvas: Canvas, cx: Float, cy: Float, b: Float, name: String, visible: Boolean,
+  ) {
+    box.set(cx - b, cy - b, cx + b, cy + b)
     editPaint.style = Paint.Style.STROKE
     editPaint.strokeWidth = 2f * density
     editPaint.pathEffect = dash
@@ -504,9 +529,9 @@ class OnScreenController @JvmOverloads constructor(
     editPaint.textAlign = Paint.Align.CENTER
     editPaint.color = Color.WHITE
     editPaint.setShadowLayer(3f * density, 0f, 1f * density, Color.BLACK)
-    val title = if (s.visible) s.id.title else "${s.id.title} (oculto)"
+    val title = if (visible) name else "$name (oculto)"
     val ty = if (box.top - 8f * density > 20f * density) box.top - 8f * density else box.bottom + 22f * density
-    canvas.drawText(title, s.cx, ty, editPaint)
+    canvas.drawText(title, cx, ty, editPaint)
     editPaint.clearShadowLayer()
   }
 
@@ -993,6 +1018,82 @@ class OnScreenController @JvmOverloads constructor(
 
   private data class QuickItem(val id: String, val label: String, val icon: HudIcon, val cx: Float, val r: Float)
 
+  /**
+   * One editable genre-HUD item: a function button, a quick-bar button or
+   * the genre D-Pad, at its default place. The editor may move/resize/hide
+   * it (GenrePlacement, keyed "genre:item"); playing and editing both draw
+   * and hit it at the placed geometry, so the D-Pad edited is the D-Pad
+   * that stays in the game.
+   */
+  private data class GenreItem(
+    val key: String, val title: String,
+    val defCx: Float, val defCy: Float, val defR: Float,
+  )
+
+  private fun genreKey(item: String) = "${hudConfig.genre.id}:$item"
+
+  private fun genreItems(): List<GenreItem> {
+    if (!hudConfig.active || width == 0) return emptyList()
+    val size = hudConfig.size.coerceIn(0.6f, 1.6f)
+    val items = ArrayList<GenreItem>()
+    for (f in GenreHud.functions(hudConfig.genre)) {
+      items += GenreItem(
+        genreKey(f.id), f.label,
+        f.xFrac * width, f.yFrac * height, f.rFrac * height * size,
+      )
+    }
+    for (q in quickItems()) {
+      items += GenreItem(genreKey("quick:${q.id}"), q.label, q.cx, quickBarY(), q.r)
+    }
+    genreDpadDefaultGeo()?.let { (cx, cy, r) ->
+      items += GenreItem(genreKey("dpad"), "D-Pad", cx, cy, r)
+    }
+    return items
+  }
+
+  private fun genreItem(key: String): GenreItem? = genreItems().firstOrNull { it.key == key }
+
+  private fun genrePlacement(item: GenreItem): GenrePlacement? = genrePlacements[item.key]
+
+  /** The placement to edit: created at the item's current geometry on first touch. */
+  private fun genrePlacementForEdit(item: GenreItem): GenrePlacement =
+    genrePlacements.getOrPut(item.key) {
+      GenrePlacement(item.defCx / width, item.defCy / height)
+    }
+
+  private fun genreGeo(item: GenreItem): Triple<Float, Float, Float> {
+    val pl = genrePlacement(item)
+    return if (pl == null) {
+      Triple(item.defCx, item.defCy, item.defR)
+    } else {
+      Triple(pl.x * width, pl.y * height, item.defR * pl.scale)
+    }
+  }
+
+  private fun genreGeoOf(itemId: String): Triple<Float, Float, Float>? =
+    genreItem(genreKey(itemId))?.let { genreGeo(it) }
+
+  /** Drawn/hittable now: hidden items only show faint while editing. */
+  private fun genreItemShown(item: GenreItem): Boolean =
+    editing || genrePlacement(item)?.visible != false
+
+  private fun genreItemOpacity(item: GenreItem): Float {
+    val pl = genrePlacement(item) ?: return 1f
+    return if (pl.visible) pl.opacity else 0.25f
+  }
+
+  /** The traditional controls a genre HUD keeps: the sticks (and clicks). */
+  private fun genreSticks(): Set<ControlId> =
+    if (!hudConfig.active) emptySet()
+    else if (hudConfig.rightStick) {
+      setOf(
+        ControlId.LEFT_STICK, ControlId.LEFT_STICK_CLICK,
+        ControlId.RIGHT_STICK, ControlId.RIGHT_STICK_CLICK,
+      )
+    } else {
+      setOf(ControlId.LEFT_STICK, ControlId.LEFT_STICK_CLICK)
+    }
+
   private fun quickItems(): List<QuickItem> {
     if (!hudConfig.quickBar || width == 0) return emptyList()
     val h = height.toFloat()
@@ -1031,7 +1132,10 @@ class OnScreenController @JvmOverloads constructor(
     return genreAtlas
   }
 
-  private fun drawGenreSprite(canvas: Canvas, cell: Int, cx: Float, cy: Float, r: Float, pressed: Boolean): Boolean {
+  private fun drawGenreSprite(
+    canvas: Canvas, cell: Int, cx: Float, cy: Float, r: Float, pressed: Boolean,
+    opacityMul: Float = 1f,
+  ): Boolean {
     val atlas = genreAtlasBitmap() ?: return false
     if (cell < 0) return false
     val col = cell % 5
@@ -1039,8 +1143,8 @@ class OnScreenController @JvmOverloads constructor(
     genreSrc.set(col * 256, row * 256, col * 256 + 256, row * 256 + 256)
     val rr = r * if (pressed) 0.93f else 1f
     genreDst.set(cx - rr, cy - rr, cx + rr, cy + rr)
-    genrePaint.alpha = ((0.30f + 0.70f * hudConfig.opacity.coerceIn(0.1f, 1f) +
-      if (pressed) 0.15f else 0f).coerceAtMost(1f) * 255).toInt()
+    genrePaint.alpha = (((0.30f + 0.70f * hudConfig.opacity.coerceIn(0.1f, 1f) +
+      if (pressed) 0.15f else 0f).coerceAtMost(1f)) * opacityMul * 255).toInt()
     canvas.drawBitmap(atlas, genreSrc, genreDst, genrePaint)
     genrePaint.alpha = 255
     return true
@@ -1052,40 +1156,60 @@ class OnScreenController @JvmOverloads constructor(
     val size = cfg.size.coerceIn(0.6f, 1.6f)
     val opacity = cfg.opacity.coerceIn(0.1f, 1f)
     for (f in GenreHud.functions(cfg.genre)) {
-      val cx = f.xFrac * width
-      val cy = f.yFrac * height
-      val r = f.rFrac * height * size
+      val item = genreItem(genreKey(f.id)) ?: continue
+      if (!genreItemShown(item)) continue
+      val (cx, cy, r) = genreGeo(item)
+      val op = opacity * genreItemOpacity(item)
       // Arte fiel aprovada (disco preenche a célula); vetor só se o atlas faltar.
-      if (!drawGenreSprite(canvas, GenreHud.cellFor(cfg.genre, f.id), cx, cy, r, f.id in heldGenre)) {
+      if (!drawGenreSprite(
+          canvas, GenreHud.cellFor(cfg.genre, f.id), cx, cy, r, f.id in heldGenre,
+          genreItemOpacity(item),
+        )
+      ) {
         GenreHudPainter.drawButton(
           canvas, cx, cy, r,
-          pressed = f.id in heldGenre, opacity = opacity,
+          pressed = f.id in heldGenre, opacity = op,
           color = color, icon = f.icon, label = "",
         )
       }
-      GenreHudPainter.drawLabelBelow(canvas, cx, cy, r, f.label, opacity)
+      GenreHudPainter.drawLabelBelow(canvas, cx, cy, r, f.label, op)
       // Selinho do botão do Xbox atual da função (acompanha remapeamento).
-      GenreHudPainter.drawSeal(canvas, cx, cy, r, cfg.buttonFor(f), opacity)
+      GenreHudPainter.drawSeal(canvas, cx, cy, r, cfg.buttonFor(f), op)
     }
     for (q in quickItems()) {
-      val cy = quickBarY()
-      if (!drawGenreSprite(canvas, GenreHud.quickCell(q.id), q.cx, cy, q.r, quickAction == q.id)) {
+      val item = genreItem(genreKey("quick:${q.id}")) ?: continue
+      if (!genreItemShown(item)) continue
+      val (cx, cy, r) = genreGeo(item)
+      val op = opacity * genreItemOpacity(item)
+      if (!drawGenreSprite(
+          canvas, GenreHud.quickCell(q.id), cx, cy, r, quickAction == q.id,
+          genreItemOpacity(item),
+        )
+      ) {
         GenreHudPainter.drawButton(
-          canvas, q.cx, cy, q.r,
-          pressed = quickAction == q.id, opacity = opacity,
+          canvas, cx, cy, r,
+          pressed = quickAction == q.id, opacity = op,
           color = color, icon = q.icon, label = "",
         )
       }
-      GenreHudPainter.drawLabelBelow(canvas, q.cx, cy, q.r, q.label, opacity)
+      GenreHudPainter.drawLabelBelow(canvas, cx, cy, r, q.label, op)
     }
-    // D-Pad direcional em todos os gêneros, mesma cor/design dos botões.
-    genreDpadGeo()?.let { (cx, cy, r) ->
-      GenreHudPainter.drawDpad(canvas, cx, cy, r, dpadBits, opacity, color)
+    // D-Pad direcional em todos os gêneros, mesma cor/design dos botões,
+    // na posição editada — presente editando e jogando.
+    genreItem(genreKey("dpad"))?.takeIf { genreItemShown(it) }?.let { item ->
+      val (cx, cy, r) = genreGeo(item)
+      GenreHudPainter.drawDpad(canvas, cx, cy, r, dpadBits, opacity * genreItemOpacity(item), color)
     }
   }
 
-  /** Centro e raio do D-Pad do HUD de gênero, ou null se desligado. */
-  private fun genreDpadGeo(): Triple<Float, Float, Float>? {
+  /** Centro e raio do D-Pad do HUD de gênero já na posição editada. */
+  private fun genreDpadGeo(): Triple<Float, Float, Float>? =
+    genreGeoOf("dpad")?.takeIf {
+      genreItem(genreKey("dpad"))?.let { item -> genreItemShown(item) } == true
+    }
+
+  /** Centro e raio padrão do D-Pad do HUD de gênero, ou null se desligado. */
+  private fun genreDpadDefaultGeo(): Triple<Float, Float, Float>? {
     if (!hudConfig.active || !hudConfig.dpad || minimal || width == 0) return null
     val r = height * 0.105f * hudConfig.size.coerceIn(0.6f, 1.6f) *
       hudConfig.dpadSize.coerceIn(0.7f, 1.5f)
@@ -1114,15 +1238,25 @@ class OnScreenController @JvmOverloads constructor(
 
   private fun genreHit(x: Float, y: Float): HudFunction? {
     if (!hudConfig.active) return null
-    val size = hudConfig.size.coerceIn(0.6f, 1.6f)
     return GenreHud.functions(hudConfig.genre)
-      .filter { hypot(x - it.xFrac * width, y - it.yFrac * height) <= it.rFrac * height * size * 1.25f }
-      .minByOrNull { hypot(x - it.xFrac * width, y - it.yFrac * height) }
+      .mapNotNull { f ->
+        val item = genreItem(genreKey(f.id)) ?: return@mapNotNull null
+        if (!genreItemShown(item)) return@mapNotNull null
+        val (cx, cy, r) = genreGeo(item)
+        val d = hypot(x - cx, y - cy)
+        if (d <= r * 1.25f) f to d else null
+      }
+      .minByOrNull { it.second }?.first
   }
 
   private fun quickHit(x: Float, y: Float): QuickItem? {
     if (!hudConfig.active) return null
-    return quickItems().firstOrNull { hypot(x - it.cx, y - quickBarY()) <= it.r * 1.35f }
+    return quickItems().firstOrNull { q ->
+      val item = genreItem(genreKey("quick:${q.id}")) ?: return@firstOrNull false
+      if (!genreItemShown(item)) return@firstOrNull false
+      val (cx, cy, r) = genreGeo(item)
+      hypot(x - cx, y - cy) <= r * 1.35f
+    }
   }
 
   private fun pressGenre(f: HudFunction, pointer: Int) {
@@ -1195,7 +1329,27 @@ class OnScreenController @JvmOverloads constructor(
           dragMode = Drag.RESIZE
           return
         }
+        val selGenre = selectedGenre?.let { genreItem(it) }
+        if (selGenre != null) {
+          val (cx, cy, r) = genreGeo(selGenre)
+          if (hypot(x - (cx + r), y - (cy + r)) <= handleRadius() * 1.6f) {
+            dragMode = Drag.RESIZE
+            return
+          }
+        }
+        // O estilo selecionado é o que se edita: com HUD de gênero, os
+        // botões dele (funções, barra rápida e D-Pad) vêm primeiro.
+        val item = genreEditHit(x, y)
+        if (item != null) {
+          select(null)
+          selectGenre(item.key)
+          val (cx, cy, _) = genreGeo(item)
+          dragMode = Drag.MOVE
+          dragOffset.set(cx - x, cy - y)
+          return
+        }
         val id = editHit(x, y)
+        selectGenre(null)
         select(id)
         if (id != null) {
           dragMode = Drag.MOVE
@@ -1205,14 +1359,45 @@ class OnScreenController @JvmOverloads constructor(
         }
       }
       MotionEvent.ACTION_POINTER_DOWN -> {
-        val sel = selected ?: return
         if (event.pointerCount == 2) {
           pinchStart = hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1))
-          pinchStartRadius = l[sel].radius
+          val sel = selected
+          val selGenre = selectedGenre?.let { genreItem(it) }
+          pinchStartRadius = when {
+            sel != null -> l[sel].radius
+            selGenre != null -> genreGeo(selGenre).third
+            else -> return
+          }
           dragMode = Drag.PINCH
         }
       }
       MotionEvent.ACTION_MOVE -> {
+        val selGenre = selectedGenre?.let { genreItem(it) }
+        if (selGenre != null) {
+          val pl = genrePlacementForEdit(selGenre)
+          when (dragMode) {
+            Drag.MOVE -> {
+              val i = event.findPointerIndex(dragPointer)
+              if (i < 0) return
+              pl.x = ((event.getX(i) + dragOffset.x) / width).coerceIn(0f, 1f)
+              pl.y = ((event.getY(i) + dragOffset.y) / height).coerceIn(0f, 1f)
+              onLayoutChanged?.invoke()
+            }
+            Drag.RESIZE -> {
+              val i = event.findPointerIndex(dragPointer)
+              if (i < 0) return
+              val (cx, cy, _) = genreGeo(selGenre)
+              val b = max(abs(event.getX(i) - cx), abs(event.getY(i) - cy))
+              setGenreScale(selGenre, b / selGenre.defR)
+            }
+            Drag.PINCH -> if (event.pointerCount >= 2 && pinchStart > 0f) {
+              val d = hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1))
+              setGenreScale(selGenre, pinchStartRadius * d / pinchStart / selGenre.defR)
+            }
+            Drag.NONE -> {}
+          }
+          return
+        }
         val sel = selected ?: return
         val s = l[sel]
         when (dragMode) {
@@ -1246,12 +1431,14 @@ class OnScreenController @JvmOverloads constructor(
     }
   }
 
-  /* Editing reaches hidden controls too, so they can be shown again. */
+  /* Editing reaches hidden controls too, so they can be shown again; with
+   * a genre HUD on, only the sticks it keeps are traditional controls. */
   private fun editHit(x: Float, y: Float): ControlId? {
     val l = layout ?: return null
     var best: ControlId? = null
     var bestScore = Float.MAX_VALUE
     for (s in l.controls.values) {
+      if (hudConfig.active && s.id !in genreSticks()) continue
       val reach = s.radius * ControlPainter.reach(s.id.kind)
       val score = max(abs(x - s.cx), abs(y - s.cy)) / reach
       if (score <= 1f && score < bestScore) {
@@ -1260,6 +1447,24 @@ class OnScreenController @JvmOverloads constructor(
       }
     }
     return best
+  }
+
+  /** The genre-HUD item a touch lands on while editing (hidden ones too). */
+  private fun genreEditHit(x: Float, y: Float): GenreItem? =
+    genreItems()
+      .map { item ->
+        val (cx, cy, r) = genreGeo(item)
+        item to (max(abs(x - cx), abs(y - cy)) / r)
+      }
+      .filter { it.second <= 1f }
+      .minByOrNull { it.second }?.first
+
+  private fun setGenreScale(item: GenreItem, scale: Float) {
+    val r = (item.defR * scale).coerceIn(
+      OverlayStore.minRadius(height.toFloat()), OverlayStore.maxRadius(height.toFloat()),
+    )
+    genrePlacementForEdit(item).scale = r / item.defR
+    onLayoutChanged?.invoke()
   }
 
   private fun onHandle(s: ControlSpec, x: Float, y: Float): Boolean {
@@ -1279,8 +1484,22 @@ class OnScreenController @JvmOverloads constructor(
     }
   }
 
+  private fun selectGenre(key: String?) {
+    if (selectedGenre != key) {
+      selectedGenre = key
+      onSelectionChanged?.invoke(null)
+    }
+  }
+
   /** The control being edited, or null. */
   fun selectedControl(): ControlId? = selected
+
+  /** Anything selected in the editor (traditional control or genre item). */
+  fun hasSelection(): Boolean = selected != null || selectedGenre != null
+
+  /** The selected item's name for the editor bar, or null. */
+  fun selectedTitle(): String? =
+    selected?.title ?: selectedGenre?.let { genreItem(it)?.title }
 
   /**
    * The selected control's size against its default, in percent; none
@@ -1290,18 +1509,44 @@ class OnScreenController @JvmOverloads constructor(
     val l = layout ?: return null
     val d = defaults ?: return null
     fun percent(id: ControlId) = (l[id].radius / d[id].radius * 100f).roundToInt()
+    selectedGenre?.let { key ->
+      val item = genreItem(key) ?: return null
+      return ((genrePlacement(item)?.scale ?: 1f) * 100f).roundToInt()
+    }
     val id = selected
     if (id != null) {
       return percent(id)
     }
+    if (hudConfig.active) {
+      return genreItems()
+        .map { ((genrePlacement(it)?.scale ?: 1f) * 100f).roundToInt() }
+        .distinct().singleOrNull()
+    }
     return l.controls.keys.map(::percent).distinct().singleOrNull()
   }
 
-  fun isSelectedVisible(): Boolean = selected?.let { layout?.get(it)?.visible } ?: true
+  fun isSelectedVisible(): Boolean =
+    selected?.let { layout?.get(it)?.visible }
+      ?: selectedGenre?.let { genreItem(it)?.let { item -> genrePlacement(item)?.visible } }
+      ?: true
 
-  /** Grows or shrinks the selected control (none selected: every control, each in place). */
+  /** Grows or shrinks the selected control (none selected: every control of
+   *  the selected style, each in place). */
   fun resize(factor: Float) {
     val l = layout ?: return
+    selectedGenre?.let { key ->
+      genreItem(key)?.let { setGenreScale(it, (genrePlacement(it)?.scale ?: 1f) * factor) }
+      invalidate()
+      return
+    }
+    if (selected == null && hudConfig.active) {
+      for (item in genreItems()) {
+        setGenreScale(item, (genrePlacement(item)?.scale ?: 1f) * factor)
+      }
+      for (id in genreSticks()) setRadius(l[id], l[id].radius * factor)
+      invalidate()
+      return
+    }
     val targets = selected?.let { listOf(l[it]) } ?: l.controls.values
     for (s in targets) {
       setRadius(s, s.radius * factor)
@@ -1312,6 +1557,15 @@ class OnScreenController @JvmOverloads constructor(
   /** Hides the selected control, or shows it again (the jewel always stays: it opens the menu). */
   fun toggleSelectedVisible() {
     val l = layout ?: return
+    selectedGenre?.let { key ->
+      genreItem(key)?.let { item ->
+        val pl = genrePlacementForEdit(item)
+        pl.visible = !pl.visible
+      }
+      onLayoutChanged?.invoke()
+      invalidate()
+      return
+    }
     val id = selected ?: return
     if (id == ControlId.MENU) return
     l[id].visible = !l[id].visible
@@ -1325,47 +1579,97 @@ class OnScreenController @JvmOverloads constructor(
    */
   fun opacityPercent(): Int? {
     val l = layout ?: return null
+    selectedGenre?.let { key ->
+      val item = genreItem(key) ?: return null
+      return ((genrePlacement(item)?.opacity ?: 1f) * 100f).roundToInt()
+    }
     val id = selected
     if (id != null) {
       return (l[id].opacity * 100f).roundToInt()
+    }
+    if (hudConfig.active) {
+      return genreItems()
+        .map { ((genrePlacement(it)?.opacity ?: 1f) * 100f).roundToInt() }
+        .distinct().singleOrNull()
     }
     val all = l.controls.values.map { (it.opacity * 100f).roundToInt() }.distinct()
     return all.singleOrNull()
   }
 
-  /** Makes the selected control (none selected: every control) more or less see-through. */
+  /** Makes the selected control (none selected: every control of the
+   *  selected style) more or less see-through. */
   fun changeOpacity(delta: Float) {
     val l = layout ?: return
+    fun stepped(v: Float) =
+      (((v + delta) * 10f).roundToInt() / 10f).coerceIn(OverlayStore.MIN_OPACITY, 1f)
+    selectedGenre?.let { key ->
+      genreItem(key)?.let { item ->
+        val pl = genrePlacementForEdit(item)
+        pl.opacity = stepped(pl.opacity)
+      }
+      onLayoutChanged?.invoke()
+      invalidate()
+      return
+    }
+    if (selected == null && hudConfig.active) {
+      for (item in genreItems()) {
+        val pl = genrePlacementForEdit(item)
+        pl.opacity = stepped(pl.opacity)
+      }
+      for (id in genreSticks()) l[id].opacity = stepped(l[id].opacity)
+      onLayoutChanged?.invoke()
+      invalidate()
+      return
+    }
     val targets = selected?.let { listOf(l[it]) } ?: l.controls.values
     for (s in targets) {
       // In whole steps, so the controls changed together stay equal.
-      val v = ((s.opacity + delta) * 10f).roundToInt() / 10f
-      s.opacity = v.coerceIn(OverlayStore.MIN_OPACITY, 1f)
+      s.opacity = stepped(s.opacity)
     }
     onLayoutChanged?.invoke()
     invalidate()
   }
 
-  /** Keeps the layout for the next game and the next edit. */
+  /** Keeps the layout (traditional and genre placements) for the next game. */
   fun saveLayout() {
     val l = layout ?: return
-    OverlayStore.save(context, l, width.toFloat(), height.toFloat())
+    OverlayStore.save(context, l, width.toFloat(), height.toFloat(), genrePlacements)
   }
 
-  /** The default layout (kept once saved). */
+  /** The default layout of the selected style (kept once saved). */
   fun resetLayout() {
     if (width == 0 || height == 0) return
-    layout = OverlayStore.defaults(width.toFloat(), height.toFloat())
+    if (hudConfig.active) {
+      // Só o estilo em edição: itens do gênero atual e os analógicos que
+      // ele mantém voltam ao padrão; o layout tradicional fica como está.
+      val prefix = "${hudConfig.genre.id}:"
+      genrePlacements.keys.removeAll { it.startsWith(prefix) }
+      val d = OverlayStore.defaults(width.toFloat(), height.toFloat())
+      val l = layout
+      if (l != null) {
+        for (id in genreSticks()) {
+          val from = d[id]
+          val to = l[id]
+          to.cx = from.cx; to.cy = from.cy; to.radius = from.radius
+          to.visible = from.visible; to.opacity = from.opacity
+        }
+      }
+    } else {
+      layout = OverlayStore.defaults(width.toFloat(), height.toFloat())
+    }
     select(null)
+    selectGenre(null)
     onLayoutChanged?.invoke()
     invalidate()
   }
 
-  /** Drops unsaved edits. */
+  /** Drops unsaved edits (traditional and genre placements). */
   fun reloadLayout() {
     if (width == 0 || height == 0) return
     layout = OverlayStore.load(context, width.toFloat(), height.toFloat())
+    genrePlacements = OverlayStore.loadGenre(context)
     select(null)
+    selectGenre(null)
     onLayoutChanged?.invoke()
     invalidate()
   }
