@@ -1,4 +1,4 @@
-# RespawnX 1.4.0 — O que mudou nesta versão
+# RespawnX 1.4.1 — O que mudou nesta versão
 
 Atualização da versão definitiva com tudo que foi adicionado e
 consertado desde o lançamento anterior. Instala por cima da versão
