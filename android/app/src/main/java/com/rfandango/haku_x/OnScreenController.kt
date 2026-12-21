@@ -43,7 +43,7 @@ import kotlin.math.roundToInt
  * Suggested wiring (coordinator, in AppPrefs/Settings):
  * ```
  * TouchStickOptions.floatingCenter =
- *   prefs.getBoolean(TouchStickOptions.PREF_FLOATING_CENTER, true)
+ *   prefs.getBoolean(TouchStickOptions.PREF_FLOATING_CENTER, false)
  * TouchStickOptions.deadZone =
  *   prefs.getFloat(TouchStickOptions.PREF_DEAD_ZONE, TouchStickOptions.DEFAULT_DEAD_ZONE)
  * TouchStickOptions.responseExponent =
@@ -69,11 +69,11 @@ object TouchStickOptions {
   const val DEFAULT_SMOOTHING_MS = 12f
 
   /**
-   * True (default): the stick's origin is where the finger lands, so landing
+   * True (opt-in; default is fixed): the stick's origin is where the finger lands, so landing
    * off-centre sends no deflection at all, and the drawn base sits under the
    * finger for that grab. False: the old fixed centre.
    */
-  @Volatile var floatingCenter = true
+  @Volatile var floatingCenter = false
 
   /** Radial dead zone, 0..0.45 of the radius, rescaled past it (no step). */
   @Volatile var deadZone = DEFAULT_DEAD_ZONE
@@ -97,7 +97,7 @@ object TouchStickOptions {
   @Volatile var smoothingMs = DEFAULT_SMOOTHING_MS
 
   fun resetDefaults() {
-    floatingCenter = true
+    floatingCenter = false
     deadZone = DEFAULT_DEAD_ZONE
     responseExponent = DEFAULT_RESPONSE_EXPONENT
     sensitivityLeft = 1f

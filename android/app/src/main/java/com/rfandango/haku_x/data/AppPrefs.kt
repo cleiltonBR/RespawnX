@@ -133,7 +133,7 @@ class AppPrefs(context: Context) {
 
   /** Home banner as a still image instead of the looping video. */
   var touchFloatingCenter: Boolean
-    get() = sp.getBoolean("touch_stick_floating_center", true)
+    get() = sp.getBoolean("touch_stick_floating_center", false)
     set(v) { sp.edit().putBoolean("touch_stick_floating_center", v).apply() }
   var touchDeadZone: Float
     get() = sp.getFloat("touch_stick_dead_zone", 0.09f)

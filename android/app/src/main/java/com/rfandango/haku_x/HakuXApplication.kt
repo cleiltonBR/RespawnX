@@ -10,7 +10,14 @@ class HakuXApplication : Application() {
   override fun onCreate() {
     super.onCreate()
     val sp = getSharedPreferences("x1box_prefs", Context.MODE_PRIVATE)
-    TouchStickOptions.floatingCenter = sp.getBoolean(TouchStickOptions.PREF_FLOATING_CENTER, true)
+    /* Fixed sticks are the default (owner, 2026-12-20): floating centre is
+     * opt-in only. One-time reset so installs that inherited the old
+     * floating default come up fixed; re-enable in Settings if wanted. */
+    if (!sp.getBoolean("touch_stick_fixed_default_v1", false)) {
+      sp.edit().putBoolean(TouchStickOptions.PREF_FLOATING_CENTER, false)
+        .putBoolean("touch_stick_fixed_default_v1", true).apply()
+    }
+    TouchStickOptions.floatingCenter = sp.getBoolean(TouchStickOptions.PREF_FLOATING_CENTER, false)
     TouchStickOptions.deadZone = sp.getFloat(TouchStickOptions.PREF_DEAD_ZONE, TouchStickOptions.DEFAULT_DEAD_ZONE)
     TouchStickOptions.responseExponent = sp.getFloat(TouchStickOptions.PREF_RESPONSE_EXPONENT, TouchStickOptions.DEFAULT_RESPONSE_EXPONENT)
     TouchStickOptions.sensitivityLeft = sp.getFloat(TouchStickOptions.PREF_SENSITIVITY_LEFT, 1f)
