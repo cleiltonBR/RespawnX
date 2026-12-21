@@ -18,7 +18,9 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.hardware.input.InputManager
 import android.net.Uri
 import android.net.wifi.WifiManager
@@ -2270,7 +2272,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     // fully transparent. While a slider is dragged they fade to fully
     // transparent instead (see setMenuDimmed).
     val panelBgAlpha = 215
-    fun panelBackground() = GradientDrawable(
+    fun panelBackground(): android.graphics.drawable.Drawable {
+      val grad = GradientDrawable(
       GradientDrawable.Orientation.TL_BR,
       intArrayOf(
         (pal.containerInt and 0x00FFFFFF) or (panelBgAlpha shl 24),
@@ -2280,6 +2283,18 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     ).apply {
       cornerRadius = dp(pal.cornerDp).toFloat()
       setStroke(dp(if (pal.themed) 2 else 1), if (pal.themed) pal.primaryInt else pal.outlineInt)
+    }
+      // Real image art: the theme atlas's panel texture under a translucent
+      // veil, so the quick menu looks like its concept image (Parte 1).
+      val atlasRes = com.rfandango.haku_x.ui.theme.ThemeArt.atlasRes(pal.id)
+      if (atlasRes == 0) return grad
+      val atlas = BitmapFactory.decodeResource(resources, atlasRes) ?: return grad
+      val cw = atlas.width / com.rfandango.haku_x.ui.theme.ThemeArt.COLS
+      val ch = atlas.height / 4
+      val cell = com.rfandango.haku_x.ui.theme.ThemeArt.PANEL
+      val panelBmp = Bitmap.createBitmap(atlas, (cell % 6) * cw, (cell / 6) * ch, cw, ch)
+      grad.alpha = 150
+      return LayerDrawable(arrayOf(BitmapDrawable(resources, panelBmp), grad))
     }
     val leftPanel = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL

@@ -80,6 +80,7 @@ import com.rfandango.haku_x.data.XisoConverter
 import com.rfandango.haku_x.data.Updates
 import com.rfandango.haku_x.ui.common.ActionItem
 import com.rfandango.haku_x.ui.common.BluishNavBackground
+import com.rfandango.haku_x.ui.common.themePanel
 import com.rfandango.haku_x.ui.common.BluishNavBorder
 import com.rfandango.haku_x.ui.common.ChoiceDialog
 import com.rfandango.haku_x.ui.common.ConfirmDialog
@@ -321,7 +322,7 @@ fun SettingsScreen(
       Row(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp)) {
         Column(
           Modifier.width(116.dp).fillMaxSize().verticalScroll(rememberScrollState()).clip(RoundedCornerShape(12.dp))
-            .background(BluishNavBackground).border(1.dp, BluishNavBorder, RoundedCornerShape(12.dp))
+            .themePanel(BluishNavBackground).border(1.dp, BluishNavBorder, RoundedCornerShape(12.dp))
             .padding(5.dp),
           verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(5.dp),
         ) {
@@ -353,7 +354,7 @@ fun SettingsScreen(
         ) {
         Column(
           Modifier.weight(1f).fillMaxSize().padding(start = 8.dp)
-            .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .clip(RoundedCornerShape(12.dp)).themePanel(MaterialTheme.colorScheme.surfaceContainerLow)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
             .verticalScroll(rememberScrollState()).padding(vertical = 6.dp),
         ) {

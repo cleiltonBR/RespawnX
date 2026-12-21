@@ -1,6 +1,10 @@
 package com.rfandango.haku_x.ui.common
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -121,3 +125,29 @@ fun earthGlowBrush(): Brush = Brush.radialGradient(
   ),
   radius = 900f,
 )
+
+/**
+ * Real image art panel (Parte 1): the theme atlas's panel texture drawn
+ * behind the content with a translucent veil for legibility. Classic/no
+ * theme keeps the plain fallback colour (zero regression).
+ */
+@androidx.compose.runtime.Composable
+fun Modifier.themePanel(fallback: Color): Modifier {
+  val mode by com.rfandango.haku_x.ui.theme.AppTheme.mode.collectAsState()
+  val res = com.rfandango.haku_x.ui.theme.ThemeArt.atlasRes(mode)
+  if (res == 0) return this.background(fallback)
+  val atlas = androidx.compose.ui.res.imageResource(res)
+  val veil = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+  return this.drawBehind {
+    val cw = atlas.width / com.rfandango.haku_x.ui.theme.ThemeArt.COLS
+    val ch = atlas.height / 4
+    val cell = com.rfandango.haku_x.ui.theme.ThemeArt.PANEL
+    drawImage(
+      atlas,
+      srcOffset = androidx.compose.ui.unit.IntOffset((cell % 6) * cw, (cell / 6) * ch),
+      srcSize = androidx.compose.ui.unit.IntSize(cw, ch),
+      dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1)),
+    )
+    drawRect(veil)
+  }
+}

@@ -67,6 +67,7 @@ import com.rfandango.haku_x.data.GameOverrides
 import com.rfandango.haku_x.data.SaveStateStore
 import com.rfandango.haku_x.data.Updates
 import com.rfandango.haku_x.ui.common.BluishNavBackground
+import com.rfandango.haku_x.ui.common.themePanel
 import com.rfandango.haku_x.ui.common.BluishNavBorder
 import com.rfandango.haku_x.ui.common.BluishNavGlow
 import com.rfandango.haku_x.ui.common.BluishNavSelectedBackground
@@ -424,7 +425,7 @@ private fun BluishBottomBar(items: List<BottomNavItem>) {
   // The bar sits ABOVE the Android system navigation buttons, never over
   // them: the app is edge-to-edge, so the system navigation-bar inset is
   // applied here (the Scaffold's bottomBar slot does not add it).
-  Column(Modifier.fillMaxWidth().background(BluishNavBackground).navigationBarsPadding()) {
+  Column(Modifier.fillMaxWidth().themePanel(BluishNavBackground).navigationBarsPadding()) {
     Box(
       Modifier.fillMaxWidth().height(2.dp).background(
         Brush.horizontalGradient(
@@ -461,7 +462,7 @@ private fun BluishSidebar(
   onAbout: () -> Unit,
 ) {
   Column(
-    Modifier.fillMaxHeight().width(208.dp).background(BluishNavBackground)
+    Modifier.fillMaxHeight().width(208.dp).themePanel(BluishNavBackground)
       .border(width = 1.dp, color = BluishNavBorder)
       .navigationBarsPadding()
       .padding(vertical = 12.dp),

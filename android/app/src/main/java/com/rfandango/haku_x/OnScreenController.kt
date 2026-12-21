@@ -1,6 +1,7 @@
 package com.rfandango.haku_x
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
@@ -153,8 +154,17 @@ class OnScreenController @JvmOverloads constructor(
   var drawGate: ((Long) -> Boolean)? = null
 
   /** Theme changed in the quick menu: redraw every control in the new finish. */
+
+  /* The theme's real image art (sprite atlas), decoded once per theme. */
+  private fun themedPainter(): ControlPainter {
+    val pal = com.rfandango.haku_x.ui.theme.AppTheme.palette(context)
+    val res = com.rfandango.haku_x.ui.theme.ThemeArt.atlasRes(pal.id)
+    val atlas = if (res != 0) BitmapFactory.decodeResource(resources, res) else null
+    return ControlPainter(pal, atlas)
+  }
+
   fun refreshTheme() {
-    painter = ControlPainter(com.rfandango.haku_x.ui.theme.AppTheme.palette(context))
+    painter = themedPainter()
     looks.clear()
     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
       nodes.values.forEach { it.discardDisplayList() }
@@ -163,7 +173,7 @@ class OnScreenController @JvmOverloads constructor(
   }
 
   private var listener: ControllerListener? = null
-  private var painter = ControlPainter(com.rfandango.haku_x.ui.theme.AppTheme.palette(context))
+  private var painter = themedPainter()
   private var layout: OverlayLayout? = null
   private var defaults: OverlayLayout? = null
   private val density = resources.displayMetrics.density

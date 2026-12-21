@@ -1,17 +1,20 @@
 package com.rfandango.haku_x.overlay
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.SweepGradient
 import android.graphics.Typeface
 import com.rfandango.haku_x.ui.theme.DefaultPalette
 import com.rfandango.haku_x.ui.theme.RespawnPalette
+import com.rfandango.haku_x.ui.theme.ThemeArt
 import com.rfandango.haku_x.ui.theme.ThemeFinish
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -24,7 +27,7 @@ import kotlin.math.sin
  * its raised cross, the small black back and start buttons, and the jewel with
  * the green X in the middle.
  */
-class ControlPainter(private val pal: RespawnPalette = DefaultPalette) {
+class ControlPainter(private val pal: RespawnPalette = DefaultPalette, private val atlas: Bitmap? = null) {
   private val p = Paint(Paint.ANTI_ALIAS_FLAG)
   private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     textAlign = Paint.Align.CENTER
@@ -60,6 +63,7 @@ class ControlPainter(private val pal: RespawnPalette = DefaultPalette) {
     c: Canvas, s: ControlSpec, pressed: Boolean, kx: Float = 0f, ky: Float = 0f, dpad: Int = 0,
     baseCx: Float = s.cx, baseCy: Float = s.cy,
   ) {
+    if (pal.themed && atlas != null) { spriteDraw(c, s, pressed, kx, ky, dpad, baseCx, baseCy); return }
     if (pal.themed) { themedDraw(c, s, pressed, kx, ky, dpad, baseCx, baseCy); return }
     when (s.id.kind) {
       ControlKind.FACE -> face(c, s, pressed)
@@ -365,6 +369,61 @@ class ControlPainter(private val pal: RespawnPalette = DefaultPalette) {
     if (pressed) {
       p.color = Color.argb(70, 255, 255, 255)
       c.drawCircle(s.cx, s.cy, r, p)
+    }
+  }
+
+
+  /* ---- real image art (Parte 1): the theme's sprite atlas, drawn as
+   * bitmaps so the controls look like the concept images. Opacity is
+   * applied outside (RenderNode / layer alpha). ---- */
+  private val srcRect = Rect()
+  private val dstRect = RectF()
+  private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+  private fun sprite(c: Canvas, cell: Int, cx: Float, cy: Float, w: Float, h: Float, pressed: Boolean = false) {
+    val bmp = atlas ?: return
+    val scale = if (pressed) 0.94f else 1f
+    val cw = bmp.width / ThemeArt.COLS
+    val ch = bmp.height / 4
+    srcRect.set((cell % ThemeArt.COLS) * cw, (cell / ThemeArt.COLS) * ch,
+      (cell % ThemeArt.COLS + 1) * cw, (cell / ThemeArt.COLS + 1) * ch)
+    dstRect.set(cx - w * scale / 2, cy - h * scale / 2, cx + w * scale / 2, cy + h * scale / 2)
+    c.drawBitmap(bmp, srcRect, dstRect, bmpPaint)
+    if (pressed) {
+      p.shader = null; p.style = Paint.Style.FILL; p.color = Color.argb(48, 255, 255, 255)
+      c.drawOval(dstRect, p)
+    }
+  }
+
+  private fun spriteDraw(c: Canvas, s: ControlSpec, pressed: Boolean, kx: Float, ky: Float, dpad: Int, baseCx: Float, baseCy: Float) {
+    val r = s.radius
+    when (s.id.kind) {
+      ControlKind.FACE, ControlKind.GEM, ControlKind.CLICK, ControlKind.MENU -> {
+        val cell = when (s.id) {
+          ControlId.A -> ThemeArt.A; ControlId.B -> ThemeArt.B
+          ControlId.X -> ThemeArt.X; ControlId.Y -> ThemeArt.Y
+          ControlId.WHITE -> ThemeArt.WHITE; ControlId.BLACK -> ThemeArt.BLACK
+          ControlId.LEFT_STICK_CLICK -> ThemeArt.CLICK_LS
+          ControlId.RIGHT_STICK_CLICK -> ThemeArt.CLICK_RS
+          else -> ThemeArt.MENU_X
+        }
+        sprite(c, cell, s.cx, s.cy, r * 2.2f, r * 2.2f, pressed)
+      }
+      ControlKind.PILL -> sprite(c, if (s.id == ControlId.BACK) ThemeArt.PILL_BACK else ThemeArt.PILL_START,
+        s.cx, s.cy, r * 3.5f, r * 1.75f, pressed)
+      ControlKind.TRIGGER -> sprite(c, if (s.id == ControlId.LEFT_TRIGGER) ThemeArt.TRIGGER_L else ThemeArt.TRIGGER_R,
+        s.cx, s.cy, r * 2.5f, r * 1.95f, pressed)
+      ControlKind.STICK -> {
+        sprite(c, ThemeArt.STICK_BASE, baseCx, baseCy, r * 2.15f, r * 2.15f)
+        val kr = r * 0.56f
+        val travel = r - kr * 0.78f
+        sprite(c, ThemeArt.STICK_KNOB, baseCx + kx * travel, baseCy + ky * travel, kr * 2.15f, kr * 2.15f)
+      }
+      ControlKind.DPAD -> {
+        sprite(c, ThemeArt.DPAD, s.cx, s.cy, r * 2.15f, r * 2.15f, dpad != 0)
+        p.shader = null; p.style = Paint.Style.FILL; p.color = withAlpha(pal.primaryInt, 165)
+        for ((bit, dx, dy) in DIRS) if (dpad and bit != 0) c.drawCircle(s.cx + dx * r * 0.62f, s.cy + dy * r * 0.62f, r * 0.16f, p)
+      }
     }
   }
 
