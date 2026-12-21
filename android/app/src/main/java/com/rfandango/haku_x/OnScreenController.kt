@@ -152,8 +152,18 @@ class OnScreenController @JvmOverloads constructor(
    */
   var drawGate: ((Long) -> Boolean)? = null
 
+  /** Theme changed in the quick menu: redraw every control in the new finish. */
+  fun refreshTheme() {
+    painter = ControlPainter(com.rfandango.haku_x.ui.theme.AppTheme.palette(context))
+    looks.clear()
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+      nodes.values.forEach { it.discardDisplayList() }
+    }
+    invalidate()
+  }
+
   private var listener: ControllerListener? = null
-  private val painter = ControlPainter(com.rfandango.haku_x.ui.theme.AppTheme.palette(context))
+  private var painter = ControlPainter(com.rfandango.haku_x.ui.theme.AppTheme.palette(context))
   private var layout: OverlayLayout? = null
   private var defaults: OverlayLayout? = null
   private val density = resources.displayMetrics.density

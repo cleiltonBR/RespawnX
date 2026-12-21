@@ -86,7 +86,7 @@ import org.libsdl.app.SDLActivity
  */
 class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   /** The chosen theme's palette: quick menu, icons, sliders, switches, dialogs. */
-  private val pal by lazy { AppTheme.palette(this) }
+  private val pal get() = AppTheme.palette(this) // read fresh: theme can change in the quick menu
   private var discArg = ""
   private var onScreenController: OnScreenController? = null
   private var fpsView: TextView? = null
@@ -2207,7 +2207,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    * dividers (no cards), so nothing is cut in half or overlaps while
    * scrolling (#1081 video).
    */
-  private fun showQuickPanel() {
+  private fun showQuickPanel(initial: String = "graphics") {
     /* The running game's profile, not the global settings (item 6): reads
      * are the effective values, writes land in this game's overrides. */
     val prefs = GameProfileSettings(AppPrefs(this), gameOverrides())
@@ -2259,10 +2259,16 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     // fully transparent. While a slider is dragged they fade to fully
     // transparent instead (see setMenuDimmed).
     val panelBgAlpha = 215
-    fun panelBackground() = GradientDrawable().apply {
-      setColor((pal.surfaceInt and 0x00FFFFFF) or (panelBgAlpha shl 24))
-      cornerRadius = dp(18).toFloat()
-      setStroke(dp(1), pal.outlineInt)
+    fun panelBackground() = GradientDrawable(
+      GradientDrawable.Orientation.TL_BR,
+      intArrayOf(
+        (pal.containerInt and 0x00FFFFFF) or (panelBgAlpha shl 24),
+        (pal.surfaceInt and 0x00FFFFFF) or (panelBgAlpha shl 24),
+        (pal.backgroundInt and 0x00FFFFFF) or (panelBgAlpha shl 24),
+      ),
+    ).apply {
+      cornerRadius = dp(pal.cornerDp).toFloat()
+      setStroke(dp(if (pal.themed) 2 else 1), if (pal.themed) pal.primaryInt else pal.outlineInt)
     }
     val leftPanel = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
@@ -2292,6 +2298,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     }
     leftHeader.addView(ImageView(this).apply {
       setImageResource(R.drawable.dashboard_sphere)
+      if (pal.themed) setColorFilter(pal.primaryInt, android.graphics.PorterDuff.Mode.MULTIPLY)
       contentDescription = "RespawnX"
       scaleType = ImageView.ScaleType.FIT_CENTER
       layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { rightMargin = dp(10) }
@@ -2301,6 +2308,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
       addView(ImageView(this@NativeCoreActivity).apply {
         setImageResource(R.drawable.respawnx_wordmark)
+        if (pal.themed) setColorFilter(pal.secondaryInt, android.graphics.PorterDuff.Mode.MULTIPLY)
         contentDescription = "RespawnX"
         scaleType = ImageView.ScaleType.FIT_START
         adjustViewBounds = true
@@ -2676,6 +2684,24 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       }
     }
 
+    fun themeRows(container: LinearLayout) {
+      val current = AppTheme.palette(this@NativeCoreActivity).id
+      fun pick(id: String) {
+        AppTheme.set(this@NativeCoreActivity, id)
+        onScreenController?.refreshTheme()
+        dismissPanel()
+        showQuickPanel("tema")
+      }
+      addQuickRow(container, quickAction(if (current == "dark") "✓ Clássico (escuro)" else "Clássico (escuro)") {
+        pick(AppPrefs.THEME_DARK)
+      })
+      for (theme in com.rfandango.haku_x.ui.theme.RespawnPalettes) {
+        addQuickRow(container, quickAction((if (theme.id == current) "✓ " else "") + theme.label) {
+          pick(theme.id)
+        })
+      }
+    }
+
     // --- the left menu ---
     data class MenuEntry(val id: String, val icon: MenuIconKind, val title: String, val description: String, val destructive: Boolean = false)
     fun buildEntries(): List<MenuEntry> {
@@ -2687,6 +2713,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         add(MenuEntry("overlay", MenuIconKind.INFO, "Informações na tela", "FPS, RAM, FSR, NIS, CAS, GPU e texturas"))
         add(MenuEntry("graphics", MenuIconKind.MONITOR, "Imagem e gráficos", "FSR 1.0, CAS, NIS, resolução e filtros"))
         add(MenuEntry("postfx", MenuIconKind.SPARKLE, "Pós-processamento", "ReShade: efeitos .fx com parâmetros"))
+        add(MenuEntry("tema", MenuIconKind.DIAMOND, "Tema e estilo dos botões", "Cristal, esmeralda, dourado e mais"))
         add(MenuEntry("lsfg", MenuIconKind.TEXT_LSFG, "LSFG • Geração de quadros", "Multiplicador, desempenho e Flow Scale"))
         if (nativeStatesAvailable()) {
           add(MenuEntry("save", MenuIconKind.DOWNLOAD, getString(R.string.overlay_menu_save_state), "Salvar o progresso em um slot"))
@@ -2703,14 +2730,14 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       }
     }
 
-    var selectedId = "graphics"
+    var selectedId = initial
     // onMenuEntry and showSubmenu call each other, but a local function is
     // only visible after its declaration: the calls from onMenuEntry go
     // through this reference, assigned right after showSubmenu is declared.
     lateinit var showSubmenuRef: (String) -> Unit
     fun onMenuEntry(entry: MenuEntry) {
       when (entry.id) {
-        "graphics", "lsfg", "overlay", "postfx" -> showSubmenuRef(entry.id)
+        "graphics", "lsfg", "overlay", "postfx", "tema" -> showSubmenuRef(entry.id)
         "showControls" -> {
           val on = !(controlsShown ?: !hasGamepad())
           controlsShown = on
@@ -2760,6 +2787,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
           rightTitle.text = "Pós-processamento"
           postfxRowsRef(rightContent)
           rightFooter.visibility = View.VISIBLE
+        }
+        "tema" -> {
+          rightIcon.kind = MenuIconKind.DIAMOND
+          rightTitle.text = "Tema e estilo dos botões"
+          themeRows(rightContent)
+          rightFooter.visibility = View.GONE
         }
       }
     }
@@ -3276,7 +3309,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     }
     applyButton.setOnClickListener { dismissPanel() }
 
-    showSubmenu("graphics")
+    showSubmenu(initial)
 
     dialog = showMenuDialog(AlertDialog.Builder(this).setView(root))
     dialog.window?.apply {

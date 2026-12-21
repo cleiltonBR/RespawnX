@@ -15,7 +15,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.rfandango.haku_x.data.AppPrefs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -76,12 +84,29 @@ private val HakuXDarkColors = darkColorScheme(
 /** One complete RespawnX theme (Parte 1 da melhoria visual): every surface —
  * setup, settings, quick menu, icons, sliders and the touch buttons — reads
  * its colours from here, so picking a theme restyles the whole emulator. */
+/** The finish a theme is drawn with — not just its colours: jewel facets,
+ * a gold ring, carbon weave, neon double ring and so on (ControlPainter),
+ * plus its lettering. Each theme matches its concept image's finish. */
+enum class ThemeFinish { CLASSIC, JEWEL, CRYSTAL, GOLD, PLATINUM, CARBON, MILITARY, RETRO, OCEAN }
+
 data class RespawnPalette(
   val id: String, val label: String,
   val primary: Long, val secondary: Long, val tertiary: Long,
   val background: Long, val surface: Long, val container: Long,
   val outline: Long, val onSurface: Long, val onSurfaceVariant: Long,
+  val finish: ThemeFinish = ThemeFinish.CLASSIC,
+  val metalLight: Long = 0xFFF2F5F7, val metalDark: Long = 0xFF39424A,
+  val viewFont: String = "sans-serif-medium", val letterSpacing: Float = 0f,
 ) {
+  val themed get() = finish != ThemeFinish.CLASSIC
+  val metalLightInt get() = metalLight.toInt()
+  val metalDarkInt get() = metalDark.toInt()
+  val cornerDp get() = when (finish) {
+    ThemeFinish.MILITARY, ThemeFinish.CARBON -> 8
+    ThemeFinish.RETRO -> 4
+    ThemeFinish.GOLD, ThemeFinish.PLATINUM -> 14
+    else -> 18
+  }
   val primaryInt get() = primary.toInt()
   val secondaryInt get() = secondary.toInt()
   val tertiaryInt get() = tertiary.toInt()
@@ -111,17 +136,17 @@ data class RespawnPalette(
 
 /** The eleven included themes, in the order the picker shows them. */
 val RespawnPalettes = listOf(
-  RespawnPalette("tema-cristal", "Cristal lapidado", 0xFF8FE8FF, 0xFFD8F6FF, 0xFFB79CFF, 0xFF070B1E, 0xFF0E1633, 0xFF1B2A5E, 0xFF3E6FD9, 0xFFF2F8FF, 0xFFA9BEDD),
-  RespawnPalette("tema-esmeralda", "Cromado esmeralda", 0xFF2BFF88, 0xFFB9FFD9, 0xFFD7E3DE, 0xFF03120A, 0xFF082016, 0xFF0E3A24, 0xFF1E7A4C, 0xFFEFFFF5, 0xFFA7C9B4),
-  RespawnPalette("tema-dourado", "Dourado e preto luxo", 0xFFFFC93C, 0xFFFFE9A8, 0xFFC9920E, 0xFF0D0A02, 0xFF1A1405, 0xFF33270A, 0xFF8A6A14, 0xFFFFF6DE, 0xFFD8C79A),
-  RespawnPalette("tema-rubi", "Rubi", 0xFFFF3B5C, 0xFFFFC2CE, 0xFFFF8A5C, 0xFF160308, 0xFF26060F, 0xFF47101F, 0xFF9E2440, 0xFFFFF0F3, 0xFFDDA9B4),
-  RespawnPalette("tema-safira", "Safira azul", 0xFF3D8BFF, 0xFFC4DEFF, 0xFF38E1FF, 0xFF020A1C, 0xFF061733, 0xFF0C2C5E, 0xFF1E5CB8, 0xFFEFF6FF, 0xFFA9C2E0),
-  RespawnPalette("tema-ametista", "Ametista roxa", 0xFFB45CFF, 0xFFE7CCFF, 0xFFFF5CD0, 0xFF10031F, 0xFF1E0838, 0xFF38135F, 0xFF7430B8, 0xFFF8F0FF, 0xFFC6A9E0),
-  RespawnPalette("tema-prata-platina", "Prata platina", 0xFFE8EDF2, 0xFFFFFFFF, 0xFF9FB4C7, 0xFF0A0C0F, 0xFF161A20, 0xFF262D36, 0xFF5B6B7D, 0xFFF7FAFC, 0xFFB9C4CF),
-  RespawnPalette("tema-carbono", "Carbono", 0xFFFF6A1A, 0xFFFFD2B8, 0xFFFFC21A, 0xFF0B0B0C, 0xFF171719, 0xFF28282C, 0xFF55555E, 0xFFF5F5F5, 0xFFBDBDC4),
-  RespawnPalette("tema-militar", "Militar", 0xFFB7C94A, 0xFFE6EBC0, 0xFFD9A441, 0xFF0D1005, 0xFF1A2010, 0xFF303A1C, 0xFF66743A, 0xFFF4F6E8, 0xFFBFC7A3),
-  RespawnPalette("tema-retro-arcade", "Retrô Arcade", 0xFFFF2FB3, 0xFFFFC7EC, 0xFF22E6FF, 0xFF12031F, 0xFF20073A, 0xFF3A0F66, 0xFF7A2BD9, 0xFFFFF0FA, 0xFFD3A9E0),
-  RespawnPalette("tema-oceano", "Oceano profundo", 0xFF19E3C2, 0xFFC2FFF2, 0xFF2FA8FF, 0xFF02141A, 0xFF062630, 0xFF0B4453, 0xFF147A8F, 0xFFEFFCFA, 0xFFA3CBD3),
+  RespawnPalette("tema-cristal", "Cristal lapidado", 0xFF8FE8FF, 0xFFD8F6FF, 0xFFB79CFF, 0xFF070B1E, 0xFF0E1633, 0xFF1B2A5E, 0xFF3E6FD9, 0xFFF2F8FF, 0xFFA9BEDD, ThemeFinish.CRYSTAL, 0xFFFFFFFF, 0xFF5E7FA6, "sans-serif-light", 0.02f),
+  RespawnPalette("tema-esmeralda", "Cromado esmeralda", 0xFF2BFF88, 0xFFB9FFD9, 0xFFD7E3DE, 0xFF03120A, 0xFF082016, 0xFF0E3A24, 0xFF1E7A4C, 0xFFEFFFF5, 0xFFA7C9B4, ThemeFinish.JEWEL, 0xFFF4FFF8, 0xFF33524A, "sans-serif-medium", 0.01f),
+  RespawnPalette("tema-dourado", "Dourado e preto luxo", 0xFFFFC93C, 0xFFFFE9A8, 0xFFC9920E, 0xFF0D0A02, 0xFF1A1405, 0xFF33270A, 0xFF8A6A14, 0xFFFFF6DE, 0xFFD8C79A, ThemeFinish.GOLD, 0xFFFFF3C4, 0xFF6E4E08, "serif", 0.03f),
+  RespawnPalette("tema-rubi", "Rubi", 0xFFFF3B5C, 0xFFFFC2CE, 0xFFFF8A5C, 0xFF160308, 0xFF26060F, 0xFF47101F, 0xFF9E2440, 0xFFFFF0F3, 0xFFDDA9B4, ThemeFinish.JEWEL, 0xFFFFE8EC, 0xFF5C2434, "serif", 0.02f),
+  RespawnPalette("tema-safira", "Safira azul", 0xFF3D8BFF, 0xFFC4DEFF, 0xFF38E1FF, 0xFF020A1C, 0xFF061733, 0xFF0C2C5E, 0xFF1E5CB8, 0xFFEFF6FF, 0xFFA9C2E0, ThemeFinish.JEWEL, 0xFFEAF3FF, 0xFF2A4470, "sans-serif-medium", 0.01f),
+  RespawnPalette("tema-ametista", "Ametista roxa", 0xFFB45CFF, 0xFFE7CCFF, 0xFFFF5CD0, 0xFF10031F, 0xFF1E0838, 0xFF38135F, 0xFF7430B8, 0xFFF8F0FF, 0xFFC6A9E0, ThemeFinish.JEWEL, 0xFFF6E9FF, 0xFF4B2A66, "serif", 0.02f),
+  RespawnPalette("tema-prata-platina", "Prata platina", 0xFFE8EDF2, 0xFFFFFFFF, 0xFF9FB4C7, 0xFF0A0C0F, 0xFF161A20, 0xFF262D36, 0xFF5B6B7D, 0xFFF7FAFC, 0xFFB9C4CF, ThemeFinish.PLATINUM, 0xFFFFFFFF, 0xFF4A545E, "sans-serif-light", 0.04f),
+  RespawnPalette("tema-carbono", "Carbono", 0xFFFF6A1A, 0xFFFFD2B8, 0xFFFFC21A, 0xFF0B0B0C, 0xFF171719, 0xFF28282C, 0xFF55555E, 0xFFF5F5F5, 0xFFBDBDC4, ThemeFinish.CARBON, 0xFFE8E8EA, 0xFF232326, "monospace", 0.02f),
+  RespawnPalette("tema-militar", "Militar", 0xFFB7C94A, 0xFFE6EBC0, 0xFFD9A441, 0xFF0D1005, 0xFF1A2010, 0xFF303A1C, 0xFF66743A, 0xFFF4F6E8, 0xFFBFC7A3, ThemeFinish.MILITARY, 0xFFD8DCB8, 0xFF3A4028, "sans-serif-condensed", 0.05f),
+  RespawnPalette("tema-retro-arcade", "Retrô Arcade", 0xFFFF2FB3, 0xFFFFC7EC, 0xFF22E6FF, 0xFF12031F, 0xFF20073A, 0xFF3A0F66, 0xFF7A2BD9, 0xFFFFF0FA, 0xFFD3A9E0, ThemeFinish.RETRO, 0xFFFFE3F4, 0xFF3A1454, "monospace", 0.03f),
+  RespawnPalette("tema-oceano", "Oceano profundo", 0xFF19E3C2, 0xFFC2FFF2, 0xFF2FA8FF, 0xFF02141A, 0xFF062630, 0xFF0B4453, 0xFF147A8F, 0xFFEFFCFA, 0xFFA3CBD3, ThemeFinish.OCEAN, 0xFFE6FFFA, 0xFF1D4A56, "sans-serif-light", 0.02f),
 )
 
 /** The classic dark-green look, as a palette for the view-based screens. */
@@ -194,8 +219,33 @@ fun HakuXTheme(dark: Boolean = true, content: @Composable () -> Unit) {
   // The chosen theme restyles every Compose screen; without one, the
   // classic dark neon-green identity stays.
   val mode by AppTheme.mode.collectAsState()
-  val scheme = respawnPalette(mode)?.scheme() ?: HakuXDarkColors
-  MaterialTheme(colorScheme = scheme) {
+  val pal = respawnPalette(mode)
+  val scheme = pal?.scheme() ?: HakuXDarkColors
+  val family = when (pal?.finish) {
+    ThemeFinish.GOLD, ThemeFinish.JEWEL -> if (pal.id == "tema-esmeralda" || pal.id == "tema-safira") FontFamily.SansSerif else FontFamily.Serif
+    ThemeFinish.CARBON, ThemeFinish.RETRO -> FontFamily.Monospace
+    else -> FontFamily.SansSerif
+  }
+  fun st(size: Int, weight: FontWeight = FontWeight.Normal) = TextStyle(
+    fontFamily = family, fontWeight = weight, fontSize = size.sp,
+    letterSpacing = ((pal?.letterSpacing ?: 0f) * size).sp,
+  )
+  val typography = if (pal == null) Typography() else Typography(
+    displayLarge = st(40, FontWeight.Bold), displayMedium = st(32, FontWeight.Bold),
+    headlineLarge = st(28, FontWeight.Bold), headlineMedium = st(24, FontWeight.Bold),
+    headlineSmall = st(20, FontWeight.Bold), titleLarge = st(20, FontWeight.Bold),
+    titleMedium = st(16, FontWeight.Bold), titleSmall = st(14, FontWeight.Bold),
+    bodyLarge = st(16), bodyMedium = st(14), bodySmall = st(12),
+    labelLarge = st(14, FontWeight.Bold), labelMedium = st(12, FontWeight.Bold),
+    labelSmall = st(11, FontWeight.Bold),
+  )
+  val corner = (pal?.cornerDp ?: 12).dp
+  val shapes = Shapes(
+    extraSmall = RoundedCornerShape(corner / 2), small = RoundedCornerShape(corner),
+    medium = RoundedCornerShape(corner), large = RoundedCornerShape(corner + 6.dp),
+    extraLarge = RoundedCornerShape(corner + 12.dp),
+  )
+  MaterialTheme(colorScheme = scheme, typography = typography, shapes = shapes) {
     CompositionLocalProvider(LocalRippleConfiguration provides FocusRipple, content = content)
   }
 }

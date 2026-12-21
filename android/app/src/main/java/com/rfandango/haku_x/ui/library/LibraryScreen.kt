@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -55,6 +56,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,7 +68,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -388,6 +392,8 @@ private fun HomeLibrary(
 @Composable
 private fun RespawnBanner(landscape: Boolean, static: Boolean, onDashboard: () -> Unit) {
   val context = LocalContext.current
+  val themeMode by com.rfandango.haku_x.ui.theme.AppTheme.mode.collectAsState()
+  val themePal = com.rfandango.haku_x.ui.theme.respawnPalette(themeMode)
   Box(
     Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 4.dp),
     contentAlignment = Alignment.Center,
@@ -395,15 +401,18 @@ private fun RespawnBanner(landscape: Boolean, static: Boolean, onDashboard: () -
     Box(
       Modifier.then(if (landscape) Modifier.fillMaxWidth(0.62f) else Modifier.fillMaxWidth())
         .aspectRatio(16f / 9f)
-        .clip(RoundedCornerShape(18.dp)),
+        .clip(RoundedCornerShape(18.dp))
+        .then(if (themePal != null) Modifier.border(2.dp, Color(themePal.primary), RoundedCornerShape(18.dp)) else Modifier),
     ) {
       Image(
         painterResource(R.drawable.respawnx_banner),
+        colorFilter = themePal?.let { ColorFilter.tint(Color(it.primary), BlendMode.Hue) },
         contentDescription = "RespawnX — Emulador de Xbox Clássico, por cleiltonBR",
         contentScale = ContentScale.Crop,
         modifier = Modifier.fillMaxSize(),
       )
       if (!static) BannerVideo(Modifier.fillMaxSize())
+      if (themePal != null) Box(Modifier.fillMaxSize().background(Color(themePal.primary).copy(alpha = 0.14f)))
       // Transparent touch area over the YouTube icon + @emulatudo in the art.
       Box(
         Modifier.align(Alignment.BottomStart)
@@ -430,6 +439,7 @@ private fun RespawnBanner(landscape: Boolean, static: Boolean, onDashboard: () -
       ) {
         Image(
           painterResource(R.drawable.dashboard_sphere),
+          colorFilter = themePal?.let { ColorFilter.tint(Color(it.primary), BlendMode.Hue) },
           contentDescription = null,
           modifier = Modifier.size(48.dp),
         )

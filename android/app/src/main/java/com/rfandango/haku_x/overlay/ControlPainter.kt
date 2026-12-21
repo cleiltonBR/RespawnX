@@ -8,10 +8,14 @@ import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.SweepGradient
 import android.graphics.Typeface
 import com.rfandango.haku_x.ui.theme.DefaultPalette
 import com.rfandango.haku_x.ui.theme.RespawnPalette
+import com.rfandango.haku_x.ui.theme.ThemeFinish
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
 
 /**
  * Draws the controls the way the original Xbox controller looks: face buttons
@@ -24,7 +28,7 @@ class ControlPainter(private val pal: RespawnPalette = DefaultPalette) {
   private val p = Paint(Paint.ANTI_ALIAS_FLAG)
   private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     textAlign = Paint.Align.CENTER
-    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    typeface = Typeface.create(pal.viewFont, Typeface.BOLD)
   }
   private val rect = RectF()
   private val path = Path()
@@ -56,6 +60,7 @@ class ControlPainter(private val pal: RespawnPalette = DefaultPalette) {
     c: Canvas, s: ControlSpec, pressed: Boolean, kx: Float = 0f, ky: Float = 0f, dpad: Int = 0,
     baseCx: Float = s.cx, baseCy: Float = s.cy,
   ) {
+    if (pal.themed) { themedDraw(c, s, pressed, kx, ky, dpad, baseCx, baseCy); return }
     when (s.id.kind) {
       ControlKind.FACE -> face(c, s, pressed)
       ControlKind.GEM -> gem(c, s, pressed)
@@ -362,6 +367,251 @@ class ControlPainter(private val pal: RespawnPalette = DefaultPalette) {
       c.drawCircle(s.cx, s.cy, r, p)
     }
   }
+
+  /* ---- themed finish (Parte 1 correction): the buttons are redrawn in the
+   * theme's own finish, as in its concept image — a metallic ring (chrome,
+   * gold, platinum), a translucent faceted jewel core the game shows
+   * through, a specular highlight and embossed metallic lettering; carbon
+   * weave, military rivets, retro neon double ring and ocean wave arcs are
+   * their own geometry, not a recolour of the classic buttons. ---- */
+  private fun themedDraw(c: Canvas, s: ControlSpec, pressed: Boolean, kx: Float, ky: Float, dpad: Int, baseCx: Float, baseCy: Float) {
+    when (s.id.kind) {
+      ControlKind.FACE, ControlKind.GEM, ControlKind.CLICK -> {
+        val base = when (s.id) {
+          ControlId.B -> pal.tertiaryInt
+          ControlId.X -> mix(pal.primaryInt, pal.tertiaryInt, 0.5f)
+          ControlId.Y -> mix(pal.secondaryInt, pal.primaryInt, 0.45f)
+          ControlId.WHITE -> pal.onSurfaceInt
+          ControlId.BLACK -> pal.surfaceInt
+          else -> pal.primaryInt
+        }
+        jewelButton(c, s.cx, s.cy, s.radius, base, pressed)
+        if (s.id.kind != ControlKind.GEM) embossed(c, s.id.label, s.cx, s.cy, s.radius * (if (s.id.kind == ControlKind.CLICK) 0.62f else 0.92f))
+      }
+      ControlKind.PILL -> themedPill(c, s, pressed)
+      ControlKind.STICK -> themedStick(c, s, kx, ky, baseCx, baseCy)
+      ControlKind.DPAD -> themedDpad(c, s, dpad)
+      ControlKind.TRIGGER -> themedTrigger(c, s, pressed)
+      ControlKind.MENU -> {
+        jewelButton(c, s.cx, s.cy, s.radius, pal.primaryInt, pressed)
+        // The glowing X of the sphere, in the theme's primary.
+        p.shader = null; p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND
+        p.strokeWidth = s.radius * 0.16f; p.color = withAlpha(pal.secondaryInt, 235)
+        val d = s.radius * 0.42f
+        c.drawLine(s.cx - d, s.cy - d, s.cx + d, s.cy + d, p)
+        c.drawLine(s.cx + d, s.cy - d, s.cx - d, s.cy + d, p)
+        p.strokeCap = Paint.Cap.BUTT
+      }
+    }
+  }
+
+  /** Metallic ring + finish marks around a translucent jewel core. */
+  private fun jewelButton(c: Canvas, cx: Float, cy: Float, r0: Float, base: Int, pressed: Boolean) {
+    val r = if (pressed) r0 * 0.95f else r0
+    // Soft glow in the theme colour.
+    p.style = Paint.Style.FILL
+    shade(RadialGradient(cx, cy, r * 1.35f,
+      intArrayOf(withAlpha(pal.primaryInt, if (pressed) 90 else 55), withAlpha(pal.primaryInt, 0)),
+      floatArrayOf(0.72f, 1f), Shader.TileMode.CLAMP))
+    c.drawCircle(cx, cy, r * 1.35f, p)
+    // Translucent jewel core: the game shows through it.
+    val light = mix(base, 0xFFFFFFFF.toInt(), 0.6f)
+    val dark = mix(base, 0xFF000000.toInt(), 0.6f)
+    shade(RadialGradient(cx - r * 0.35f, cy - r * 0.42f, r * 1.5f,
+      intArrayOf(withAlpha(light, 205), withAlpha(base, 165), withAlpha(dark, 200)),
+      floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP))
+    c.drawCircle(cx, cy, r * 0.88f, p)
+    // Facets: cut lines from the centre to the rim (crystal/jewel/gold).
+    if (pal.finish != ThemeFinish.CARBON && pal.finish != ThemeFinish.MILITARY) {
+      p.shader = null; p.style = Paint.Style.STROKE; p.strokeWidth = maxOf(1f, r * 0.018f)
+      val facets = if (pal.finish == ThemeFinish.CRYSTAL) 12 else 8
+      for (i in 0 until facets) {
+        val a = (i * 2.0 * Math.PI / facets).toFloat()
+        p.color = withAlpha(if (i % 2 == 0) 0xFFFFFFFF.toInt() else dark, 70)
+        c.drawLine(cx, cy, cx + cos(a) * r * 0.86f, cy + sin(a) * r * 0.86f, p)
+      }
+      p.color = withAlpha(0xFFFFFFFF.toInt(), 80)
+      c.drawCircle(cx, cy, r * 0.55f, p)
+    }
+    if (pal.finish == ThemeFinish.CARBON) {
+      // Carbon weave inside the core.
+      c.save(); path.reset(); path.addCircle(cx, cy, r * 0.86f, Path.Direction.CW); c.clipPath(path)
+      p.shader = null; p.style = Paint.Style.STROKE; p.strokeWidth = r * 0.09f
+      var k = -6
+      while (k <= 6) {
+        p.color = withAlpha(if (k % 2 == 0) 0xFFFFFFFF.toInt() else 0xFF000000.toInt(), 42)
+        c.drawLine(cx - r, cy + k * r * 0.16f, cx + r, cy + k * r * 0.16f - r * 0.5f, p)
+        c.drawLine(cx + k * r * 0.16f, cy - r, cx + k * r * 0.16f + r * 0.5f, cy + r, p)
+        k++
+      }
+      c.restore()
+    }
+    if (pal.finish == ThemeFinish.OCEAN) {
+      p.shader = null; p.style = Paint.Style.STROKE; p.strokeWidth = r * 0.045f
+      for (i in 0..2) {
+        p.color = withAlpha(pal.secondaryInt, 130 - i * 35)
+        rect.set(cx - r * (0.78f - i * 0.2f), cy - r * (0.78f - i * 0.2f), cx + r * (0.78f - i * 0.2f), cy + r * (0.78f - i * 0.2f))
+        c.drawArc(rect, 25f + i * 40f, 130f, false, p)
+        c.drawArc(rect, 205f + i * 40f, 130f, false, p)
+      }
+    }
+    metalRing(c, cx, cy, r, pressed)
+    // Specular highlight.
+    rect.set(cx - r * 0.52f, cy - r * 0.8f, cx + r * 0.52f, cy - r * 0.18f)
+    p.style = Paint.Style.FILL
+    shade(LinearGradient(0f, rect.top, 0f, rect.bottom,
+      Color.argb(if (pressed) 70 else 165, 255, 255, 255), Color.argb(0, 255, 255, 255), Shader.TileMode.CLAMP))
+    c.drawOval(rect, p)
+    p.shader = null
+  }
+
+  /** The ring itself: swept metal, with the finish's own marks on it. */
+  private fun metalRing(c: Canvas, cx: Float, cy: Float, r: Float, pressed: Boolean) {
+    p.style = Paint.Style.STROKE
+    if (pal.finish == ThemeFinish.RETRO) {
+      // Neon double ring, no metal.
+      p.strokeWidth = r * 0.07f; p.color = withAlpha(pal.primaryInt, 245)
+      c.drawCircle(cx, cy, r * 0.97f, p)
+      p.strokeWidth = r * 0.035f; p.color = withAlpha(pal.tertiaryInt, 235)
+      c.drawCircle(cx, cy, r * 0.86f, p)
+      return
+    }
+    p.strokeWidth = r * 0.17f
+    p.shader = SweepGradient(cx, cy,
+      intArrayOf(pal.metalDarkInt, pal.metalLightInt, pal.primaryInt, pal.metalLightInt, pal.metalDarkInt, pal.metalLightInt, pal.metalDarkInt),
+      floatArrayOf(0f, 0.18f, 0.38f, 0.55f, 0.72f, 0.88f, 1f))
+    p.color = Color.WHITE
+    c.drawCircle(cx, cy, r * 0.915f, p)
+    p.shader = null
+    // Inner glow line + outer edge.
+    p.strokeWidth = maxOf(1.5f, r * 0.03f); p.color = withAlpha(pal.primaryInt, 230)
+    c.drawCircle(cx, cy, r * 0.825f, p)
+    p.color = withAlpha(pal.metalDarkInt, 220)
+    c.drawCircle(cx, cy, r * 0.995f, p)
+    // Rivets / tick marks on the ring (military, carbon, platinum, gold).
+    if (pal.finish == ThemeFinish.MILITARY || pal.finish == ThemeFinish.CARBON ||
+        pal.finish == ThemeFinish.PLATINUM || pal.finish == ThemeFinish.GOLD) {
+      p.style = Paint.Style.FILL
+      val n = if (pal.finish == ThemeFinish.MILITARY) 8 else 12
+      for (i in 0 until n) {
+        val a = (i * 2.0 * Math.PI / n).toFloat()
+        val x = cx + cos(a) * r * 0.915f; val y = cy + sin(a) * r * 0.915f
+        p.color = withAlpha(pal.metalDarkInt, 235); c.drawCircle(x, y, r * 0.045f, p)
+        p.color = withAlpha(0xFFFFFFFF.toInt(), 170); c.drawCircle(x - r * 0.015f, y - r * 0.015f, r * 0.018f, p)
+      }
+    }
+    if (pressed) {
+      p.style = Paint.Style.FILL; p.color = Color.argb(55, 255, 255, 255)
+      c.drawCircle(cx, cy, r * 0.86f, p)
+    }
+  }
+
+  /** Lettering in the theme's font, metallic gradient over a dark cut. */
+  private fun embossed(c: Canvas, label: String, cx: Float, cy: Float, size: Float) {
+    text.textSize = size
+    text.letterSpacing = pal.letterSpacing
+    val base = cy + size * 0.36f
+    text.shader = null; text.color = Color.argb(190, 0, 0, 0)
+    c.drawText(label, cx, base + size * 0.045f, text)
+    text.shader = LinearGradient(0f, cy - size * 0.5f, 0f, cy + size * 0.5f,
+      intArrayOf(pal.metalLightInt, pal.secondaryInt, pal.primaryInt, pal.metalDarkInt),
+      floatArrayOf(0f, 0.42f, 0.72f, 1f), Shader.TileMode.CLAMP)
+    text.color = Color.WHITE
+    c.drawText(label, cx, base, text)
+    text.shader = null; text.letterSpacing = 0f
+  }
+
+  private fun themedStick(c: Canvas, s: ControlSpec, kx: Float, ky: Float, baseCx: Float, baseCy: Float) {
+    val r = s.radius
+    // Translucent well with the theme ring.
+    p.style = Paint.Style.FILL
+    shade(RadialGradient(baseCx, baseCy, r,
+      intArrayOf(withAlpha(pal.containerInt, 60), withAlpha(pal.backgroundInt, 120)),
+      floatArrayOf(0f, 1f), Shader.TileMode.CLAMP))
+    c.drawCircle(baseCx, baseCy, r * 0.94f, p)
+    metalRing(c, baseCx, baseCy, r, false)
+    val kr = r * 0.56f
+    val travel = r - kr * 0.78f
+    val x = baseCx + kx * travel; val y = baseCy + ky * travel
+    jewelButton(c, x, y, kr, pal.containerInt, false)
+    // Glowing cross grooves on the cap.
+    p.shader = null; p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND
+    p.strokeWidth = kr * 0.09f; p.color = withAlpha(pal.primaryInt, 225)
+    for ((dx, dy) in AXES) c.drawLine(x + dx * kr * 0.22f, y + dy * kr * 0.22f, x + dx * kr * 0.58f, y + dy * kr * 0.58f, p)
+    p.strokeCap = Paint.Cap.BUTT
+  }
+
+  private fun themedDpad(c: Canvas, s: ControlSpec, bits: Int) {
+    val r = s.radius; val cx = s.cx; val cy = s.cy
+    p.style = Paint.Style.FILL
+    shade(RadialGradient(cx, cy, r, intArrayOf(withAlpha(pal.containerInt, 55), withAlpha(pal.backgroundInt, 115)),
+      floatArrayOf(0f, 1f), Shader.TileMode.CLAMP))
+    c.drawCircle(cx, cy, r * 0.94f, p)
+    metalRing(c, cx, cy, r, false)
+    val aw = r * 0.27f; val al = r * 0.72f
+    path.reset(); path.addRoundRect(cx - aw, cy - al, cx + aw, cy + al, aw * 0.8f, aw * 0.8f, Path.Direction.CW)
+    bar.reset(); bar.addRoundRect(cx - al, cy - aw, cx + al, cy + aw, aw * 0.8f, aw * 0.8f, Path.Direction.CW)
+    path.op(bar, Path.Op.UNION)
+    p.style = Paint.Style.FILL
+    shade(LinearGradient(0f, cy - al, 0f, cy + al,
+      intArrayOf(withAlpha(pal.metalLightInt, 215), withAlpha(pal.containerInt, 200), withAlpha(pal.metalDarkInt, 225)),
+      floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP))
+    c.drawPath(path, p)
+    p.shader = null; p.style = Paint.Style.STROKE; p.strokeWidth = maxOf(1.5f, r * 0.025f)
+    p.color = withAlpha(pal.primaryInt, 220); c.drawPath(path, p)
+    // Held arm glows.
+    p.style = Paint.Style.FILL; p.color = withAlpha(pal.primaryInt, 150)
+    for ((bit, dx, dy) in DIRS) if (bits and bit != 0) c.drawCircle(cx + dx * al * 0.72f, cy + dy * al * 0.72f, aw * 0.55f, p)
+    jewelButton(c, cx, cy, aw * 0.95f, pal.primaryInt, bits != 0)
+  }
+
+  private fun themedTrigger(c: Canvas, s: ControlSpec, pressed: Boolean) {
+    val r = s.radius; val right = s.id == ControlId.RIGHT_TRIGGER
+    val hw = r * 1.05f; val hh = r * 0.82f
+    rect.set(s.cx - hw, s.cy - hh, s.cx + hw, s.cy + hh)
+    val big = r * 0.95f; val small = r * 0.32f
+    val radii = if (right) floatArrayOf(small, small, big, big, small, small, small, small)
+      else floatArrayOf(big, big, small, small, small, small, small, small)
+    path.reset(); path.addRoundRect(rect, radii, Path.Direction.CW)
+    // Metallic plate.
+    p.style = Paint.Style.FILL
+    shade(LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
+      intArrayOf(withAlpha(pal.metalLightInt, 225), withAlpha(pal.containerInt, 205), withAlpha(pal.metalDarkInt, 235)),
+      floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP))
+    c.drawPath(path, p)
+    // Jewel inset.
+    rect.set(s.cx - hw * 0.78f, s.cy - hh * 0.72f, s.cx + hw * 0.78f, s.cy + hh * 0.72f)
+    shade(RadialGradient(s.cx - r * 0.3f, s.cy - r * 0.35f, r * 1.5f,
+      intArrayOf(withAlpha(mix(pal.primaryInt, 0xFFFFFFFF.toInt(), 0.55f), 190), withAlpha(pal.primaryInt, 150), withAlpha(pal.backgroundInt, 205)),
+      floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP))
+    c.drawRoundRect(rect, hh * 0.6f, hh * 0.6f, p)
+    p.shader = null; p.style = Paint.Style.STROKE; p.strokeWidth = maxOf(2f, r * 0.035f)
+    p.color = withAlpha(pal.primaryInt, 235)
+    rect.set(s.cx - hw, s.cy - hh, s.cx + hw, s.cy + hh)
+    path.reset(); path.addRoundRect(rect, radii, Path.Direction.CW); c.drawPath(path, p)
+    embossed(c, s.id.label, s.cx, s.cy, r * 0.78f)
+  }
+
+  private fun themedPill(c: Canvas, s: ControlSpec, pressed: Boolean) {
+    val r = s.radius; val hw = r * 1.5f; val hh = r * 0.68f
+    rect.set(s.cx - hw, s.cy - hh, s.cx + hw, s.cy + hh)
+    p.style = Paint.Style.FILL
+    shade(LinearGradient(0f, rect.top, 0f, rect.bottom,
+      intArrayOf(withAlpha(pal.metalLightInt, 230), withAlpha(pal.containerInt, 210), withAlpha(pal.metalDarkInt, 240)),
+      floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP))
+    c.drawRoundRect(rect, hh, hh, p)
+    rect.set(s.cx - hw * 0.88f, s.cy - hh * 0.78f, s.cx + hw * 0.88f, s.cy + hh * 0.78f)
+    shade(RadialGradient(s.cx, s.cy - hh * 0.4f, hw,
+      intArrayOf(withAlpha(pal.primaryInt, 165), withAlpha(pal.backgroundInt, 215)),
+      floatArrayOf(0f, 1f), Shader.TileMode.CLAMP))
+    c.drawRoundRect(rect, hh * 0.78f, hh * 0.78f, p)
+    p.shader = null; p.style = Paint.Style.STROKE; p.strokeWidth = maxOf(1.5f, r * 0.03f)
+    p.color = withAlpha(pal.primaryInt, 235)
+    rect.set(s.cx - hw, s.cy - hh, s.cx + hw, s.cy + hh)
+    c.drawRoundRect(rect, hh, hh, p)
+    embossed(c, s.id.label, s.cx, s.cy, r * 0.52f)
+  }
+
 
   /*
    * A gradient fill. The paint's colour alpha multiplies a shader, so the

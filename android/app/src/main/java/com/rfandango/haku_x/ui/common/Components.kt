@@ -48,11 +48,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -99,8 +104,11 @@ fun SubScreen(
           Column {
             // RespawnX metallic wordmark (cropped from the home banner art),
             // above the screen title.
+            val themeMode by com.rfandango.haku_x.ui.theme.AppTheme.mode.collectAsState()
+            val themePal = com.rfandango.haku_x.ui.theme.respawnPalette(themeMode)
             Image(
               painterResource(R.drawable.respawnx_wordmark),
+              colorFilter = themePal?.let { ColorFilter.tint(Color(it.primary), BlendMode.Hue) },
               contentDescription = "RespawnX",
               contentScale = ContentScale.Fit,
               modifier = Modifier.height(24.dp).width(125.dp),
