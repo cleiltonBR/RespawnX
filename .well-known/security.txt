@@ -1,0 +1,3 @@
+Contact: https://github.com/cleiltonBR/RespawnX/security/advisories/new
+Preferred-Languages: pt, en
+Canonical: https://cleiltonbr.github.io/RespawnX/.well-known/security.txt
