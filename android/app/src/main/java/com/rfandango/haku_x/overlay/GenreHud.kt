@@ -53,26 +53,26 @@ object GenreHud {
   fun functions(genre: HudGenre): List<HudFunction> = when (genre) {
     HudGenre.TEMA -> emptyList()
     HudGenre.TIRO -> listOf(
-      HudFunction("atirar", "Atirar", HudIcon.ATIRAR, OnScreenController.Button.RIGHT_TRIGGER, 0.905f, 0.56f, 0.108f),
-      HudFunction("mira", "Mira", HudIcon.MIRA, OnScreenController.Button.LEFT_TRIGGER, 0.795f, 0.38f, 0.078f),
-      HudFunction("recarregar", "Recarregar", HudIcon.RECARREGAR, OnScreenController.Button.X, 0.775f, 0.66f, 0.066f),
-      HudFunction("granada", "Granada", HudIcon.GRANADA, OnScreenController.Button.WHITE, 0.905f, 0.325f, 0.062f),
-      HudFunction("pular", "Pular", HudIcon.PULAR, OnScreenController.Button.A, 0.675f, 0.80f, 0.062f),
-      HudFunction("agachar", "Agachar", HudIcon.AGACHAR, OnScreenController.Button.B, 0.905f, 0.835f, 0.062f),
+      HudFunction("atirar", "Atirar", HudIcon.ATIRAR, OnScreenController.Button.RIGHT_TRIGGER, 0.858f, 0.680f, 0.155f),
+      HudFunction("mira", "Mira", HudIcon.MIRA, OnScreenController.Button.LEFT_TRIGGER, 0.700f, 0.520f, 0.080f),
+      HudFunction("recarregar", "Recarregar", HudIcon.RECARREGAR, OnScreenController.Button.X, 0.790f, 0.390f, 0.076f),
+      HudFunction("granada", "Granada", HudIcon.GRANADA, OnScreenController.Button.WHITE, 0.905f, 0.390f, 0.077f),
+      HudFunction("pular", "Pular", HudIcon.PULAR, OnScreenController.Button.A, 0.620f, 0.665f, 0.076f),
+      HudFunction("agachar", "Agachar", HudIcon.AGACHAR, OnScreenController.Button.B, 0.712f, 0.825f, 0.082f),
     )
     HudGenre.LUTA -> listOf(
-      HudFunction("soco", "Soco", HudIcon.SOCO, OnScreenController.Button.X, 0.815f, 0.54f, 0.088f),
-      HudFunction("chute", "Chute", HudIcon.CHUTE, OnScreenController.Button.A, 0.92f, 0.68f, 0.088f),
-      HudFunction("defesa", "Defesa", HudIcon.DEFESA, OnScreenController.Button.LEFT_TRIGGER, 0.775f, 0.36f, 0.072f),
-      HudFunction("especial", "Especial", HudIcon.ESPECIAL, OnScreenController.Button.Y, 0.905f, 0.345f, 0.078f),
-      HudFunction("pular", "Pular", HudIcon.PULAR, OnScreenController.Button.B, 0.705f, 0.76f, 0.068f),
+      HudFunction("soco", "Soco", HudIcon.SOCO, OnScreenController.Button.X, 0.810f, 0.53f, 0.100f),
+      HudFunction("chute", "Chute", HudIcon.CHUTE, OnScreenController.Button.A, 0.915f, 0.68f, 0.100f),
+      HudFunction("defesa", "Defesa", HudIcon.DEFESA, OnScreenController.Button.LEFT_TRIGGER, 0.770f, 0.36f, 0.082f),
+      HudFunction("especial", "Especial", HudIcon.ESPECIAL, OnScreenController.Button.Y, 0.905f, 0.35f, 0.088f),
+      HudFunction("pular", "Pular", HudIcon.PULAR, OnScreenController.Button.B, 0.700f, 0.77f, 0.078f),
     )
     HudGenre.CORRIDA -> listOf(
-      HudFunction("acelerar", "Acelerar", HudIcon.ACELERAR, OnScreenController.Button.RIGHT_TRIGGER, 0.90f, 0.62f, 0.105f),
-      HudFunction("frear", "Frear", HudIcon.FREAR, OnScreenController.Button.LEFT_TRIGGER, 0.775f, 0.68f, 0.082f),
-      HudFunction("nitro", "Nitro", HudIcon.NITRO, OnScreenController.Button.A, 0.905f, 0.36f, 0.078f),
-      HudFunction("camera", "Câmera", HudIcon.CAMERA, OnScreenController.Button.Y, 0.765f, 0.42f, 0.066f),
-      HudFunction("freio_mao", "Freio de mão", HudIcon.FREIO_MAO, OnScreenController.Button.B, 0.675f, 0.84f, 0.064f),
+      HudFunction("acelerar", "Acelerar", HudIcon.ACELERAR, OnScreenController.Button.RIGHT_TRIGGER, 0.895f, 0.62f, 0.120f),
+      HudFunction("frear", "Frear", HudIcon.FREAR, OnScreenController.Button.LEFT_TRIGGER, 0.765f, 0.68f, 0.094f),
+      HudFunction("nitro", "Nitro", HudIcon.NITRO, OnScreenController.Button.A, 0.905f, 0.36f, 0.088f),
+      HudFunction("camera", "Câmera", HudIcon.CAMERA, OnScreenController.Button.Y, 0.760f, 0.42f, 0.076f),
+      HudFunction("freio_mao", "Freio de mão", HudIcon.FREIO_MAO, OnScreenController.Button.B, 0.670f, 0.84f, 0.074f),
     )
   }
 
@@ -252,7 +252,60 @@ object GenreHudPainter {
     }
   }
 
-  /** Pílula da barra rápida (START / Pausa / Salvar rápido / Carregar rápido). */
+
+  private val sealFill = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val sealText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    textAlign = Paint.Align.CENTER
+    typeface = Typeface.create("sans-serif", Typeface.BOLD)
+  }
+
+  /** Nome da função embaixo do botão, como na arte aprovada. */
+  fun drawLabelBelow(canvas: Canvas, cx: Float, cy: Float, r: Float, label: String, opacity: Float) {
+    if (label.isEmpty()) return
+    labelPaint.color = withAlpha(Color.WHITE, min(1f, opacity + 0.35f))
+    labelPaint.textSize = (r * 0.30f).coerceIn(11f, 38f)
+    labelPaint.textAlign = Paint.Align.CENTER
+    canvas.drawText(label, cx, cy + r * 1.34f, labelPaint)
+  }
+
+  /**
+   * Selinho pequeno no canto superior do botão com o botão do Xbox que a
+   * função aciona agora (RT, LT, A, B, X, Y, WHITE...). Acompanha o
+   * remapeamento: quem chama passa cfg.buttonFor(f), nunca o padrão fixo.
+   */
+  fun drawSeal(canvas: Canvas, cx: Float, cy: Float, r: Float, button: OnScreenController.Button, opacity: Float) {
+    val text = GenreHud.buttonLabel(button)
+    val bg = when (button) {
+      OnScreenController.Button.A -> 0xFF18B13C.toInt()
+      OnScreenController.Button.B -> 0xFFD81F26.toInt()
+      OnScreenController.Button.X -> 0xFF1663D9.toInt()
+      OnScreenController.Button.Y -> 0xFFE8A812.toInt()
+      OnScreenController.Button.WHITE -> 0xFFF2F2F2.toInt()
+      OnScreenController.Button.BLACK -> 0xFF171717.toInt()
+      else -> 0xFF243028.toInt()
+    }
+    val fg = if (button == OnScreenController.Button.WHITE || button == OnScreenController.Button.Y) Color.BLACK else Color.WHITE
+    val sr = (r * 0.30f).coerceIn(13f, 34f)
+    sealText.textSize = sr * if (text.length > 2) 0.62f else 0.92f
+    val tw = sealText.measureText(text)
+    val w = maxOf(sr * 2f, tw + sr * 0.9f)
+    val h = sr * 1.55f
+    val sx = cx + r * 0.58f
+    val sy = cy - r * 0.58f
+    val a = min(1f, opacity + 0.35f)
+    rect.set(sx - w / 2f, sy - h / 2f, sx + w / 2f, sy + h / 2f)
+    sealFill.color = withAlpha(bg, a)
+    canvas.drawRoundRect(rect, h / 2f, h / 2f, sealFill)
+    stroke.shader = null
+    stroke.color = withAlpha(Color.WHITE, a)
+    stroke.strokeWidth = (sr * 0.10f).coerceAtLeast(1.5f)
+    canvas.drawRoundRect(rect, h / 2f, h / 2f, stroke)
+    sealText.color = withAlpha(fg, a)
+    val fm = sealText.fontMetrics
+    canvas.drawText(text, sx, sy - (fm.ascent + fm.descent) / 2f, sealText)
+  }
+
+  /** Pílula da barra rápida (START / Pausa / Salvar / Carregar). */
   fun drawPill(
     canvas: Canvas, cx: Float, cy: Float, w: Float, h: Float,
     pressed: Boolean, opacity: Float, color: Int, icon: HudIcon, label: String,

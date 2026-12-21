@@ -982,29 +982,30 @@ class OnScreenController @JvmOverloads constructor(
 
   // ---------------------------------------------------------- HUD de gênero
 
-  private data class QuickItem(val id: String, val label: String, val icon: HudIcon, val cx: Float, val w: Float)
+  private data class QuickItem(val id: String, val label: String, val icon: HudIcon, val cx: Float, val r: Float)
 
   private fun quickItems(): List<QuickItem> {
     if (!hudConfig.quickBar || width == 0) return emptyList()
     val h = height.toFloat()
+    // Barra superior da arte aprovada: botões redondos com nome embaixo,
+    // só "Salvar" e "Carregar" (sem "rápido", sem vazar da caixa).
     val items = listOf(
       Triple("start", "START", HudIcon.START),
       Triple("pausa", "Pausa", HudIcon.PAUSA),
-      Triple("salvar", "Salvar rápido", HudIcon.SALVAR),
-      Triple("carregar", "Carregar rápido", HudIcon.CARREGAR),
+      Triple("salvar", "Salvar", HudIcon.SALVAR),
+      Triple("carregar", "Carregar", HudIcon.CARREGAR),
     )
-    val widths = listOf(0.16f, 0.15f, 0.24f, 0.27f).map { it * h * hudConfig.size.coerceIn(0.6f, 1.6f) }
-    val gap = h * 0.018f
-    var x = width / 2f - (widths.sum() + gap * (items.size - 1)) / 2f
-    return items.mapIndexed { i, (id, label, icon) ->
-      val cx = x + widths[i] / 2f
-      x += widths[i] + gap
-      QuickItem(id, label, icon, cx, widths[i])
+    val r = h * 0.052f * hudConfig.size.coerceIn(0.6f, 1.6f)
+    val gap = r * 1.15f
+    var x = width * 0.575f
+    return items.map { (id, label, icon) ->
+      val cx = x + r
+      x += r * 2f + gap
+      QuickItem(id, label, icon, cx, r)
     }
   }
 
   private fun quickBarY() = height * 0.075f
-  private fun quickBarH() = height * 0.085f * hudConfig.size.coerceIn(0.6f, 1.6f)
 
   private var genreAtlasRes = 0
   private var genreAtlas: Bitmap? = null
@@ -1029,8 +1030,8 @@ class OnScreenController @JvmOverloads constructor(
     genreSrc.set(col * 256, row * 256, col * 256 + 256, row * 256 + 256)
     val rr = r * if (pressed) 0.93f else 1f
     genreDst.set(cx - rr, cy - rr, cx + rr, cy + rr)
-    genrePaint.alpha = ((hudConfig.opacity.coerceIn(0.1f, 1f) + if (pressed) 0.3f else 0.15f)
-      .coerceAtMost(1f) * 255).toInt()
+    genrePaint.alpha = ((0.30f + 0.70f * hudConfig.opacity.coerceIn(0.1f, 1f) +
+      if (pressed) 0.15f else 0f).coerceAtMost(1f) * 255).toInt()
     canvas.drawBitmap(atlas, genreSrc, genreDst, genrePaint)
     genrePaint.alpha = 255
     return true
@@ -1040,25 +1041,33 @@ class OnScreenController @JvmOverloads constructor(
     val cfg = hudConfig
     val color = GenreHud.resolveColor(context, cfg.colorId)
     val size = cfg.size.coerceIn(0.6f, 1.6f)
+    val opacity = cfg.opacity.coerceIn(0.1f, 1f)
     for (f in GenreHud.functions(cfg.genre)) {
       val cx = f.xFrac * width
       val cy = f.yFrac * height
       val r = f.rFrac * height * size
-      // Arte real do sprite (igual às imagens); vetor só se o atlas faltar.
-      if (!drawGenreSprite(canvas, GenreHud.cellFor(cfg.genre, f.id), cx, cy, r * 1.18f, f.id in heldGenre)) {
+      // Arte fiel aprovada (disco preenche a célula); vetor só se o atlas faltar.
+      if (!drawGenreSprite(canvas, GenreHud.cellFor(cfg.genre, f.id), cx, cy, r, f.id in heldGenre)) {
         GenreHudPainter.drawButton(
           canvas, cx, cy, r,
-          pressed = f.id in heldGenre, opacity = cfg.opacity.coerceIn(0.1f, 1f),
-          color = color, icon = f.icon, label = f.label,
+          pressed = f.id in heldGenre, opacity = opacity,
+          color = color, icon = f.icon, label = "",
         )
       }
+      GenreHudPainter.drawLabelBelow(canvas, cx, cy, r, f.label, opacity)
+      // Selinho do botão do Xbox atual da função (acompanha remapeamento).
+      GenreHudPainter.drawSeal(canvas, cx, cy, r, cfg.buttonFor(f), opacity)
     }
     for (q in quickItems()) {
-      GenreHudPainter.drawPill(
-        canvas, q.cx, quickBarY(), q.w, quickBarH(),
-        pressed = quickAction == q.id, opacity = cfg.opacity.coerceIn(0.1f, 1f),
-        color = color, icon = q.icon, label = q.label,
-      )
+      val cy = quickBarY()
+      if (!drawGenreSprite(canvas, GenreHud.quickCell(q.id), q.cx, cy, q.r, quickAction == q.id)) {
+        GenreHudPainter.drawButton(
+          canvas, q.cx, cy, q.r,
+          pressed = quickAction == q.id, opacity = opacity,
+          color = color, icon = q.icon, label = "",
+        )
+      }
+      GenreHudPainter.drawLabelBelow(canvas, q.cx, cy, q.r, q.label, opacity)
     }
   }
 
@@ -1072,8 +1081,7 @@ class OnScreenController @JvmOverloads constructor(
 
   private fun quickHit(x: Float, y: Float): QuickItem? {
     if (!hudConfig.active) return null
-    if (abs(y - quickBarY()) > quickBarH() * 0.75f) return null
-    return quickItems().firstOrNull { abs(x - it.cx) <= it.w / 2f }
+    return quickItems().firstOrNull { hypot(x - it.cx, y - quickBarY()) <= it.r * 1.35f }
   }
 
   private fun pressGenre(f: HudFunction, pointer: Int) {
