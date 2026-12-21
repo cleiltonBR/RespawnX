@@ -257,7 +257,7 @@ class OnScreenController @JvmOverloads constructor(
   private val swipeUp = SwipeUpGestureRecognizer(
     minDistancePx = { max(height * 0.14f, touchSlop * 8f) },
     touchSlopPx = { touchSlop },
-    canStartAt = { x, y -> y >= height * 0.35f && hit(x, y) == null && genreHit(x, y) == null && !(hudConfig.active && hudConfig.cameraSwipe) },
+    canStartAt = { x, y -> y >= height * 0.35f && hit(x, y) == null && genreHit(x, y) == null && !genreDpadHit(x, y) && !(hudConfig.active && hudConfig.cameraSwipe) },
     onTriggered = {
       releaseAll()
       onMenuButtonTapped?.invoke()
@@ -627,6 +627,11 @@ class OnScreenController @JvmOverloads constructor(
         if (quickPointer == -1) { quickPointer = pointer; quickAction = q.id }
         return
       }
+      if (genreDpadHit(x, y) && dpadPointer == -1) {
+        dpadPointer = pointer
+        moveDpad(x, y)
+        return
+      }
       genreHit(x, y)?.let { f ->
         if (f.id !in heldGenre) pressGenre(f, pointer)
         return
@@ -930,11 +935,15 @@ class OnScreenController @JvmOverloads constructor(
 
   /* Eight ways: 45-degree sectors around the axes; the middle is neutral. */
   private fun moveDpad(x: Float, y: Float) {
-    val s = layout?.get(ControlId.DPAD) ?: return
-    val dx = x - s.cx
-    val dy = y - s.cy
+    val geo = if (hudConfig.active && hudConfig.dpad && !minimal) genreDpadGeo() else null
+    val s = layout?.get(ControlId.DPAD)
+    val cx = geo?.first ?: s?.cx ?: return
+    val cy = geo?.second ?: s?.cy ?: return
+    val radius = geo?.third ?: s?.radius ?: return
+    val dx = x - cx
+    val dy = y - cy
     var bits = 0
-    if (hypot(dx, dy) > s.radius * 0.22f) {
+    if (hypot(dx, dy) > radius * 0.22f) {
       val deg = Math.toDegrees(atan2(dy, dx).toDouble()).toFloat() // 0 right, 90 down
       val sector = (((deg + 360f + 22.5f) % 360f) / 45f).toInt()
       bits = when (sector) {
@@ -1069,6 +1078,38 @@ class OnScreenController @JvmOverloads constructor(
       }
       GenreHudPainter.drawLabelBelow(canvas, q.cx, cy, q.r, q.label, opacity)
     }
+    // D-Pad direcional em todos os gêneros, mesma cor/design dos botões.
+    genreDpadGeo()?.let { (cx, cy, r) ->
+      GenreHudPainter.drawDpad(canvas, cx, cy, r, dpadBits, opacity, color)
+    }
+  }
+
+  /** Centro e raio do D-Pad do HUD de gênero, ou null se desligado. */
+  private fun genreDpadGeo(): Triple<Float, Float, Float>? {
+    if (!hudConfig.active || !hudConfig.dpad || minimal || width == 0) return null
+    val r = height * 0.105f * hudConfig.size.coerceIn(0.6f, 1.6f) *
+      hudConfig.dpadSize.coerceIn(0.7f, 1.5f)
+    return when (hudConfig.dpadPosition) {
+      "baixo" -> Triple(r * 1.25f, height - r * 1.45f, r)
+      "cima" -> Triple(r * 1.25f, height * 0.42f, r)
+      else -> {
+        val stick = layout?.get(ControlId.LEFT_STICK)
+        if (stick != null) {
+          Triple(
+            (stick.cx + stick.radius + r * 0.92f).coerceAtMost(width * 0.42f),
+            (stick.cy + stick.radius * 0.85f).coerceAtMost(height - r * 1.45f),
+            r,
+          )
+        } else {
+          Triple(r * 1.25f, height - r * 1.45f, r)
+        }
+      }
+    }
+  }
+
+  private fun genreDpadHit(x: Float, y: Float): Boolean {
+    val (cx, cy, r) = genreDpadGeo() ?: return false
+    return hypot(x - cx, y - cy) <= r * 1.25f
   }
 
   private fun genreHit(x: Float, y: Float): HudFunction? {

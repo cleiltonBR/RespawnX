@@ -69,6 +69,9 @@ enum class GameSetting(val key: String) {
   HUD_CAMERA_SWIPE("hud_camera_swipe"),
   HUD_QUICK_BAR("hud_quick_bar"),
   HUD_MAP("hud_map"),
+  HUD_DPAD("hud_dpad"),
+  HUD_DPAD_POSITION("hud_dpad_position"),
+  HUD_DPAD_SIZE("hud_dpad_size"),
 }
 
 /**
@@ -208,6 +211,9 @@ class RunSettings(private val app: AppPrefs, private val game: GameOverrides?) {
   val hudCameraSwipe get() = bool(GameSetting.HUD_CAMERA_SWIPE, app.hudCameraSwipe)
   val hudQuickBar get() = bool(GameSetting.HUD_QUICK_BAR, app.hudQuickBar)
   val hudMap get() = text(GameSetting.HUD_MAP, app.hudMap)
+  val hudDpad get() = bool(GameSetting.HUD_DPAD, app.hudDpad)
+  val hudDpadPosition get() = text(GameSetting.HUD_DPAD_POSITION, app.hudDpadPosition)
+  val hudDpadSize get() = game?.get(GameSetting.HUD_DPAD_SIZE)?.toFloatOrNull()?.coerceIn(0.7f, 1.5f) ?: app.hudDpadSize
 
   fun videoFlags(): Int = AppPrefs.videoFlags(screenFormat, video480p, video720p, video1080i, pal60)
   fun xboxLanguage(): Int = AppPrefs.xboxLanguage(language)
@@ -325,6 +331,15 @@ class GameProfileSettings(private val app: AppPrefs, private val game: GameOverr
   var hudMap: String
     get() = run.hudMap
     set(v) = write(GameSetting.HUD_MAP, v) { app.hudMap = v }
+  var hudDpad: Boolean
+    get() = run.hudDpad
+    set(v) = write(GameSetting.HUD_DPAD, v) { app.hudDpad = v }
+  var hudDpadPosition: String
+    get() = run.hudDpadPosition
+    set(v) = write(GameSetting.HUD_DPAD_POSITION, v) { app.hudDpadPosition = v }
+  var hudDpadSize: Float
+    get() = run.hudDpadSize
+    set(v) = write(GameSetting.HUD_DPAD_SIZE, v.coerceIn(0.7f, 1.5f)) { app.hudDpadSize = v }
 }
 
 /**

@@ -1603,6 +1603,9 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       rightStick = run.hudRightStick
       cameraSwipe = run.hudCameraSwipe
       quickBar = run.hudQuickBar
+      dpad = run.hudDpad
+      dpadPosition = run.hudDpadPosition
+      dpadSize = run.hudDpadSize
       map = GenreHud.parseMap(run.hudMap)
     }
   }
@@ -2794,6 +2797,27 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       addQuickRow(container, quickSwitch("Barra rápida (Start/pausa/salvar/carregar)", prefs.hudQuickBar) {
         prefs.hudQuickBar = it; applyHudConfig()
       }.view)
+      addQuickRow(container, quickSwitch("D-Pad direcional", prefs.hudDpad) {
+        prefs.hudDpad = it; applyHudConfig()
+      }.view)
+      val dpadPositions = listOf("lado" to "Ao lado do analógico", "baixo" to "Canto inferior esquerdo", "cima" to "Esquerda, no meio")
+      lateinit var dpadPosRow: CycleRow
+      dpadPosRow = quickCycle("Posição do D-Pad", dpadPositions.firstOrNull { it.first == prefs.hudDpadPosition }?.second ?: dpadPositions[0].second) {
+        val i = dpadPositions.indexOfFirst { it.first == prefs.hudDpadPosition }.coerceAtLeast(0)
+        val next = dpadPositions[(i + 1) % dpadPositions.size]
+        prefs.hudDpadPosition = next.first
+        applyHudConfig()
+        dpadPosRow.valueView.text = next.second
+      }
+      addQuickRow(container, dpadPosRow.view)
+      addQuickRow(container, makeSliderRow(
+        title = "Tamanho do D-Pad",
+        initial = ((prefs.hudDpadSize - 0.7f) / 0.05f).toInt().coerceIn(0, 16),
+        max = 16,
+        valueLabel = { "${70 + it * 5}%" },
+        startLabel = "70%", endLabel = "150%",
+        onValueChange = { prefs.hudDpadSize = 0.7f + it * 0.05f; applyHudConfig() },
+      ).view)
       val genre = HudGenre.from(prefs.hudGenre)
       if (genre != HudGenre.TEMA) {
         addQuickRow(container, TextView(this@NativeCoreActivity).apply {

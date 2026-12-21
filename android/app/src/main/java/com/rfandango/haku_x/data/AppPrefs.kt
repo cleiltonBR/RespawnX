@@ -166,6 +166,15 @@ class AppPrefs(context: Context) {
   var hudQuickBar: Boolean
     get() = sp.getBoolean("hud_quick_bar", true)
     set(v) { sp.edit().putBoolean("hud_quick_bar", v).apply() }
+  var hudDpad: Boolean
+    get() = sp.getBoolean("hud_dpad", true)
+    set(v) { sp.edit().putBoolean("hud_dpad", v).apply() }
+  var hudDpadPosition: String
+    get() = sp.getString("hud_dpad_position", "lado") ?: "lado"
+    set(v) { sp.edit().putString("hud_dpad_position", v).apply() }
+  var hudDpadSize: Float
+    get() = sp.getFloat("hud_dpad_size", 1f).coerceIn(0.7f, 1.5f)
+    set(v) { sp.edit().putFloat("hud_dpad_size", v.coerceIn(0.7f, 1.5f)).apply() }
   var hudMap: String
     get() = sp.getString("hud_map", "") ?: ""
     set(v) { sp.edit().putString("hud_map", v).apply() }

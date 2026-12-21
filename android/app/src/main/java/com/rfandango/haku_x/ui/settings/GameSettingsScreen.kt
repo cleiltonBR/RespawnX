@@ -118,6 +118,9 @@ private val SECTIONS: List<Pair<Int, List<Overridable>>> = listOf(
     Overridable(GameSetting.HUD_RIGHT_STICK, 0, ON_OFF, { it.hudRightStick.toString() }, { onOff(it) }, "Analógico direito na tela"),
     Overridable(GameSetting.HUD_CAMERA_SWIPE, 0, ON_OFF, { it.hudCameraSwipe.toString() }, { onOff(it) }, "Câmera deslizando o dedo"),
     Overridable(GameSetting.HUD_QUICK_BAR, 0, ON_OFF, { it.hudQuickBar.toString() }, { onOff(it) }, "Barra rápida (Start/pausa/salvar/carregar)"),
+    Overridable(GameSetting.HUD_DPAD, 0, ON_OFF, { it.hudDpad.toString() }, { onOff(it) }, "D-Pad direcional"),
+    Overridable(GameSetting.HUD_DPAD_POSITION, 0, listOf("lado", "baixo", "cima"), { it.hudDpadPosition }, { when (it) { "baixo" -> "Canto inferior esquerdo"; "cima" -> "Esquerda, no meio"; else -> "Ao lado do analógico" } }, "Posição do D-Pad"),
+    Overridable(GameSetting.HUD_DPAD_SIZE, 0, listOf("0.7", "0.85", "1.0", "1.15", "1.3", "1.5"), { it.hudDpadSize.toString() }, { "${(it.toFloat() * 100).toInt()}%" }, "Tamanho do D-Pad"),
   ),
   R.string.settings_section_console to listOfNotNull(
     Overridable(GameSetting.LANGUAGE, R.string.settings_language, LANGUAGES, { it.language }, { languageLabel(it) }),

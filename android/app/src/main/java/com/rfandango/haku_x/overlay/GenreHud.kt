@@ -166,6 +166,9 @@ class HudConfig {
   var rightStick: Boolean = false
   var cameraSwipe: Boolean = true
   var quickBar: Boolean = true
+  var dpad: Boolean = true
+  var dpadPosition: String = "lado"
+  var dpadSize: Float = 1f
   var map: Map<String, OnScreenController.Button> = emptyMap()
 
   fun buttonFor(f: HudFunction): OnScreenController.Button = map[f.id] ?: f.defaultButton
@@ -303,6 +306,83 @@ object GenreHudPainter {
     sealText.color = withAlpha(fg, a)
     val fm = sealText.fontMetrics
     canvas.drawText(text, sx, sy - (fm.ascent + fm.descent) / 2f, sealText)
+  }
+
+  /**
+   * D-Pad do HUD de gênero, no mesmo design/cor dos outros botões: disco
+   * escuro translúcido na cor escolhida, aro metálico prateado, cruz com
+   * contorno prateado, setas brancas e nome embaixo (prévia aprovada).
+   * bits: 1 cima, 2 baixo, 4 esquerda, 8 direita.
+   */
+  fun drawDpad(canvas: Canvas, cx: Float, cy: Float, r: Float, bits: Int, opacity: Float, color: Int) {
+    val dark = mix(color, Color.BLACK, 0.78f)
+    val mid = mix(color, Color.BLACK, 0.55f)
+    val silver = 0xFFD8D8D8.toInt()
+    val a = (0.42f + if (bits != 0) 0.18f else 0f) * opacity
+    fill.shader = RadialGradient(
+      cx - r * 0.35f, cy - r * 0.4f, r * 1.5f,
+      intArrayOf(withAlpha(mid, a), withAlpha(dark, a), withAlpha(mix(color, Color.BLACK, 0.88f), a)),
+      floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP,
+    )
+    canvas.drawCircle(cx, cy, r, fill)
+    fill.shader = null
+    // Aro metálico prateado, igual ao dos botões da arte.
+    stroke.shader = SweepGradient(
+      cx, cy,
+      intArrayOf(silver, 0xFF7A7A7A.toInt(), silver, 0xFF9A9A9A.toInt(), silver),
+      floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f),
+    )
+    stroke.strokeWidth = r * 0.07f
+    stroke.alpha = (min(1f, opacity + 0.3f) * 255).toInt()
+    canvas.drawCircle(cx, cy, r - stroke.strokeWidth / 2f, stroke)
+    stroke.shader = null
+    stroke.alpha = 255
+    // Brilho especular.
+    fill.shader = LinearGradient(
+      cx, cy - r, cx, cy + r * 0.2f,
+      intArrayOf(withAlpha(Color.WHITE, 0.30f * opacity), withAlpha(Color.WHITE, 0f)),
+      null, Shader.TileMode.CLAMP,
+    )
+    rect.set(cx - r * 0.82f, cy - r * 0.88f, cx + r * 0.82f, cy + r * 0.1f)
+    canvas.drawOval(rect, fill)
+    fill.shader = null
+    // Cruz.
+    val arm = r * 0.30f
+    val ext = r * 0.78f
+    path.reset()
+    path.moveTo(cx - arm, cy - ext); path.lineTo(cx + arm, cy - ext)
+    path.lineTo(cx + arm, cy - arm); path.lineTo(cx + ext, cy - arm)
+    path.lineTo(cx + ext, cy + arm); path.lineTo(cx + arm, cy + arm)
+    path.lineTo(cx + arm, cy + ext); path.lineTo(cx - arm, cy + ext)
+    path.lineTo(cx - arm, cy + arm); path.lineTo(cx - ext, cy + arm)
+    path.lineTo(cx - ext, cy - arm); path.lineTo(cx - arm, cy - arm)
+    path.close()
+    fill.color = withAlpha(dark, min(1f, opacity + 0.25f))
+    canvas.drawPath(path, fill)
+    stroke.color = withAlpha(silver, min(1f, opacity + 0.35f))
+    stroke.strokeWidth = (r * 0.035f).coerceAtLeast(1.5f)
+    canvas.drawPath(path, stroke)
+    // Direção apertada acende na cor do HUD.
+    fill.color = withAlpha(color, min(1f, opacity + 0.3f))
+    if (bits and 1 != 0) { rect.set(cx - arm, cy - ext, cx + arm, cy - arm); canvas.drawRect(rect, fill) }
+    if (bits and 2 != 0) { rect.set(cx - arm, cy + arm, cx + arm, cy + ext); canvas.drawRect(rect, fill) }
+    if (bits and 4 != 0) { rect.set(cx - ext, cy - arm, cx - arm, cy + arm); canvas.drawRect(rect, fill) }
+    if (bits and 8 != 0) { rect.set(cx + arm, cy - arm, cx + ext, cy + arm); canvas.drawRect(rect, fill) }
+    // Centro e setas brancas.
+    stroke.color = withAlpha(silver, min(1f, opacity + 0.35f))
+    canvas.drawCircle(cx, cy, arm * 0.72f, stroke)
+    fill.color = withAlpha(Color.WHITE, min(1f, opacity + 0.4f))
+    fun arrow(dx: Float, dy: Float) {
+      val ax = cx + dx * r * 0.56f; val ay = cy + dy * r * 0.56f
+      val s = r * 0.13f
+      path.reset()
+      path.moveTo(ax + dx * s, ay + dy * s)
+      path.lineTo(ax - dy * s - dx * s * 0.7f, ay + dx * s - dy * s * 0.7f)
+      path.lineTo(ax + dy * s - dx * s * 0.7f, ay - dx * s - dy * s * 0.7f)
+      path.close(); canvas.drawPath(path, fill)
+    }
+    arrow(0f, -1f); arrow(0f, 1f); arrow(-1f, 0f); arrow(1f, 0f)
+    drawLabelBelow(canvas, cx, cy, r, "D-Pad", opacity)
   }
 
   /** Pílula da barra rápida (START / Pausa / Salvar / Carregar). */

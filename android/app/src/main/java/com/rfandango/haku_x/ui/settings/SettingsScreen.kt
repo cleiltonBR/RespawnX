@@ -156,6 +156,9 @@ fun SettingsScreen(
   var hudRightStick by remember { mutableStateOf(prefs.hudRightStick) }
   var hudCameraSwipe by remember { mutableStateOf(prefs.hudCameraSwipe) }
   var hudQuickBar by remember { mutableStateOf(prefs.hudQuickBar) }
+  var hudDpad by remember { mutableStateOf(prefs.hudDpad) }
+  var hudDpadPosition by remember { mutableStateOf(prefs.hudDpadPosition) }
+  var hudDpadSize by remember { mutableStateOf(prefs.hudDpadSize) }
   var dataFolderPath by remember { mutableStateOf(DataFolder.rootPath(context)) }
   var dataFolderBusy by remember { mutableStateOf(false) }
   var libraryCoverScale by remember { mutableStateOf(prefs.libraryCoverScale) }
@@ -446,6 +449,9 @@ fun SettingsScreen(
       SwitchItem(title = "Analógico direito na tela (HUD de gênero)", summary = "Desligado: só o deslize de câmera. Ligado: o analógico direito aparece também.", checked = hudRightStick, onChange = { hudRightStick = it; prefs.hudRightStick = it })
       SwitchItem(title = "Câmera deslizando o dedo", summary = "Deslizar o dedo na tela controla a mira, como FPS mobile.", checked = hudCameraSwipe, onChange = { hudCameraSwipe = it; prefs.hudCameraSwipe = it })
       SwitchItem(title = "Barra rápida no HUD", summary = "START, pausa, salvar rápido e carregar rápido no topo da tela.", checked = hudQuickBar, onChange = { hudQuickBar = it; prefs.hudQuickBar = it })
+      SwitchItem(title = "D-Pad direcional no HUD", summary = "Direcional para navegar nos menus e jogos em que o analógico não serve. Vale para tiro, luta e corrida, na cor do HUD.", checked = hudDpad, onChange = { hudDpad = it; prefs.hudDpad = it })
+      ListItem(headlineContent = { Text("Posição do D-Pad") }, supportingContent = { Text((when (hudDpadPosition) { "baixo" -> "Canto inferior esquerdo"; "cima" -> "Esquerda, no meio"; else -> "Ao lado do analógico" }) + " — toque para trocar.") }, modifier = Modifier.clickable { val p = listOf("lado", "baixo", "cima"); hudDpadPosition = p[(p.indexOf(hudDpadPosition).coerceAtLeast(0) + 1) % p.size]; prefs.hudDpadPosition = hudDpadPosition })
+      ListItem(headlineContent = { Text("Tamanho do D-Pad") }, supportingContent = { Column { Text("${(hudDpadSize * 100).toInt()}%"); Slider(value = hudDpadSize, onValueChange = { hudDpadSize = it }, onValueChangeFinished = { prefs.hudDpadSize = hudDpadSize }, valueRange = 0.7f..1.5f) } })
       }
       if (selectedSettingsCategory == "display") {
       Section(stringResource(R.string.settings_section_display))
