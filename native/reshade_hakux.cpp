@@ -297,6 +297,121 @@ void scan_depth_effects(const std::string &shaders_root)
 }
 
 
+/* Helpers for the missing-texture scan below. The scan must only
+ * honour a real texture declaration annotation
+ * (texture tex < source = "lut.png"; > { ... }): a bare substring
+ * search for "source" matched the word inside licence comments
+ * ("use in source and binary forms") and then grabbed the next
+ * quoted string in the file -- AdaptiveSharpen's ui_label
+ * "Sharpening strength" -- falsely disabling effects that need no
+ * external texture at all, no matter how often the shaders were
+ * re-downloaded (2026-12-21). */
+bool fx_is_ident(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_';
+}
+
+/* Strip // and block comments, preserving string literals, so a
+ * commented-out declaration or licence text cannot match. */
+std::string fx_strip_comments(const std::string &src)
+{
+    std::string out;
+    out.reserve(src.size());
+    bool in_string = false;
+    for (size_t i = 0; i < src.size(); i++) {
+        char c = src[i];
+        if (in_string) {
+            out += c;
+            if (c == '\\' && i + 1 < src.size()) out += src[++i];
+            else if (c == '"') in_string = false;
+            continue;
+        }
+        if (c == '"') { in_string = true; out += c; continue; }
+        if (c == '/' && i + 1 < src.size() && src[i + 1] == '/') {
+            while (i < src.size() && src[i] != '\n') i++;
+            if (i < src.size()) out += '\n';
+            continue;
+        }
+        if (c == '/' && i + 1 < src.size() && src[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < src.size() && !(src[i] == '*' && src[i + 1] == '/')) i++;
+            i++; /* land on '/', loop step moves past it */
+            out += ' ';
+            continue;
+        }
+        out += c;
+    }
+    return out;
+}
+
+bool fx_has_image_extension(const std::string &name)
+{
+    const size_t dot = name.rfind('.');
+    if (dot == std::string::npos || dot + 1 >= name.size()) return false;
+    std::string ext = name.substr(dot + 1);
+    for (char &c : ext) c = (char)tolower((unsigned char)c);
+    return ext == "png" || ext == "jpg" || ext == "jpeg" ||
+           ext == "bmp" || ext == "tga" || ext == "dds" ||
+           ext == "hdr" || ext == "exr";
+}
+
+/* External texture sources declared by this effect, in order. */
+std::vector<std::string> fx_texture_sources(const std::string &raw)
+{
+    const std::string src = fx_strip_comments(raw);
+    std::vector<std::string> sources;
+    size_t pos = 0;
+    while ((pos = src.find("texture", pos)) != std::string::npos) {
+        size_t after = pos + 7;
+        const bool prev_ok = pos == 0 || !fx_is_ident(src[pos - 1]);
+        /* Accept texture / texture2D / texture3D declarations. */
+        if (after + 1 < src.size() && src[after] >= '1' && src[after] <= '3' &&
+            src[after + 1] == 'D')
+            after += 2;
+        const bool next_ok = after >= src.size() || !fx_is_ident(src[after]);
+        pos = after;
+        if (!prev_ok || !next_ok) continue;
+        /* The annotation block must open before the declaration ends
+         * (';' or the '{' of the texture body). */
+        const size_t lt = src.find('<', after);
+        const size_t semi = src.find(';', after);
+        const size_t brace = src.find('{', after);
+        if (lt == std::string::npos) break;
+        if ((semi != std::string::npos && semi < lt) ||
+            (brace != std::string::npos && brace < lt))
+            continue;
+        const size_t gt = src.find('>', lt);
+        if (gt == std::string::npos) break;
+        pos = gt + 1;
+        /* Inside the annotation, find a whole-word source = "...". */
+        size_t sp = lt;
+        while ((sp = src.find("source", sp)) != std::string::npos && sp < gt) {
+            const size_t send = sp + 6;
+            const bool sprev_ok = sp == 0 || !fx_is_ident(src[sp - 1]);
+            const bool snext_ok = send >= src.size() || !fx_is_ident(src[send]);
+            sp = send;
+            if (!sprev_ok || !snext_ok) continue;
+            size_t p = send;
+            while (p < gt && isspace((unsigned char)src[p])) p++;
+            if (p >= gt || src[p] != '=') continue;
+            p++;
+            while (p < gt && isspace((unsigned char)src[p])) p++;
+            if (p >= gt || src[p] != '"') continue;
+            const size_t q2 = src.find('"', p + 1);
+            if (q2 == std::string::npos || q2 > gt) break;
+            std::string source = src.substr(p + 1, q2 - p - 1);
+            for (char &c : source) if (c == '\\') c = '/';
+            if (!source.empty() &&
+                source.find_first_of(" \t\r\n") == std::string::npos &&
+                fx_has_image_extension(source))
+                sources.push_back(source);
+            break;
+        }
+    }
+    return sources;
+}
+
 /* Scan effect files for external texture sources (annotation
  * source = "lut.png"). An effect whose texture is absent must never
  * run: LUT sampling a missing/black texture maps every colour to
@@ -327,15 +442,7 @@ void scan_missing_texture_effects(const fs::path &root)
             std::string src; char buf[8192]; size_t n;
             while ((n = fread(buf, 1, sizeof(buf), f)) > 0) src.append(buf, n);
             fclose(f);
-            size_t pos = 0;
-            while ((pos = src.find("source", pos)) != std::string::npos) {
-                size_t eq = src.find('=', pos);
-                size_t q1 = (eq == std::string::npos) ? eq : src.find('"', eq);
-                size_t q2 = (q1 == std::string::npos) ? q1 : src.find('"', q1 + 1);
-                if (q2 == std::string::npos) break;
-                std::string source = src.substr(q1 + 1, q2 - q1 - 1);
-                pos = q2 + 1;
-                if (source.empty()) continue;
+            for (const std::string &source : fx_texture_sources(src)) {
                 std::error_code ec;
                 if (fs::exists(root / "Textures" / source, ec) ||
                     fs::exists(root / "Shaders" / source, ec) ||
