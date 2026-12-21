@@ -26,16 +26,16 @@ import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * RespawnX's releases on GitHub (cleiltonBR/hakuX): the latest one, when it is newer than this app, with
+ * RespawnX's releases on GitHub (cleiltonBR/RespawnX): the latest one, when it is newer than this app, with
  * its notes and its APK. A check runs once as the app's screens start, and on demand in the settings;
  * the APK is downloaded into the cache, checked to be this app signed as this app, and handed to the
  * system installer, which asks the user (UpdateInstallReceiver).
  */
 object Updates {
   private const val TAG = "RespawnX-update"
-  private const val REPO = "cleiltonBR/hakuX"
+  private const val REPO = "cleiltonBR/RespawnX"
   /** The RespawnX-FSR1-LosslessScaling releases page (the settings card opens it). */
-  const val RELEASES_URL = "https://github.com/cleiltonBR/hakuX/releases"
+  const val RELEASES_URL = "https://github.com/cleiltonBR/RespawnX/releases"
   /** The release builds' application id (a debug build's has ".debug"): what the APK must be. */
   private const val RELEASE_PACKAGE = "com.cleiltonbr.respawnx"
   private const val TIMEOUT_MS = 15_000
@@ -55,7 +55,9 @@ object Updates {
   /** The newer release a check found (the library's update button), or null. */
   val available: StateFlow<Release?> = _available
 
-  private val startChecked = AtomicBoolean(false)
+  /** When the last automatic (on-open) check ran: reopening checks again, but not in a burst. */
+  @Volatile private var lastAutoCheckMs = 0L
+  private val autoChecking = AtomicBoolean(false)
 
   /**
    * The version this app is: its versionName. Debug builds take the one in files/debug_update_version
@@ -104,15 +106,24 @@ object Updates {
   }.also { _available.value = it }
 
   /**
-   * The check as the app's screens start: once a process, quietly (a failure is only logged).
-   * Leftover downloads go first. The release found, or null.
+   * The automatic check, every time the app is opened / comes back to the front (not only
+   * once a process: reopening a still-running app must notice a release published meanwhile),
+   * quietly (a failure is only logged). Throttled so quick app-switching does not hammer
+   * GitHub; a manual check in the settings always runs. The release found, or null.
    */
   suspend fun checkAtStart(context: Context): Release? {
-    if (!startChecked.compareAndSet(false, true)) return null
-    withContext(Dispatchers.IO) { File(context.cacheDir, "updates").deleteRecursively() }
-    return runCatching { check(context) }
-      .onFailure { Log.w(TAG, "check at start: ${it.message}") }
-      .getOrNull()
+    val now = System.currentTimeMillis()
+    if (now - lastAutoCheckMs < 60_000) return _available.value
+    if (!autoChecking.compareAndSet(false, true)) return _available.value
+    return try {
+      lastAutoCheckMs = now
+      withContext(Dispatchers.IO) { File(context.cacheDir, "updates").deleteRecursively() }
+      runCatching { check(context) }
+        .onFailure { Log.w(TAG, "automatic check on open: ${it.message}") }
+        .getOrNull()
+    } finally {
+      autoChecking.set(false)
+    }
   }
 
   /** a < b: negative; numeric parts compared in turn ("1.10" after "1.9"), a missing one as 0. */

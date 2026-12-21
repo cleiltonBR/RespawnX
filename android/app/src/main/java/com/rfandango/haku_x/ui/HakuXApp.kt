@@ -35,7 +35,9 @@ import androidx.compose.material3.TextButton
 import android.content.res.Configuration
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +54,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavType
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.NavHost
@@ -93,6 +98,7 @@ import com.rfandango.haku_x.ui.update.UpdateDialog
 import com.rfandango.haku_x.ui.setup.MigrateScreen
 import com.rfandango.haku_x.ui.setup.SetupScreen
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private object Routes {
@@ -156,8 +162,24 @@ fun HakuXApp(
   val context = LocalContext.current
   val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
   var startupUpdate by remember { mutableStateOf<Updates.Release?>(null) }
-  LaunchedEffect(Unit) {
-    startupUpdate = Updates.checkAtStart(context)
+  // "Atualizar depois" silences that version only until the app is closed/reopened:
+  // the next opening offers it again.
+  var dismissedUpdateVersion by remember { mutableStateOf<String?>(null) }
+  val updateScope = rememberCoroutineScope()
+  val lifecycleOwner = LocalLifecycleOwner.current
+  DisposableEffect(lifecycleOwner) {
+    // Automatic check on every opening / return to the front, no tap on
+    // "Verificar atualização" needed: a newer release pops up by itself.
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        updateScope.launch {
+          val found = Updates.checkAtStart(context)
+          if (found != null && found.version != dismissedUpdateVersion) startupUpdate = found
+        }
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
   val start = when {
     needsMigration -> Routes.MIGRATE
@@ -395,7 +417,7 @@ fun HakuXApp(
     )
   }
   startupUpdate?.let { release ->
-    UpdateDialog(release, startupPrompt = true, onDismiss = { startupUpdate = null })
+    UpdateDialog(release, startupPrompt = true, onDismiss = { dismissedUpdateVersion = release.version; startupUpdate = null })
   }
 }
 
