@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.res.imageResource
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -136,7 +138,7 @@ fun Modifier.themePanel(fallback: Color): Modifier {
   val mode by com.rfandango.haku_x.ui.theme.AppTheme.mode.collectAsState()
   val res = com.rfandango.haku_x.ui.theme.ThemeArt.atlasRes(mode)
   if (res == 0) return this.background(fallback)
-  val atlas = androidx.compose.ui.res.imageResource(res)
+  val atlas = ImageBitmap.imageResource(res)
   val veil = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
   return this.drawBehind {
     val cw = atlas.width / com.rfandango.haku_x.ui.theme.ThemeArt.COLS
