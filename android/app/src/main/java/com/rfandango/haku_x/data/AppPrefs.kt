@@ -163,6 +163,9 @@ class AppPrefs(context: Context) {
   var hudCameraSwipe: Boolean
     get() = sp.getBoolean("hud_camera_swipe", true)
     set(v) { sp.edit().putBoolean("hud_camera_swipe", v).apply() }
+  var hudCameraSensitivity: Float
+    get() = sp.getFloat("hud_camera_sensitivity", 1f).coerceIn(0.5f, 3f)
+    set(v) { sp.edit().putFloat("hud_camera_sensitivity", v.coerceIn(0.5f, 3f)).apply() }
   var hudQuickBar: Boolean
     get() = sp.getBoolean("hud_quick_bar", true)
     set(v) { sp.edit().putBoolean("hud_quick_bar", v).apply() }

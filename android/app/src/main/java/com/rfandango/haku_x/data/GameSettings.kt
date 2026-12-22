@@ -67,6 +67,7 @@ enum class GameSetting(val key: String) {
   HUD_SIZE("hud_size"),
   HUD_RIGHT_STICK("hud_right_stick"),
   HUD_CAMERA_SWIPE("hud_camera_swipe"),
+  HUD_CAMERA_SENSITIVITY("hud_camera_sensitivity"),
   HUD_QUICK_BAR("hud_quick_bar"),
   HUD_MAP("hud_map"),
   HUD_DPAD("hud_dpad"),
@@ -209,6 +210,7 @@ class RunSettings(private val app: AppPrefs, private val game: GameOverrides?) {
   val hudSize get() = game?.get(GameSetting.HUD_SIZE)?.toFloatOrNull()?.coerceIn(0.6f, 1.6f) ?: app.hudSize
   val hudRightStick get() = bool(GameSetting.HUD_RIGHT_STICK, app.hudRightStick)
   val hudCameraSwipe get() = bool(GameSetting.HUD_CAMERA_SWIPE, app.hudCameraSwipe)
+  val hudCameraSensitivity get() = game?.get(GameSetting.HUD_CAMERA_SENSITIVITY)?.toFloatOrNull()?.coerceIn(0.5f, 3f) ?: app.hudCameraSensitivity
   val hudQuickBar get() = bool(GameSetting.HUD_QUICK_BAR, app.hudQuickBar)
   val hudMap get() = text(GameSetting.HUD_MAP, app.hudMap)
   val hudDpad get() = bool(GameSetting.HUD_DPAD, app.hudDpad)
@@ -325,6 +327,9 @@ class GameProfileSettings(private val app: AppPrefs, private val game: GameOverr
   var hudCameraSwipe: Boolean
     get() = run.hudCameraSwipe
     set(v) = write(GameSetting.HUD_CAMERA_SWIPE, v) { app.hudCameraSwipe = v }
+  var hudCameraSensitivity: Float
+    get() = run.hudCameraSensitivity
+    set(v) = write(GameSetting.HUD_CAMERA_SENSITIVITY, v.coerceIn(0.5f, 3f)) { app.hudCameraSensitivity = v }
   var hudQuickBar: Boolean
     get() = run.hudQuickBar
     set(v) = write(GameSetting.HUD_QUICK_BAR, v) { app.hudQuickBar = v }

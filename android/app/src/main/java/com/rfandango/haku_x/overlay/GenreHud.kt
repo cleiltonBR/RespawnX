@@ -190,6 +190,7 @@ class HudConfig {
   var size: Float = 1f
   var rightStick: Boolean = false
   var cameraSwipe: Boolean = true
+  var cameraSensitivity: Float = 1f
   var quickBar: Boolean = true
   var dpad: Boolean = true
   var dpadPosition: String = "lado"

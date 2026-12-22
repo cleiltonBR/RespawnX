@@ -259,7 +259,7 @@ class OnScreenController @JvmOverloads constructor(
   private val swipeUp = SwipeUpGestureRecognizer(
     minDistancePx = { max(height * 0.14f, touchSlop * 8f) },
     touchSlopPx = { touchSlop },
-    canStartAt = { x, y -> y >= height * 0.35f && hit(x, y) == null && genreHit(x, y) == null && !genreDpadHit(x, y) && !(hudConfig.active && hudConfig.cameraSwipe) },
+    canStartAt = { x, y -> y >= height * 0.35f && hit(x, y) == null && genreHit(x, y) == null && !genreDpadHit(x, y) && !(hudConfig.cameraSwipe && !minimal) },
     onTriggered = {
       releaseAll()
       onMenuButtonTapped?.invoke()
@@ -665,7 +665,7 @@ class OnScreenController @JvmOverloads constructor(
     val id = hit(x, y)
     if (id == null) {
       // Deslize de câmera: dedo em área livre (metade direita) controla a mira.
-      if (hudConfig.active && hudConfig.cameraSwipe && !minimal &&
+      if (hudConfig.cameraSwipe && !minimal &&
         cameraPointer == -1 && x > width * 0.32f
       ) {
         cameraPointer = pointer
@@ -758,6 +758,7 @@ class OnScreenController @JvmOverloads constructor(
     if (pointer == cameraPointer) {
       cameraPointer = -1
       removeCallbacks(cameraDecay)
+      removeCallbacks(cameraIdle)
       postOnAnimation(cameraDecay)
     }
     if (pointer == quickPointer) {
@@ -787,8 +788,12 @@ class OnScreenController @JvmOverloads constructor(
 
   private fun releaseAll() {
     cameraPointer = -1
-    cameraAxis.set(0f, 0f)
+    if (cameraAxis.x != 0f || cameraAxis.y != 0f) {
+      cameraAxis.set(0f, 0f)
+      listener?.onStickMoved(Stick.RIGHT, 0f, 0f)
+    }
     removeCallbacks(cameraDecay)
+    removeCallbacks(cameraIdle)
     quickAction = null
     quickPointer = -1
     heldGenre.keys.toList().forEach(::releaseGenre)
@@ -1299,12 +1304,24 @@ class OnScreenController @JvmOverloads constructor(
     }
   }
 
+  // Dedo parado na tela: sem MOVE novo o eixo congelava e a câmera girava
+  // sem parar. Se nada mover por 60 ms, o decaimento assume (como FPS mobile).
+  private val cameraIdle = Runnable {
+    if (cameraPointer != -1) postOnAnimation(cameraDecay)
+  }
+
   private fun cameraMove(x: Float, y: Float, timeMs: Long) {
+    removeCallbacks(cameraDecay)
+    removeCallbacks(cameraIdle)
+    postDelayed(cameraIdle, 60L)
     val dt = (timeMs - cameraLastMs).coerceIn(1L, 100L).toFloat()
     val scale = height.coerceAtLeast(1) * 0.55f
-    // px/ms -> eixo: deslize rápido satura, lento mira fino.
-    val vx = (x - cameraLastX) / dt * 16f / scale * 3.2f
-    val vy = (y - cameraLastY) / dt * 16f / scale * 3.2f
+    // px/ms -> eixo: deslize rápido satura, lento mira fino. Ganho base 12
+    // (era 3.2: deslize normal gerava eixo 0,09-0,17, abaixo da zona morta
+    // típica dos jogos — a câmera praticamente não mexia).
+    val gain = 12f * hudConfig.cameraSensitivity.coerceIn(0.5f, 3f)
+    val vx = (x - cameraLastX) / dt * 16f / scale * gain
+    val vy = (y - cameraLastY) / dt * 16f / scale * gain
     cameraAxis.x = (cameraAxis.x * 0.45f + vx * 0.55f).coerceIn(-1f, 1f)
     cameraAxis.y = (cameraAxis.y * 0.45f + vy * 0.55f).coerceIn(-1f, 1f)
     cameraLastX = x; cameraLastY = y; cameraLastMs = timeMs

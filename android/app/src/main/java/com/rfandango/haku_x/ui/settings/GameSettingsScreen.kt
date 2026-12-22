@@ -117,6 +117,7 @@ private val SECTIONS: List<Pair<Int, List<Overridable>>> = listOf(
     Overridable(GameSetting.HUD_SIZE, 0, listOf("0.6", "0.8", "1.0", "1.2", "1.4", "1.6"), { it.hudSize.toString() }, { "${(it.toFloat() * 100).toInt()}%" }, "Tamanho dos botões do HUD"),
     Overridable(GameSetting.HUD_RIGHT_STICK, 0, ON_OFF, { it.hudRightStick.toString() }, { onOff(it) }, "Analógico direito na tela"),
     Overridable(GameSetting.HUD_CAMERA_SWIPE, 0, ON_OFF, { it.hudCameraSwipe.toString() }, { onOff(it) }, "Câmera deslizando o dedo"),
+    Overridable(GameSetting.HUD_CAMERA_SENSITIVITY, 0, listOf("0.5", "0.75", "1.0", "1.25", "1.5", "2.0", "2.5", "3.0"), { it.hudCameraSensitivity.toString() }, { "${(it.toFloat() * 100).toInt()}%" }, "Sensibilidade da câmera (deslizar o dedo)"),
     Overridable(GameSetting.HUD_QUICK_BAR, 0, ON_OFF, { it.hudQuickBar.toString() }, { onOff(it) }, "Barra rápida (Start/pausa/salvar/carregar)"),
     Overridable(GameSetting.HUD_DPAD, 0, ON_OFF, { it.hudDpad.toString() }, { onOff(it) }, "D-Pad direcional"),
     Overridable(GameSetting.HUD_DPAD_POSITION, 0, listOf("lado", "baixo", "cima"), { it.hudDpadPosition }, { when (it) { "baixo" -> "Canto inferior esquerdo"; "cima" -> "Esquerda, no meio"; else -> "Ao lado do analógico" } }, "Posição do D-Pad"),

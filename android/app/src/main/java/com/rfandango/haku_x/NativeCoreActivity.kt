@@ -1652,6 +1652,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       size = run.hudSize
       rightStick = run.hudRightStick
       cameraSwipe = run.hudCameraSwipe
+      cameraSensitivity = run.hudCameraSensitivity
       quickBar = run.hudQuickBar
       dpad = run.hudDpad
       dpadPosition = run.hudDpadPosition
@@ -2844,6 +2845,14 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       addQuickRow(container, quickSwitch("Câmera deslizando o dedo", prefs.hudCameraSwipe) {
         prefs.hudCameraSwipe = it; applyHudConfig()
       }.view)
+      addQuickRow(container, makeSliderRow(
+        title = "Sensibilidade da câmera (deslizar o dedo)",
+        initial = ((prefs.hudCameraSensitivity - 0.5f) / 0.1f).toInt().coerceIn(0, 25),
+        max = 25,
+        valueLabel = { "${50 + it * 10}%" },
+        startLabel = "50%", endLabel = "300%",
+        onValueChange = { prefs.hudCameraSensitivity = 0.5f + it * 0.1f; applyHudConfig() },
+      ).view)
       addQuickRow(container, quickSwitch("Barra rápida (Start/pausa/salvar/carregar)", prefs.hudQuickBar) {
         prefs.hudQuickBar = it; applyHudConfig()
       }.view)
