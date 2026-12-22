@@ -339,6 +339,48 @@ static uint32_t *g_customtex_keys;
 static size_t g_customtex_keys_n, g_customtex_keys_cap;
 static uint32_t g_customtex_summary_at; /* replaced count at the last summary */
 
+/* Live quick-menu toggles (see pbres.h). Defaults keep the launch-argument
+ * behaviour: a folder argument meant on. app_main applies the explicit
+ * customtex_enabled=/texdump_enabled= starting state before the core runs;
+ * the JNI setters flip them mid-game from the UI thread while tex_define
+ * reads them on the draw thread, hence the atomics. */
+static uint32_t g_customtex_enabled = 1;
+static uint32_t g_texdump_enabled = 1;
+static uint32_t g_tex_live_generation = 1;
+
+uint32_t hle_tex_live_generation(void)
+{
+    return __atomic_load_n(&g_tex_live_generation, __ATOMIC_RELAXED);
+}
+
+void hle_customtex_set_enabled(bool on)
+{
+    if (__atomic_exchange_n(&g_customtex_enabled, on ? 1u : 0u, __ATOMIC_RELAXED) != (on ? 1u : 0u)) {
+        __atomic_fetch_add(&g_tex_live_generation, 1, __ATOMIC_RELAXED);
+        hle_log("hakuX-hle-front", "CUSTOMTEX live toggle: %s (geracao %u)",
+                on ? "ligado" : "desligado", hle_tex_live_generation());
+    }
+}
+
+void hle_texdump_set_enabled(bool on)
+{
+    if (__atomic_exchange_n(&g_texdump_enabled, on ? 1u : 0u, __ATOMIC_RELAXED) != (on ? 1u : 0u)) {
+        __atomic_fetch_add(&g_tex_live_generation, 1, __ATOMIC_RELAXED);
+        hle_log("hakuX-hle-front", "TEXDUMP live toggle: %s (geracao %u)",
+                on ? "ligado" : "desligado", hle_tex_live_generation());
+    }
+}
+
+static bool customtex_on(void)
+{
+    return __atomic_load_n(&g_customtex_enabled, __ATOMIC_RELAXED) != 0;
+}
+
+static bool texdump_on(void)
+{
+    return __atomic_load_n(&g_texdump_enabled, __ATOMIC_RELAXED) != 0;
+}
+
 /* True when key was not counted yet this epoch (and record it). */
 static bool customtex_count_key(uint32_t key)
 {
@@ -1290,7 +1332,7 @@ static void *tex_preload_worker(void *arg)
 void hle_customtex_preload(void)
 {
     const char *dir = getenv("HAKUX_CUSTOM_TEXTURE_DIR");
-    if (!dir || !*dir) return;
+    if (!dir || !*dir || !customtex_on()) return;
     tex_custom_index_load();
     hle_atomic_set(&g_preload_total, (uint32_t)g_tex_dir_n);
     hle_atomic_set(&g_preload_done, 0);
@@ -1423,7 +1465,7 @@ static bool tex_define(uint32_t id, uint32_t key, const uint32_t h5[5], const Hl
             hle_log("hakuX-hle-front", "CUSTOMTEX disabled-at-native: HAKUX_CUSTOM_TEXTURE_DIR is unset");
         }
     }
-    if (png_size_ok) {
+    if (png_size_ok && customtex_on()) {
         uint64_t t0 = customtex_now_ns();
         png_found = tex_custom_png_resolve(key, oxfmt, d.w, d.h, png_path, sizeof(png_path),
                                            &png_res_id, &png_res_w, &png_res_h, &png_res_fmt);
@@ -1631,7 +1673,7 @@ texture_ready:
      * off the render thread. */
     /* A replacement is not an original game texture: never feed it back into
      * the texture dump, otherwise custom PNGs overwrite the original captures. */
-    if (!custom_png_loaded && getenv("HAKUX_TEXTURE_DUMP_DIR") &&
+    if (!custom_png_loaded && texdump_on() && getenv("HAKUX_TEXTURE_DUMP_DIR") &&
         !hle_tex_dump_submit(key, oxfmt, upload_w, upload_h, depth, levels, faces, dst, total)) {
         hle_log("hakuX-hle-front",
                 "TEXDUMP submit-failed id=%08x format=%x size=%ux%u depth=%u levels=%u faces=%u bytes=%u",

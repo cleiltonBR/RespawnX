@@ -67,5 +67,15 @@ void hle_customtex_stats_reset(void);
 void hle_customtex_preload(void);
 void hle_customtex_preload_stats(uint32_t *state, uint32_t *done, uint32_t *total,
                                  uint32_t *cached, uint64_t *cached_bytes);
+/* Live toggles from the quick menu (menu rapido > Texturas): custom PNG
+ * replacement and texture dump on/off while the game runs. The folders
+ * arrive at launch either way (customtex_dir=/texdump_dir= plus
+ * customtex_enabled=/texdump_enabled= for the starting state); flipping
+ * one bumps hle_tex_live_generation(), and pbdraw redefines every cached
+ * texture once under the new generation, so what is already on screen
+ * follows the toggle instead of waiting for a re-upload. */
+void hle_customtex_set_enabled(bool on);
+void hle_texdump_set_enabled(bool on);
+uint32_t hle_tex_live_generation(void);
 
 #endif

@@ -326,6 +326,19 @@ EXPORT JNIEXPORT void JNICALL Java_com_rfandango_haku_1x_NativeCoreActivity_nati
     nc_present_set_postfx(&postfx);
 }
 
+/* Quick menu > Texturas, live: custom PNG replacement / texture dump
+ * on or off mid-game (pbres.c bumps the texture generation, pbdraw
+ * redefines the cached textures under it). */
+EXPORT JNIEXPORT void JNICALL Java_com_rfandango_haku_1x_NativeCoreActivity_nativeSetCustomTextures(JNIEnv *env, jclass cls, jboolean enabled)
+{
+    hle_customtex_set_enabled(enabled != JNI_FALSE);
+}
+
+EXPORT JNIEXPORT void JNICALL Java_com_rfandango_haku_1x_NativeCoreActivity_nativeSetTextureDump(JNIEnv *env, jclass cls, jboolean enabled)
+{
+    hle_texdump_set_enabled(enabled != JNI_FALSE);
+}
+
 EXPORT JNIEXPORT void JNICALL Java_com_rfandango_haku_1x_NativeCoreActivity_nativeSetRenderScale(JNIEnv *env, jclass cls, jint scale)
 {
     nc_hle_set_render_scale(scale);
@@ -829,6 +842,15 @@ EXPORT int SDL_main(int argc, char *argv[])
         }
         if (!strncmp(argv[i], "texdump_format=", 15) && argv[i][15]) {
             setenv("HAKUX_TEXTURE_DUMP_FORMAT", argv[i] + 15, 1);
+        }
+        /* The folders above always arrive when configured, so the quick
+         * menu can flip these live; the enabled= args are the starting
+         * state (absent: on, the old folder-meant-on behaviour). */
+        if (!strncmp(argv[i], "customtex_enabled=", 18)) {
+            hle_customtex_set_enabled(atoi(argv[i] + 18) != 0);
+        }
+        if (!strncmp(argv[i], "texdump_enabled=", 16)) {
+            hle_texdump_set_enabled(atoi(argv[i] + 16) != 0);
         }
         /* ReShade FX runtime: the folder holding the downloaded shader
          * packs (filesDir/reshade-shaders). The runtime is created

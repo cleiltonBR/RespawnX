@@ -155,6 +155,8 @@ typedef struct PbTex {
     bool custom_retry;                  /* replacement pending (arena was full) */
     uint64_t retry_epoch;               /* epoch of its last attempt */
     unsigned retries;                   /* attempts in a row (bounded) */
+    uint32_t live_gen;                  /* hle_tex_live_generation at definition:
+                                           a quick-menu texture toggle redefines it */
 } PbTex;
 
 static struct {
@@ -2734,7 +2736,7 @@ static uint32_t texture(unsigned s, bool *unset, bool *lin)
          * string into one texture between its draws) */
         t->checked = g_pd.epoch;
         coh_pend_wait(t->pa, t->bytes);             /* a copy queued into it lands first */
-        redefine = tex_written(t);
+        redefine = tex_written(t) || t->live_gen != hle_tex_live_generation();
     }
     /* A custom replacement the arena refused (or a definition that failed)
      * is retried next epoch, bounded: keeping the original for the whole
@@ -2792,6 +2794,7 @@ static uint32_t texture(unsigned s, bool *unset, bool *lin)
         t->pa = pa;
         t->bytes = bytes;
         t->pal_hash = pal_hash;
+        t->live_gen = hle_tex_live_generation();
         if (t->ok) {
             hle_mem_written(pa, bytes);             /* clean from this definition on */
             tex_edges_set(t);

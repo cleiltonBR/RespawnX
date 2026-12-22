@@ -394,7 +394,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     val settings = RunSettings(prefs, gameOverrides())
     /* Import only the selected custom PNG source (global or per-game): native fopen()
      * cannot read SAF content:// URIs. The per-game folder wins in RunSettings. */
-    if (settings.customTexturesEnabled) {
+    /* The folder is prepared whenever one is configured, even starting
+     * disabled, so the quick menu (Texturas) can turn custom textures on
+     * mid-game; customtex_enabled= carries the starting state. Starting
+     * disabled reuses the mirror already on disk instead of re-copying the
+     * whole pack for a launch that may never enable it. */
+    run {
       settings.customTexturesFolderUri?.let { folder ->
         runCatching {
           val sourceUri = Uri.parse(folder)
@@ -404,6 +409,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
             throw IllegalStateException("A pasta PNG foi movida ou renomeada. Selecione o novo diretório nas configurações.")
           }
           val target = com.rfandango.haku_x.data.DataFolder.file(this, "custom-textures/${gameKey()}")
+          val mirrorPngsBefore = target.listFiles()?.count { it.isFile && it.extension.equals("png", true) } ?: 0
+          if (!settings.customTexturesEnabled && mirrorPngsBefore > 0) {
+            args += "customtex_dir=${target.absolutePath}"
+            Log.i(TAG, "CUSTOMTEX_ARG added=${target.absolutePath} (espelho existente, comeca desligado)")
+            return@let
+          }
           /* SAF folders can contain one or more nested directories. The old
            * top-level-only scan silently imported zero PNGs in that layout. */
           target.deleteRecursively()
@@ -469,14 +480,16 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
             Log.e(TAG, "CUSTOMTEX_IMPORT invalid mirror: imported=$importedPngs mirror=$mirrorPngs bytes=$importedBytes failed=$importFailed source=$sourceUri")
           }
         }.onFailure { Log.e(TAG, "custom PNG texture import failed; reselect the current folder in settings", it) }
-      } ?: Log.w(TAG, "custom PNG textures enabled but no source folder is configured")
+      } ?: Log.w(TAG, "custom PNG textures: no source folder is configured")
     }
-    /* Native capture is opt-in globally, with a per-game override. */
-    if (settings.textureDumpEnabled) {
-      val dumpDir = com.rfandango.haku_x.data.DataFolder.file(this, "texture-dumps/${gameKey()}").apply { mkdirs() }
-      args += "texdump_dir=${dumpDir.absolutePath}"
-      args += "texdump_format=${settings.textureDumpFormat}"
-    }
+    args += "customtex_enabled=${if (settings.customTexturesEnabled) 1 else 0}"
+    /* Native capture is opt-in globally, with a per-game override. The
+     * folder always arrives so the quick menu can turn the dump on
+     * mid-game; texdump_enabled= is the starting state. */
+    val dumpDir = com.rfandango.haku_x.data.DataFolder.file(this, "texture-dumps/${gameKey()}").apply { mkdirs() }
+    args += "texdump_dir=${dumpDir.absolutePath}"
+    args += "texdump_format=${settings.textureDumpFormat}"
+    args += "texdump_enabled=${if (settings.textureDumpEnabled) 1 else 0}"
     /* Every frame presented at once, no vblank wait: on by default. */
     if (settings.uncapped) {
       args += "uncap"
@@ -2906,6 +2919,36 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       }
     }
 
+    fun textureRows(container: LinearLayout) {
+      /* Live, mid-game (Cleilton, 2026-12-22): the native side redefines
+       * the cached textures under the new state, so the change shows on
+       * what is already on screen, not only on the next area. The choice
+       * is saved in this game's profile like the other quick rows. */
+      addQuickRow(container, quickSwitch(
+        "Texturas personalizadas",
+        prefs.customTexturesEnabled,
+      ) { on ->
+        prefs.customTexturesEnabled = on
+        nativeSetCustomTextures(on)
+      }.view)
+      addQuickRow(container, quickSwitch(
+        "Dump de texturas",
+        prefs.textureDumpEnabled,
+      ) { on ->
+        prefs.textureDumpEnabled = on
+        nativeSetTextureDump(on)
+      }.view)
+      addQuickRow(container, TextView(this@NativeCoreActivity).apply {
+        text = if (RunSettings(AppPrefs(this@NativeCoreActivity), gameOverrides()).customTexturesFolderUri == null)
+          "Nenhuma pasta de texturas personalizadas escolhida ainda: escolha nas configurações e reabra o jogo. O dump vale na hora, sem sair do jogo."
+        else
+          "Vale na hora, sem sair do jogo. A pasta das texturas personalizadas continua a escolhida nas configurações; o dump grava as texturas originais do jogo na pasta de dump."
+        setTextColor(pal.secondaryInt)
+        textSize = 13f
+        setPadding(dp(4), dp(8), dp(4), dp(4))
+      })
+    }
+
     fun themeRows(container: LinearLayout) {
       val current = AppTheme.palette(this@NativeCoreActivity).id
       fun pick(id: String) {
@@ -2935,6 +2978,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         add(MenuEntry("overlay", MenuIconKind.INFO, "Informações na tela", "FPS, RAM, FSR, NIS, CAS, GPU e texturas"))
         add(MenuEntry("graphics", MenuIconKind.MONITOR, "Imagem e gráficos", "FSR 1.0, CAS, NIS, resolução e filtros"))
         add(MenuEntry("postfx", MenuIconKind.SPARKLE, "Pós-processamento", "ReShade: efeitos .fx com parâmetros"))
+        add(MenuEntry("texturas", MenuIconKind.CUBE, "Texturas", "Personalizadas e dump, sem sair do jogo"))
         add(MenuEntry("tema", MenuIconKind.DIAMOND, "Tema e estilo dos botões", "Cristal, esmeralda, dourado e mais"))
         add(MenuEntry("hud", MenuIconKind.CHIP, "HUD por gênero", "Tiro, luta, corrida, câmera por deslize"))
         add(MenuEntry("lsfg", MenuIconKind.TEXT_LSFG, "LSFG • Geração de quadros", "Multiplicador, desempenho e Flow Scale"))
@@ -2960,7 +3004,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     lateinit var showSubmenuRef: (String) -> Unit
     fun onMenuEntry(entry: MenuEntry) {
       when (entry.id) {
-        "graphics", "lsfg", "overlay", "postfx", "tema", "hud" -> showSubmenuRef(entry.id)
+        "graphics", "lsfg", "overlay", "postfx", "tema", "hud", "texturas" -> showSubmenuRef(entry.id)
         "showControls" -> {
           val on = !(controlsShown ?: !hasGamepad())
           controlsShown = on
@@ -3021,6 +3065,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
           rightIcon.kind = MenuIconKind.CHIP
           rightTitle.text = "HUD por gênero"
           hudRows(rightContent)
+          rightFooter.visibility = View.GONE
+        }
+        "texturas" -> {
+          rightIcon.kind = MenuIconKind.CUBE
+          rightTitle.text = "Texturas"
+          textureRows(rightContent)
           rightFooter.visibility = View.GONE
         }
       }
@@ -4127,6 +4177,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     /** NIS GPU state: ready, enabled, executed, reason, input/output dimensions, final path. */
     @JvmStatic
     external fun nativeGetNisStatus(): IntArray?
+
+    /** Quick menu > Texturas, ao vivo: texturas personalizadas / dump. */
+    @JvmStatic
+    external fun nativeSetCustomTextures(enabled: Boolean)
+
+    @JvmStatic
+    external fun nativeSetTextureDump(enabled: Boolean)
 
     @JvmStatic
     external fun nativeSetRenderScale2(scale2: Int)
