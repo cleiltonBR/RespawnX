@@ -32,6 +32,7 @@ enum class HudGenre(val id: String, val label: String) {
 
 enum class HudIcon {
   ATIRAR, MIRA, RECARREGAR, GRANADA, PULAR, AGACHAR,
+  ACAO, TROCAR_ARMA, MEDKIT, ADRENALINA, CORONHADA, ORDEM,
   SOCO, CHUTE, DEFESA, ESPECIAL,
   ACELERAR, FREAR, NITRO, CAMERA, FREIO_MAO,
   START, PAUSA, SALVAR, CARREGAR,
@@ -52,13 +53,25 @@ object GenreHud {
 
   fun functions(genre: HudGenre): List<HudFunction> = when (genre) {
     HudGenre.TEMA -> emptyList()
+    // Mapeamento verdadeiro do Medal of Honor: European Assault (Xbox),
+    // conferido com o Cleilton em 2026-12-21: Y pular, X agachar,
+    // A acao/recarregar/pegar item, B trocar de arma, White medkit,
+    // Black adrenalina, RS coronhada, LS ordem ao esquadrao e granada
+    // equipada no D-Pad para cima (joga no RT). Os ids novos (acao,
+    // pular_y, agachar_x...) nao herdam remapeamento salvo do lote
+    // invertido anterior; remapear continua valendo a partir daqui.
     HudGenre.TIRO -> listOf(
-      HudFunction("atirar", "Atirar", HudIcon.ATIRAR, OnScreenController.Button.RIGHT_TRIGGER, 0.858f, 0.680f, 0.155f),
-      HudFunction("mira", "Mira", HudIcon.MIRA, OnScreenController.Button.LEFT_TRIGGER, 0.700f, 0.520f, 0.080f),
-      HudFunction("recarregar", "Recarregar", HudIcon.RECARREGAR, OnScreenController.Button.X, 0.790f, 0.390f, 0.076f),
-      HudFunction("granada", "Granada", HudIcon.GRANADA, OnScreenController.Button.WHITE, 0.905f, 0.390f, 0.077f),
-      HudFunction("pular", "Pular", HudIcon.PULAR, OnScreenController.Button.A, 0.620f, 0.665f, 0.076f),
-      HudFunction("agachar", "Agachar", HudIcon.AGACHAR, OnScreenController.Button.B, 0.712f, 0.825f, 0.082f),
+      HudFunction("atirar", "Atirar", HudIcon.ATIRAR, OnScreenController.Button.RIGHT_TRIGGER, 0.875f, 0.720f, 0.135f),
+      HudFunction("mira", "Mira", HudIcon.MIRA, OnScreenController.Button.LEFT_TRIGGER, 0.685f, 0.500f, 0.072f),
+      HudFunction("acao", "Ação", HudIcon.ACAO, OnScreenController.Button.A, 0.795f, 0.470f, 0.070f),
+      HudFunction("trocar_arma", "Trocar arma", HudIcon.TROCAR_ARMA, OnScreenController.Button.B, 0.905f, 0.470f, 0.068f),
+      HudFunction("pular_y", "Pular", HudIcon.PULAR, OnScreenController.Button.Y, 0.605f, 0.680f, 0.068f),
+      HudFunction("agachar_x", "Agachar", HudIcon.AGACHAR, OnScreenController.Button.X, 0.685f, 0.840f, 0.072f),
+      HudFunction("granada_equipar", "Granada", HudIcon.GRANADA, OnScreenController.Button.DPAD_UP, 0.685f, 0.270f, 0.062f),
+      HudFunction("medkit", "Medkit", HudIcon.MEDKIT, OnScreenController.Button.WHITE, 0.795f, 0.270f, 0.062f),
+      HudFunction("adrenalina", "Adrenalina", HudIcon.ADRENALINA, OnScreenController.Button.BLACK, 0.905f, 0.270f, 0.062f),
+      HudFunction("coronhada", "Coronhada", HudIcon.CORONHADA, OnScreenController.Button.RIGHT_STICK_BUTTON, 0.545f, 0.840f, 0.062f),
+      HudFunction("ordem", "Ordem", HudIcon.ORDEM, OnScreenController.Button.LEFT_STICK_BUTTON, 0.470f, 0.840f, 0.060f),
     )
     HudGenre.LUTA -> listOf(
       HudFunction("soco", "Soco", HudIcon.SOCO, OnScreenController.Button.X, 0.810f, 0.53f, 0.100f),
@@ -84,6 +97,8 @@ object GenreHud {
     OnScreenController.Button.LEFT_TRIGGER, OnScreenController.Button.RIGHT_TRIGGER,
     OnScreenController.Button.LEFT_STICK_BUTTON, OnScreenController.Button.RIGHT_STICK_BUTTON,
     OnScreenController.Button.START, OnScreenController.Button.BACK,
+    OnScreenController.Button.DPAD_UP, OnScreenController.Button.DPAD_DOWN,
+    OnScreenController.Button.DPAD_LEFT, OnScreenController.Button.DPAD_RIGHT,
   )
 
   fun buttonLabel(b: OnScreenController.Button): String = when (b) {
@@ -91,6 +106,10 @@ object GenreHud {
     OnScreenController.Button.RIGHT_TRIGGER -> "RT"
     OnScreenController.Button.LEFT_STICK_BUTTON -> "LS"
     OnScreenController.Button.RIGHT_STICK_BUTTON -> "RS"
+    OnScreenController.Button.DPAD_UP -> "D↑"
+    OnScreenController.Button.DPAD_DOWN -> "D↓"
+    OnScreenController.Button.DPAD_LEFT -> "D←"
+    OnScreenController.Button.DPAD_RIGHT -> "D→"
     else -> b.name
   }
 
@@ -146,7 +165,13 @@ object GenreHud {
 
   /** Célula do atlas de uma função (ordem do manifest das artes). */
   fun cellFor(genre: HudGenre, functionId: String): Int = when (genre) {
-    HudGenre.TIRO -> listOf("atirar", "mira", "recarregar", "granada", "pular", "agachar").indexOf(functionId)
+    // Arte aprovada: atirar/mira/granada/pular/agachar.
+    // Funcoes novas do MOH (trocar arma, medkit, adrenalina, coronhada,
+    // ordem) desenham em vetor no mesmo design ate terem arte propria.
+    HudGenre.TIRO -> when (functionId) {
+      "atirar" -> 0; "mira" -> 1; "granada_equipar" -> 3
+      "pular_y" -> 4; "agachar_x" -> 5; else -> -1
+    }
     HudGenre.LUTA -> 6 + listOf("soco", "chute", "defesa", "especial", "pular").indexOf(functionId)
     HudGenre.CORRIDA -> 11 + listOf("acelerar", "frear", "nitro", "camera", "freio_mao").indexOf(functionId)
     HudGenre.TEMA -> -1
@@ -224,13 +249,14 @@ object GenreHudPainter {
     )
     canvas.drawCircle(cx, cy, r, fill)
     fill.shader = null
-    // Aro metálico varrido.
+    // Aro metalico prateado grosso, igual ao da arte aprovada e do D-Pad.
+    val silver = 0xFFD8D8D8.toInt()
     stroke.shader = SweepGradient(
       cx, cy,
-      intArrayOf(light, color, dark, light, color, dark, light),
-      floatArrayOf(0f, 0.18f, 0.38f, 0.55f, 0.72f, 0.88f, 1f),
+      intArrayOf(silver, 0xFF7A7A7A.toInt(), silver, 0xFF9A9A9A.toInt(), silver),
+      floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f),
     )
-    stroke.strokeWidth = r * 0.09f
+    stroke.strokeWidth = r * 0.10f
     stroke.alpha = (opacity * 255).toInt().coerceIn(0, 255)
     canvas.drawCircle(cx, cy, r - stroke.strokeWidth / 2f, stroke)
     stroke.shader = null
@@ -468,6 +494,48 @@ object GenreHudPainter {
         line(0.55f, 0.25f, 0.55f, 0.85f); line(0.05f, 0.25f, -0.25f, 0.85f)
         line(-0.2f, -0.1f, 0.45f, -0.25f)
         line(-0.8f, 0.95f, 0.85f, 0.95f)
+      }
+      HudIcon.ACAO -> { // mao aberta: acao / pegar item
+        rect.set(cx - 0.48f * s, cy - 0.05f * s, cx + 0.48f * s, cy + 0.92f * s)
+        canvas.drawRoundRect(rect, 0.22f * s, 0.22f * s, iconPaint)
+        line(-0.36f, -0.05f, -0.36f, -0.78f); line(-0.12f, -0.05f, -0.12f, -0.95f)
+        line(0.12f, -0.05f, 0.12f, -0.88f); line(0.36f, -0.05f, 0.36f, -0.68f)
+        line(-0.48f, 0.35f, -0.85f, 0.02f)
+      }
+      HudIcon.TROCAR_ARMA -> { // duas setas opostas: alternar arma
+        line(-0.85f, -0.38f, 0.62f, -0.38f)
+        line(0.34f, -0.66f, 0.66f, -0.38f); line(0.34f, -0.10f, 0.66f, -0.38f)
+        line(0.85f, 0.38f, -0.62f, 0.38f)
+        line(-0.34f, 0.10f, -0.66f, 0.38f); line(-0.34f, 0.66f, -0.66f, 0.38f)
+      }
+      HudIcon.MEDKIT -> { // maleta com cruz
+        rect.set(cx - 0.85f * s, cy - 0.45f * s, cx + 0.85f * s, cy + 0.82f * s)
+        canvas.drawRoundRect(rect, 0.16f * s, 0.16f * s, iconPaint)
+        line(-0.32f, -0.45f, -0.32f, -0.78f); line(0.32f, -0.45f, 0.32f, -0.78f)
+        line(-0.32f, -0.78f, 0.32f, -0.78f)
+        line(0f, -0.12f, 0f, 0.52f); line(-0.32f, 0.20f, 0.32f, 0.20f)
+      }
+      HudIcon.ADRENALINA -> { // raio de energia
+        path.moveTo(cx + 0.18f * s, cy - 1.0f * s)
+        path.lineTo(cx - 0.52f * s, cy + 0.12f * s)
+        path.lineTo(cx - 0.02f * s, cy + 0.12f * s)
+        path.lineTo(cx - 0.18f * s, cy + 1.0f * s)
+        path.lineTo(cx + 0.55f * s, cy - 0.16f * s)
+        path.lineTo(cx + 0.04f * s, cy - 0.16f * s)
+        path.close(); canvas.drawPath(path, iconPaint)
+      }
+      HudIcon.CORONHADA -> { // maozinha de soco (RS)
+        rect.set(cx - 0.62f * s, cy - 0.55f * s, cx + 0.62f * s, cy + 0.35f * s)
+        canvas.drawRoundRect(rect, 0.28f * s, 0.28f * s, iconPaint)
+        line(-0.3f, -0.55f, -0.3f, 0.1f); line(0.02f, -0.55f, 0.02f, 0.1f); line(0.34f, -0.55f, 0.34f, 0.1f)
+        line(-0.35f, 0.35f, -0.35f, 0.9f); line(0.35f, 0.35f, 0.35f, 0.9f); line(-0.35f, 0.9f, 0.35f, 0.9f)
+        line(0.78f, -0.85f, 0.95f, -1.02f); line(0.95f, -0.55f, 1.12f, -0.62f)
+      }
+      HudIcon.ORDEM -> { // esquadrao: dois soldados + seta de avanco
+        circle(-0.42f, -0.48f, 0.30f); circle(0.38f, -0.48f, 0.30f)
+        arc(-0.42f, 0.55f, 0.42f, 180f, 180f); arc(0.38f, 0.55f, 0.42f, 180f, 180f)
+        line(-0.85f, 0.92f, 0.55f, 0.92f)
+        line(0.55f, 0.92f, 0.95f, 0.92f); line(0.72f, 0.68f, 0.98f, 0.92f); line(0.72f, 1.16f, 0.98f, 0.92f)
       }
       HudIcon.SOCO -> { // punho
         rect.set(cx - 0.62f * s, cy - 0.55f * s, cx + 0.62f * s, cy + 0.35f * s)
