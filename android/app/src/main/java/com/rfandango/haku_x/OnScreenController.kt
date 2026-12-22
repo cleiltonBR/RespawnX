@@ -220,6 +220,10 @@ class OnScreenController @JvmOverloads constructor(
   private var cameraLastY = 0f
   private var cameraLastMs = 0L
   private val cameraAxis = PointF()
+  // Velocidade suavizada do dedo (px/ms), vetorial: a direção do deslize
+  // é preservada em qualquer ângulo, sem travar nos eixos cardeais.
+  private var cameraVelX = 0f
+  private var cameraVelY = 0f
 
   /** Only the jewel shows (a gamepad is attached, or the user hid the controls). */
   var minimal = false
@@ -614,6 +618,12 @@ class OnScreenController @JvmOverloads constructor(
             if (stick >= 0) {
               moveStick(stick, event.getHistoricalX(i, h), event.getHistoricalY(i, h), t, emit = false)
             }
+            // A câmera também consome o caminho real do dedo, não só a
+            // amostra mais recente de cada evento (senão o deslize anda
+            // aos saltos do tamanho do frame).
+            if (p == cameraPointer) {
+              cameraMove(event.getHistoricalX(i, h), event.getHistoricalY(i, h), t, emit = false)
+            }
           }
         }
         for (i in 0 until event.pointerCount) {
@@ -670,7 +680,9 @@ class OnScreenController @JvmOverloads constructor(
       ) {
         cameraPointer = pointer
         cameraLastX = x; cameraLastY = y; cameraLastMs = timeMs
+        cameraVelX = 0f; cameraVelY = 0f
         removeCallbacks(cameraDecay)
+        removeCallbacks(cameraIdle)
       }
       return
     }
@@ -713,10 +725,16 @@ class OnScreenController @JvmOverloads constructor(
       return
     }
     heldGenre.entries.firstOrNull { it.value == pointer }?.let { (fid, _) ->
-      val f = GenreHud.functions(hudConfig.genre).firstOrNull { it.id == fid }
-      if (f != null) {
-        val size = hudConfig.size.coerceIn(0.6f, 1.6f)
-        if (hypot(x - f.xFrac * width, y - f.yFrac * height) > f.rFrac * height * size * 1.45f) {
+      // Mesma geometria do toque e do desenho: posição/tamanho EDITADOS.
+      // Antes comparava com a posição de fábrica, então botão movido no
+      // editor soltava com qualquer micro-movimento do dedo — segurar
+      // Mira+Atirar juntos falhava, às vezes até um botão só.
+      val geo = genreGeoOf(fid)
+      if (geo != null) {
+        val (cx, cy, r) = geo
+        // Histerese larga (1,6x o raio): tremida do dedo segurando o
+        // botão não solta; deslizar para outro botão livre continua trocando.
+        if (hypot(x - cx, y - cy) > r * 1.6f) {
           releaseGenre(fid)
           genreHit(x, y)?.let { if (it.id !in heldGenre) pressGenre(it, pointer) }
         }
@@ -788,6 +806,7 @@ class OnScreenController @JvmOverloads constructor(
 
   private fun releaseAll() {
     cameraPointer = -1
+    cameraVelX = 0f; cameraVelY = 0f
     if (cameraAxis.x != 0f || cameraAxis.y != 0f) {
       cameraAxis.set(0f, 0f)
       listener?.onStickMoved(Stick.RIGHT, 0f, 0f)
@@ -1288,14 +1307,21 @@ class OnScreenController @JvmOverloads constructor(
     }
   }
 
-  /* Deslize de toque = analógico direito: velocidade do dedo vira eixo,
-   * com decaimento suave ao parar/soltar (como FPS mobile). */
+  /* Deslize de toque = analógico direito, como jogo mobile original: a
+   * câmera acompanha o dedo de forma suave e contínua, em qualquer
+   * direção. A velocidade do dedo vira eixo por uma curva que já vence a
+   * zona morta do jogo num deslize lento (antes o eixo era proporcional e
+   * ficava em 0,09-0,26 num deslize normal: só mexia arrastando rápido ou
+   * com a sensibilidade em 300%, e ainda aos trancos). */
   private val cameraDecay = object : Runnable {
     override fun run() {
       cameraAxis.x *= 0.78f
       cameraAxis.y *= 0.78f
+      cameraVelX *= 0.78f
+      cameraVelY *= 0.78f
       if (hypot(cameraAxis.x, cameraAxis.y) < 0.02f) {
         cameraAxis.set(0f, 0f)
+        cameraVelX = 0f; cameraVelY = 0f
         listener?.onStickMoved(Stick.RIGHT, 0f, 0f)
         return
       }
@@ -1304,28 +1330,42 @@ class OnScreenController @JvmOverloads constructor(
     }
   }
 
-  // Dedo parado na tela: sem MOVE novo o eixo congelava e a câmera girava
-  // sem parar. Se nada mover por 60 ms, o decaimento assume (como FPS mobile).
+  // Dedo parado na tela: a câmera para. Mas o decaimento só assume depois
+  // de 140 ms sem amostra — deslize lento gera eventos esparsos e, com os
+  // 60 ms de antes, o eixo colapsava entre um evento e outro com o dedo
+  // ainda deslizando (câmera aos trancos, sensação de travado).
   private val cameraIdle = Runnable {
     if (cameraPointer != -1) postOnAnimation(cameraDecay)
   }
 
-  private fun cameraMove(x: Float, y: Float, timeMs: Long) {
+  private fun cameraMove(x: Float, y: Float, timeMs: Long, emit: Boolean = true) {
     removeCallbacks(cameraDecay)
     removeCallbacks(cameraIdle)
-    postDelayed(cameraIdle, 60L)
+    postDelayed(cameraIdle, 140L)
     val dt = (timeMs - cameraLastMs).coerceIn(1L, 100L).toFloat()
-    val scale = height.coerceAtLeast(1) * 0.55f
-    // px/ms -> eixo: deslize rápido satura, lento mira fino. Ganho base 12
-    // (era 3.2: deslize normal gerava eixo 0,09-0,17, abaixo da zona morta
-    // típica dos jogos — a câmera praticamente não mexia).
-    val gain = 12f * hudConfig.cameraSensitivity.coerceIn(0.5f, 3f)
-    val vx = (x - cameraLastX) / dt * 16f / scale * gain
-    val vy = (y - cameraLastY) / dt * 16f / scale * gain
-    cameraAxis.x = (cameraAxis.x * 0.45f + vx * 0.55f).coerceIn(-1f, 1f)
-    cameraAxis.y = (cameraAxis.y * 0.45f + vy * 0.55f).coerceIn(-1f, 1f)
+    // Velocidade instantânea do dedo (px/ms), suavizada de leve no tempo
+    // (tau 35 ms) e vetorial: direção preservada em qualquer ângulo, sem
+    // clamp por eixo empurrando o movimento para cima/baixo/esquerda/direita.
+    val alpha = 1f - exp(-dt / 35f)
+    cameraVelX += ((x - cameraLastX) / dt - cameraVelX) * alpha
+    cameraVelY += ((y - cameraLastY) / dt - cameraVelY) * alpha
     cameraLastX = x; cameraLastY = y; cameraLastMs = timeMs
-    if (stickPointer[1] == -1) {
+    // Velocidade em alturas de tela por segundo -> magnitude do eixo.
+    // Curva saturante com expoente < 1: deslize lento já sai da zona
+    // morta e gira devagar, normal gira bem, rápido satura perto de 1.
+    // A 100%: ~300 px/s -> ~0,44; ~800 px/s -> ~0,75; ~2000 px/s -> ~0,96
+    // (numa tela de 1080 de altura). O slider 50-300% escala a curva.
+    val speed = hypot(cameraVelX, cameraVelY) * 1000f / height.coerceAtLeast(1)
+    val sens = hudConfig.cameraSensitivity.coerceIn(0.5f, 3f)
+    val mag = (1f - exp(-speed * 1.6f * sens)).pow(0.8f)
+    val velMag = hypot(cameraVelX, cameraVelY)
+    if (velMag > 0.001f && mag > 0.01f) {
+      cameraAxis.x = cameraVelX / velMag * mag
+      cameraAxis.y = cameraVelY / velMag * mag
+    } else {
+      cameraAxis.set(0f, 0f)
+    }
+    if (emit && stickPointer[1] == -1) {
       listener?.onStickMoved(Stick.RIGHT, cameraAxis.x, cameraAxis.y)
     }
   }
