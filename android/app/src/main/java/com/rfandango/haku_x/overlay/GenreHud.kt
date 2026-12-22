@@ -20,13 +20,20 @@ import kotlin.math.min
 
 /** Segunda etapa (2026-12-21): HUD de botões por gênero/função. */
 enum class HudGenre(val id: String, val label: String) {
-  TEMA("tema", "Estilo do tema"),
+  // AUTOMATICO = sem escolha do usuario: Medal of Honor/Call of Duty nascem
+  // no HUD de tiro, os demais no tradicional. TEMA ("tema", id antigo salvo)
+  // e a escolha explicita dos controles tradicionais/padrao do emulador
+  // (botoes normais coloridos do tema, dois analogicos e D-Pad) e precisa
+  // ser respeitada tambem no MOH -- antes ela era convertida em TIRO a
+  // forca e nao havia como voltar ao tradicional dentro do jogo.
+  AUTOMATICO("automatico", "Automático"),
+  TEMA("tema", "Tradicional (padrão do emulador)"),
   TIRO("tiro", "Tiro"),
   LUTA("luta", "Luta"),
   CORRIDA("corrida", "Corrida");
 
   companion object {
-    fun from(id: String?) = entries.firstOrNull { it.id == id } ?: TEMA
+    fun from(id: String?) = entries.firstOrNull { it.id == id } ?: AUTOMATICO
   }
 }
 
@@ -52,7 +59,7 @@ object GenreHud {
   private val B = OnScreenController.Button.entries
 
   fun functions(genre: HudGenre): List<HudFunction> = when (genre) {
-    HudGenre.TEMA -> emptyList()
+    HudGenre.AUTOMATICO, HudGenre.TEMA -> emptyList()
     // Mapeamento verdadeiro do Medal of Honor: European Assault (Xbox),
     // conferido com o Cleilton em 2026-12-21: Y pular, X agachar,
     // A acao/recarregar/pegar item, B trocar de arma, White medkit,
@@ -174,7 +181,7 @@ object GenreHud {
     }
     HudGenre.LUTA -> 6 + listOf("soco", "chute", "defesa", "especial", "pular").indexOf(functionId)
     HudGenre.CORRIDA -> 11 + listOf("acelerar", "frear", "nitro", "camera", "freio_mao").indexOf(functionId)
-    HudGenre.TEMA -> -1
+    HudGenre.AUTOMATICO, HudGenre.TEMA -> -1
   }
 
   fun quickCell(id: String): Int = when (id) {
@@ -198,7 +205,7 @@ class HudConfig {
   var map: Map<String, OnScreenController.Button> = emptyMap()
 
   fun buttonFor(f: HudFunction): OnScreenController.Button = map[f.id] ?: f.defaultButton
-  val active: Boolean get() = genre != HudGenre.TEMA
+  val active: Boolean get() = genre != HudGenre.TEMA && genre != HudGenre.AUTOMATICO
 }
 
 /**

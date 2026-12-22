@@ -146,7 +146,7 @@ class AppPrefs(context: Context) {
     set(v) { sp.edit().putFloat("touch_stick_sensitivity_right", v).apply() }
   // Segunda etapa: HUD de botões por gênero (global; por jogo em GameSettings).
   var hudGenre: String
-    get() = sp.getString("hud_genre", "tema") ?: "tema"
+    get() = sp.getString("hud_genre", "") ?: ""
     set(v) { sp.edit().putString("hud_genre", v).apply() }
   var hudColor: String
     get() = sp.getString("hud_color", "militar") ?: "militar"

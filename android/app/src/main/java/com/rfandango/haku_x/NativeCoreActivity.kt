@@ -1639,12 +1639,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       genre = HudGenre.from(run.hudGenre).let { chosen ->
         // Medal of Honor / Call of Duty já nascem com o HUD de tiro verde
         // militar, salvo escolha explícita do usuário (global ou do jogo).
-        if (chosen != HudGenre.TEMA) chosen else {
+        // Tradicional escolhido explicitamente vale tambem neles.
+        if (chosen != HudGenre.AUTOMATICO) chosen else {
           val name = gameName().lowercase()
           val key = gameKey()
           if ("medal of honor" in name || "call of duty" in name ||
             key.startsWith("4541005E") || key.startsWith("4541001A")
-          ) HudGenre.TIRO else chosen
+          ) HudGenre.TIRO else HudGenre.TEMA
         }
       }
       colorId = run.hudColor
@@ -2878,7 +2879,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         onValueChange = { prefs.hudDpadSize = 0.7f + it * 0.05f; applyHudConfig() },
       ).view)
       val genre = HudGenre.from(prefs.hudGenre)
-      if (genre != HudGenre.TEMA) {
+      if (genre != HudGenre.TEMA && genre != HudGenre.AUTOMATICO) {
         addQuickRow(container, TextView(this@NativeCoreActivity).apply {
           text = "Remapear funções (toque para trocar o botão):"
           setTextColor(pal.secondaryInt); textSize = 14f
