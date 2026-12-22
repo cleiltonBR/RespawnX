@@ -1,5 +1,9 @@
 package com.rfandango.haku_x.ui.mods
 
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -49,6 +53,23 @@ fun ModsScreen(gameKey: String, title: String, onBack: () -> Unit) {
     value.cheats.forEach { cheats[it.name] = choices.cheat(it.name) }
   }
   androidx.compose.runtime.LaunchedEffect(gameKey) { refreshChoices(game) }
+  var ipsStatus by remember(gameKey) { mutableStateOf("") }
+  val pickIps = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+    if (uri != null) {
+      scope.launch {
+        val name = withContext(Dispatchers.IO) {
+          runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+              ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+          }.getOrNull() ?: "patch.ips"
+        }
+        val result = withContext(Dispatchers.IO) { ModCatalog.importIps(context, gameKey, uri, name) }
+        ipsStatus = result.getOrElse { it.message ?: "Não foi possível importar o patch IPS." }
+        game = ModCatalog.load(context, gameKey)
+        refreshChoices(game)
+      }
+    }
+  }
 
   SubScreen(title = stringResource(R.string.mods_title), subtitle = title, onBack = onBack) { padding ->
     Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -75,6 +96,15 @@ fun ModsScreen(gameKey: String, title: String, onBack: () -> Unit) {
         },
       ) { Text(if (downloading) "Baixando..." else "Baixar / atualizar mods e patches") }
       if (status.isNotEmpty()) Text(status)
+      Section("Patch IPS seu")
+      Hint(
+        "Importe um arquivo .ips feito para esta mesma versão do jogo: ele é aplicado sobre o " +
+          "default.xbe ao iniciar e entra na lista de mods abaixo, para ligar e desligar. " +
+          "Um patch de outra versão pode travar o jogo ou não fazer efeito. Se o patch pedir " +
+          "truncate (mudar o tamanho do arquivo), isso é ignorado. Patch BPS não é suportado."
+      )
+      TextButton(onClick = { pickIps.launch(arrayOf("*/*")) }) { Text("Importar patch IPS…") }
+      if (ipsStatus.isNotEmpty()) Text(ipsStatus)
       if (game.isEmpty) EmptyText("Nenhum mod ou patch disponível localmente para este jogo.")
       if (game.mods.isNotEmpty()) {
         Section(stringResource(R.string.mods_section_mods))

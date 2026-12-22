@@ -15,14 +15,21 @@ import com.rfandango.haku_x.data.AppPrefs
 import com.rfandango.haku_x.data.CandidatoCard
 import com.rfandango.haku_x.data.DiscInfo
 import com.rfandango.haku_x.data.DiscInfoCache
+import com.rfandango.haku_x.data.FiltroBiblioteca
 import com.rfandango.haku_x.data.FolderManifest
 import com.rfandango.haku_x.data.Game
 import com.rfandango.haku_x.data.GameOverrides
 import com.rfandango.haku_x.data.GameScanner
 import com.rfandango.haku_x.data.GameSetting
+import com.rfandango.haku_x.data.ItemBiblioteca
+import com.rfandango.haku_x.data.OrdenacaoBiblioteca
 import com.rfandango.haku_x.data.PastaJogoException
 import com.rfandango.haku_x.data.Storage
+import com.rfandango.haku_x.data.TempoJogo
+import com.rfandango.haku_x.data.TempoJogoStore
 import com.rfandango.haku_x.data.escolherUmCardPorDisco
+import com.rfandango.haku_x.data.extensaoDoJogo
+import com.rfandango.haku_x.data.filtrarOrdenarBiblioteca
 import com.rfandango.haku_x.data.XisoConverter
 import com.rfandango.haku_x.data.XboxCoverCache
 import com.rfandango.haku_x.data.store.ArchiveXboxDownloads
@@ -59,6 +66,15 @@ data class LibraryState(
   /** By title: the disc's own, else the file's name. */
   val games: List<Game> = emptyList(),
   val query: String = "",
+  /** Busca/filtros/ordenação (LibraryQuery): backend pronto, a UI liga quando a prévia for aprovada. */
+  val ordenacao: OrdenacaoBiblioteca = OrdenacaoBiblioteca.NOME_AZ,
+  val somenteFavoritos: Boolean = false,
+  val regioesFiltro: Set<Int> = emptySet(),
+  val extensoesFiltro: Set<String> = emptySet(),
+  /** Tempo jogado por chave de jogo (TempoJogoStore), relido ao voltar do jogo. */
+  val tempos: Map<String, TempoJogo> = emptyMap(),
+  val favoritos: Set<String> = emptySet(),
+  val recentes: List<String> = emptyList(),
   /** What the discs read so far say (ID, regions, icon), by the game's URI. */
   val info: Map<Uri, DiscInfo> = emptyMap(),
   /** The discs' icons, decoded (LibraryViewModel.loadIcons), by the game's URI. */
@@ -80,7 +96,25 @@ data class LibraryState(
   val visibleGames: List<Game>
     get() {
       val shown = distinctTitles(onePerDisc())
-      return if (query.isBlank()) shown else shown.filter { it.title.contains(query.trim(), ignoreCase = true) }
+      val porUri = shown.associateBy { it.uri.toString() }
+      val itens = shown.map { game ->
+        val disc = info[game.uri]
+        val chaveJogo = GameOverrides.gameKey(disc?.titleId ?: 0L, disc?.version ?: 0L, game.relativePath)
+        ItemBiblioteca(
+          chave = game.uri.toString(),
+          chaveJogo = chaveJogo,
+          titulo = game.title,
+          caminhoRelativo = game.relativePath,
+          extensao = extensaoDoJogo(game.relativePath, game.formato),
+          regioes = disc?.regions ?: 0,
+          favorito = chaveJogo in favoritos,
+          posicaoRecente = recentes.indexOf(chaveJogo),
+          segundosJogados = tempos[chaveJogo]?.segundosTotais ?: 0,
+          ultimaVezMs = tempos[chaveJogo]?.ultimaVezMs ?: 0,
+        )
+      }
+      val filtro = FiltroBiblioteca(query, somenteFavoritos, regioesFiltro, extensoesFiltro, ordenacao)
+      return filtrarOrdenarBiblioteca(itens, filtro).mapNotNull { porUri[it.chave] }
     }
 
   /**
@@ -157,6 +191,7 @@ data class GameDeletion(
 
 class LibraryViewModel(app: Application) : AndroidViewModel(app) {
   private val prefs = AppPrefs(app)
+  private val tempoStore = TempoJogoStore(app)
   private val discInfo = DiscInfoCache(app)
   private val hddRoot = HddStore(app).root
   val coverSource: String get() = prefs.custom3dCoverSource
@@ -179,7 +214,14 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     if (prefs.gamesFolders != scannedFolders || prefs.automatic3dCovers != scannedAutomatic3dCovers) {
       refresh()
     }
-    _state.update { it.copy(dashboard = Dashboard.installed(hddRoot)) }
+    _state.update {
+      it.copy(
+        dashboard = Dashboard.installed(hddRoot),
+        tempos = tempoStore.todos(),
+        favoritos = prefs.favoriteGameKeys,
+        recentes = prefs.recentGameKeys,
+      )
+    }
   }
 
   /** The dashboard's files from the zip at uri onto C: (the library's dashboard button, none installed). */
@@ -294,6 +336,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
           info = info.toMap(),
           icons = icons,
           covers = emptyMap(),
+          tempos = tempoStore.todos(),
+          favoritos = prefs.favoriteGameKeys,
+          recentes = prefs.recentGameKeys,
         )
       }
 
@@ -519,6 +564,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         if (!otherCopyRemains && d.game.uri in gone) {
           prefs.favoriteGameKeys = prefs.favoriteGameKeys - key
           prefs.recentGameKeys = prefs.recentGameKeys.filter { it != key }
+          tempoStore.remover(key)
           runCatching { GameOverrides(app, key).clear() }
         }
       }
@@ -555,6 +601,24 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
   }
 
   fun setQuery(query: String) = _state.update { it.copy(query = query) }
+
+  fun setOrdenacao(ordenacao: OrdenacaoBiblioteca) = _state.update { it.copy(ordenacao = ordenacao) }
+
+  fun setSomenteFavoritos(somente: Boolean) = _state.update { it.copy(somenteFavoritos = somente) }
+
+  fun alternarRegiaoFiltro(bit: Int) = _state.update {
+    it.copy(regioesFiltro = if (bit in it.regioesFiltro) it.regioesFiltro - bit else it.regioesFiltro + bit)
+  }
+
+  fun alternarExtensaoFiltro(extensao: String) = _state.update {
+    it.copy(extensoesFiltro = if (extensao in it.extensoesFiltro) it.extensoesFiltro - extensao else it.extensoesFiltro + extensao)
+  }
+
+  /** Volta ao padrão de hoje: sem consulta, sem filtros, nome A-Z. */
+  fun limparFiltrosBiblioteca() = _state.update {
+    it.copy(query = "", ordenacao = OrdenacaoBiblioteca.NOME_AZ, somenteFavoritos = false,
+      regioesFiltro = emptySet(), extensoesFiltro = emptySet())
+  }
 
   fun setViewMode(mode: String) {
     val safe = mode.takeIf { it in setOf("grid", "list", "carousel") } ?: "grid"

@@ -69,6 +69,7 @@ import com.rfandango.haku_x.data.PastaJogoException
 import com.rfandango.haku_x.data.PlayerSlot
 import com.rfandango.haku_x.data.RunSettings
 import com.rfandango.haku_x.data.SaveStateStore
+import com.rfandango.haku_x.data.TempoJogoStore
 import com.rfandango.haku_x.data.XboxDisc
 import com.rfandango.haku_x.data.hdd.Dashboard
 import com.rfandango.haku_x.input.PadRouter
@@ -369,6 +370,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     )
     finish()
     RelaunchActivity.noCloseTransition(this)
+    pararContagemTempo()
     android.os.Process.killProcess(android.os.Process.myPid())
   }
 
@@ -616,6 +618,51 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    * when neither is (nativeSetPaused).
    */
   private var activityPaused = false
+
+  /**
+   * Tempo jogado (biblioteca): conta só com a activity em primeiro plano
+   * (onResume..onPause), com checkpoint a cada 30 s para um kill/crash não
+   * perder a sessão inteira. O menu rápido aberto conta como tempo de jogo
+   * (a activity segue resumed) — limite conhecido. Dashboard não registra.
+   */
+  private var sessaoInicioMs = 0L
+  private var sessaoRegistrada = false
+  private val tempoHandler = Handler(Looper.getMainLooper())
+  private val tempoCheckpoint = object : Runnable {
+    override fun run() {
+      registrarTempoJogado()
+      tempoHandler.postDelayed(this, 30_000)
+    }
+  }
+
+  private fun iniciarContagemTempo() {
+    if (dashboard) return
+    sessaoInicioMs = SystemClock.elapsedRealtime()
+    sessaoRegistrada = false
+    tempoHandler.removeCallbacks(tempoCheckpoint)
+    tempoHandler.postDelayed(tempoCheckpoint, 30_000)
+  }
+
+  /** Soma o trecho desde o último registro e recomeça o trecho. */
+  private fun registrarTempoJogado() {
+    if (dashboard || sessaoInicioMs == 0L) return
+    val agora = SystemClock.elapsedRealtime()
+    val segundos = (agora - sessaoInicioMs) / 1000
+    sessaoInicioMs = agora
+    if (segundos <= 0) return
+    runCatching {
+      TempoJogoStore(this).registrarTrecho(
+        gameKey(), segundos, System.currentTimeMillis(), novaSessao = !sessaoRegistrada,
+      )
+    }
+    sessaoRegistrada = true
+  }
+
+  private fun pararContagemTempo() {
+    tempoHandler.removeCallbacks(tempoCheckpoint)
+    registrarTempoJogado()
+    sessaoInicioMs = 0L
+  }
   /** Menu dialogs currently open: the emulation stops while one is open. A
    * set, not a counter: if a dialog's window goes away without its dismiss
    * listener firing, the stale entry is pruned in onResume instead of
@@ -737,6 +784,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     )
     finish()
     RelaunchActivity.noCloseTransition(this)
+    pararContagemTempo()
     android.os.Process.killProcess(android.os.Process.myPid())
   }
 
@@ -770,6 +818,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       fpsHandler.removeCallbacks(rumbleRunnable)
       fpsHandler.postDelayed(rumbleRunnable, RUMBLE_INTERVAL_MS)
     }
+    iniciarContagemTempo()
   }
 
   /**
@@ -796,6 +845,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   }
 
   override fun onPause() {
+    pararContagemTempo()
     fpsHandler.removeCallbacks(fpsRunnable)
     fpsHandler.removeCallbacks(fatalRunnable)
     fpsHandler.removeCallbacks(rumbleRunnable)
@@ -3682,6 +3732,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     )
     finish()
     RelaunchActivity.noCloseTransition(this)
+    pararContagemTempo()
     android.os.Process.killProcess(android.os.Process.myPid())
   }
 

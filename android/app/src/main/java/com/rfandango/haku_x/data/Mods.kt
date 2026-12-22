@@ -2,6 +2,7 @@ package com.rfandango.haku_x.data
 
 import android.content.Context
 import android.content.res.AssetManager
+import android.net.Uri
 import android.util.Log
 import org.json.JSONObject
 import java.io.File
@@ -23,6 +24,8 @@ data class ModInfo(
   val author: String,
   val patches: List<Pair<String, String>>,
   val refresh: Int = 0,
+  /** Um patch IPS importado pela pessoa (caminho do .ips); null: mod do catálogo. */
+  val ipsPath: String? = null,
 )
 
 /** A cheat (mods/README.md): its name, note, once, and its code lines as written. */
@@ -120,9 +123,125 @@ object ModCatalog {
     }
   }
 
-  /** Whether this disc release, or another release of the same title, has bundled or downloaded content. */
+  /** Whether this disc release, or another release of the same title, has bundled or downloaded
+   * content — or a user-imported IPS patch for this exact release. */
   fun has(context: Context, gameKey: String) =
-    localFolderResolved(context, gameKey) != null || folderResolved(context, gameKey) != null
+    localFolderResolved(context, gameKey) != null || folderResolved(context, gameKey) != null ||
+      userIpsMods(context, gameKey).isNotEmpty()
+
+  // ---- patch IPS da pessoa (importado na tela de mods) ----
+  // Guardado em mods/importados/<TITLEID.VERSÃO>/ips-<nome>/ (DataFolder
+  // "user_mods"): patch.ips + name.txt. Vale só para esta versão exata do
+  // disco — os offsets de um IPS são do default.xbe daquela versão.
+
+  private fun userIpsDir(context: Context, gameKey: String) =
+    DataFolder.file(context, "user_mods/${gameKey.uppercase(Locale.ROOT)}")
+
+  /** Os patches IPS importados deste jogo, como mods ligáveis (depois do catálogo). */
+  fun userIpsMods(context: Context, gameKey: String): List<ModInfo> {
+    val dir = userIpsDir(context, gameKey)
+    return dir.listFiles().orEmpty()
+      .filter { it.isDirectory && it.name.startsWith("ips-") && File(it, "patch.ips").isFile }
+      .sortedBy { it.name }
+      .map { d ->
+        val shown = runCatching { File(d, "name.txt").readText().trim() }.getOrNull()
+          ?.takeIf { it.isNotEmpty() } ?: d.name.removePrefix("ips-")
+        ModInfo(
+          id = d.name,
+          name = shown,
+          description = "Patch IPS importado por você, aplicado sobre o default.xbe ao iniciar o jogo.",
+          author = "",
+          patches = emptyList(),
+          ipsPath = File(d, "patch.ips").absolutePath,
+        )
+      }
+  }
+
+  private class IpsCheck(val records: Int, val bytes: Long, val truncate: Boolean)
+
+  /** A mesma validação do núcleo (native/core/mods.c), para recusar na importação. */
+  private fun checkIps(buf: ByteArray): Result<IpsCheck> {
+    fun fail(msg: String) = Result.failure<IpsCheck>(IllegalArgumentException(msg))
+    if (buf.size >= 4 && buf.copyOfRange(0, 4).contentEquals("BPS1".toByteArray()))
+      return fail("Este arquivo é um patch BPS, que não é suportado — só IPS. " +
+        "Se tiver o mesmo patch em .ips, importe ele.")
+    if (buf.size < 8 || !buf.copyOfRange(0, 5).contentEquals("PATCH".toByteArray()))
+      return fail("Este arquivo não é um patch IPS (falta o cabeçalho PATCH).")
+    var pos = 5
+    var records = 0
+    var bytes = 0L
+    while (true) {
+      if (buf.size - pos < 3) return fail("Patch IPS truncado (falta o EOF).")
+      val off = (buf[pos].toInt() and 0xFF shl 16) or (buf[pos + 1].toInt() and 0xFF shl 8) or
+        (buf[pos + 2].toInt() and 0xFF)
+      pos += 3
+      if (off == 0x454F46) break // "EOF"
+      if (buf.size - pos < 2) return fail("Patch IPS truncado num registro.")
+      var n = (buf[pos].toInt() and 0xFF shl 8) or (buf[pos + 1].toInt() and 0xFF)
+      pos += 2
+      if (n == 0) { // RLE: contagem + byte
+        if (buf.size - pos < 3) return fail("Patch IPS truncado num registro RLE.")
+        n = (buf[pos].toInt() and 0xFF shl 8) or (buf[pos + 1].toInt() and 0xFF)
+        pos += 3
+        if (n == 0) return fail("Patch IPS inválido (registro RLE com contagem zero).")
+      } else {
+        if (buf.size - pos < n) return fail("Patch IPS truncado nos dados de um registro.")
+        pos += n
+      }
+      records++
+      bytes += n
+      if (records > 1_000_000 || bytes > 64L * 1024 * 1024)
+        return fail("Patch IPS grande demais.")
+    }
+    val rest = buf.size - pos
+    if (rest != 0 && rest != 3) return fail("Patch IPS inválido (bytes sobrando depois do EOF).")
+    if (records == 0) return fail("Patch IPS sem nenhum registro.")
+    return Result.success(IpsCheck(records, bytes, rest == 3))
+  }
+
+  /**
+   * Importa um .ips escolhido pela pessoa para este jogo exato. Sucesso: a
+   * mensagem para mostrar (com o aviso do truncate, se houver); ele entra na
+   * lista como mod ligável, desligado até ser ligado.
+   */
+  fun importIps(context: Context, gameKey: String, uri: Uri, displayName: String): Result<String> {
+    val buf = try {
+      context.contentResolver.openInputStream(uri)?.use { input ->
+        val out = java.io.ByteArrayOutputStream()
+        val chunk = ByteArray(64 * 1024)
+        while (true) {
+          val n = input.read(chunk)
+          if (n < 0) break
+          out.write(chunk, 0, n)
+          if (out.size() > 32 * 1024 * 1024)
+            return Result.failure(IllegalArgumentException("Arquivo grande demais para um patch IPS (máximo 32 MB)."))
+        }
+        out.toByteArray()
+      } ?: return Result.failure(IllegalArgumentException("Não foi possível abrir o arquivo escolhido."))
+    } catch (e: Exception) {
+      return Result.failure(IllegalArgumentException("Não foi possível ler o arquivo: ${e.message}"))
+    }
+    val check = checkIps(buf).getOrElse { return Result.failure(it) }
+    val shown = displayName.substringAfterLast('/').removeSuffix(".ips").removeSuffix(".IPS")
+      .trim().ifEmpty { "Patch IPS" }
+    val slug = shown.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), "-").trim('-')
+      .take(40).ifEmpty { "patch" }
+    val dir = File(userIpsDir(context, gameKey), "ips-$slug")
+    return try {
+      dir.mkdirs()
+      File(dir, "patch.ips").writeBytes(buf)
+      File(dir, "name.txt").writeText(shown)
+      val trunc = if (check.truncate)
+        " Atenção: ele pede truncate (mudar o tamanho do arquivo), que é ignorado — " +
+          "se o patch depende disso, pode não funcionar direito."
+      else ""
+      Result.success(
+        "Patch IPS \"$shown\" importado: ${check.records} registros, ${check.bytes} bytes. " +
+          "Ligue ele na lista abaixo; vale a partir da próxima abertura do jogo.$trunc")
+    } catch (e: Exception) {
+      Result.failure(IllegalArgumentException("Não foi possível guardar o patch: ${e.message}"))
+    }
+  }
 
   /**
    * Downloads the curated files for one exact TitleID.version from this
@@ -224,23 +343,25 @@ object ModCatalog {
     }
   }
 
-  /** The disc's mods (by folder name) and cheats (in file order). */
+  /** The disc's mods (by folder name, the user's IPS patches after the catalog's)
+   * and cheats (in file order). */
   fun load(context: Context, gameKey: String): GameMods {
+    val user = userIpsMods(context, gameKey)
     val local = localFolderResolved(context, gameKey)
     if (local != null && local.isDirectory) {
       val mods = local.listFiles().orEmpty().filter { it.isDirectory }.sortedBy { it.name }
         .mapNotNull { dir -> File(dir, "mod.txt").takeIf { it.isFile }?.let { parseMod(dir.name, it.readText()) } }
       val cheats = File(local, "cheats.txt").takeIf { it.isFile }?.let { parseCheats(it.readText()) }.orEmpty()
-      return GameMods(mods, cheats)
+      return GameMods(mods + user, cheats)
     }
-    val dir = folderResolved(context, gameKey) ?: return GameMods(emptyList(), emptyList())
+    val dir = folderResolved(context, gameKey) ?: return GameMods(user, emptyList())
     val am = context.assets
     val base = "$ROOT/$dir"
     val mods = am.list(base).orEmpty().sorted().mapNotNull { id ->
       text(am, "$base/$id/mod.txt")?.let { parseMod(id, it) }
     }
     val cheats = text(am, "$base/cheats.txt")?.let { parseCheats(it) }.orEmpty()
-    return GameMods(mods, cheats)
+    return GameMods(mods + user, cheats)
   }
 
   private fun text(am: AssetManager, path: String): String? =
@@ -418,6 +539,7 @@ object ModRun {
     val lines = mutableListOf<String>()
     val on = game.mods.filter { choices.mod(it.id) }
     for (mod in on) {
+      if (mod.ipsPath != null) continue
       for ((disc, file) in ModCatalog.extract(context, gameKey, mod.id)) {
         lines += "file\t${disc.replace('/', '\\')}\t${file.absolutePath}"
       }
@@ -426,6 +548,12 @@ object ModRun {
       // a mod that is off too: a savestate saved with it on gets the disc's bytes back
       val kind = if (mod in on) "patch" else "patchoff"
       for ((xbe, line) in mod.patches) lines += "$kind\t$xbe\t${mod.id}\t$line"
+    }
+    // the user's IPS patches after the catalog's (on overlap the later wins);
+    // off ones too, for a savestate saved with them on
+    for (mod in game.mods) {
+      val ips = mod.ipsPath ?: continue
+      lines += "${if (mod in on) "ips" else "ipsoff"}\t${mod.id}\t$ips"
     }
     on.maxOfOrNull { it.refresh }?.takeIf { it > 0 }?.let { lines += "refresh\t$it" }
     for (c in game.cheats) {

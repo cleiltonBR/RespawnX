@@ -35,6 +35,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
@@ -113,6 +118,10 @@ import com.rfandango.haku_x.data.DiscInfo
 import com.rfandango.haku_x.data.Game
 import com.rfandango.haku_x.data.GameOverrides
 import com.rfandango.haku_x.data.ModCatalog
+import com.rfandango.haku_x.data.OrdenacaoBiblioteca
+import com.rfandango.haku_x.data.TempoJogo
+import com.rfandango.haku_x.data.TempoJogoCodec
+import com.rfandango.haku_x.data.extensaoDoJogo
 import com.rfandango.haku_x.data.SaveStateStore
 import com.rfandango.haku_x.data.Updates
 import com.rfandango.haku_x.data.XisoConverter
@@ -210,7 +219,8 @@ fun LibraryScreen(
           !state.folderReady -> Message(stringResource(R.string.library_no_folder)) {
             TextButton(onClick = onOpenSettings) { Text(stringResource(R.string.settings_games_folder_title)) }
           }
-          games.isEmpty() -> Message(
+          games.isEmpty() && state.query.isBlank() && !state.somenteFavoritos &&
+            state.regioesFiltro.isEmpty() && state.extensoesFiltro.isEmpty() -> Message(
             when (filter) {
               LibraryFilter.FAVORITES -> "Nenhum jogo favorito ainda — segure um jogo para adicioná-lo aos favoritos."
               LibraryFilter.HISTORY -> "Nenhum jogo jogado recentemente."
@@ -219,6 +229,22 @@ fun LibraryScreen(
           )
           else -> HomeLibrary(
             games = games,
+            totalGames = state.visibleGames.size.coerceAtLeast(games.size),
+            showControls = filter == LibraryFilter.ALL,
+            query = state.query,
+            ordenacao = state.ordenacao,
+            somenteFavoritos = state.somenteFavoritos,
+            regioesFiltro = state.regioesFiltro,
+            extensoesFiltro = state.extensoesFiltro,
+            formatosPresentes = state.games.map { extensaoDoJogo(it.relativePath, it.formato) }
+              .filter { it.isNotEmpty() }.distinct().sorted(),
+            tempos = state.tempos,
+            onQuery = vm::setQuery,
+            onOrdenacao = vm::setOrdenacao,
+            onSomenteFavoritos = vm::setSomenteFavoritos,
+            onAlternarRegiao = vm::alternarRegiaoFiltro,
+            onAlternarExtensao = vm::alternarExtensaoFiltro,
+            onLimparFiltros = vm::limparFiltrosBiblioteca,
             info = state.info,
             icons = state.icons,
             covers = state.covers,
@@ -283,6 +309,21 @@ fun LibraryScreen(
 @Composable
 private fun HomeLibrary(
   games: List<Game>,
+  totalGames: Int = games.size,
+  showControls: Boolean = false,
+  query: String = "",
+  ordenacao: OrdenacaoBiblioteca = OrdenacaoBiblioteca.NOME_AZ,
+  somenteFavoritos: Boolean = false,
+  regioesFiltro: Set<Int> = emptySet(),
+  extensoesFiltro: Set<String> = emptySet(),
+  formatosPresentes: List<String> = emptyList(),
+  tempos: Map<String, TempoJogo> = emptyMap(),
+  onQuery: (String) -> Unit = {},
+  onOrdenacao: (OrdenacaoBiblioteca) -> Unit = {},
+  onSomenteFavoritos: (Boolean) -> Unit = {},
+  onAlternarRegiao: (Int) -> Unit = {},
+  onAlternarExtensao: (String) -> Unit = {},
+  onLimparFiltros: () -> Unit = {},
   info: Map<Uri, DiscInfo>,
   icons: Map<Uri, ImageBitmap>,
   covers: Map<Uri, ImageBitmap>,
@@ -322,7 +363,27 @@ private fun HomeLibrary(
     RespawnBanner(landscape, bannerStatic, onDashboard)
     LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 16.dp)) {
     item(key = "library-label") {
-      Text("BIBLIOTECA", Modifier.padding(start = 16.dp, top = 10.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+      Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text("BIBLIOTECA", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+        Spacer(Modifier.weight(1f))
+        Text(
+          if (games.size == 1) "1 jogo" else "${games.size} jogos",
+          style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant,
+        )
+      }
+      if (showControls) BibliotecaControles(
+        query, ordenacao, somenteFavoritos, regioesFiltro, extensoesFiltro, formatosPresentes,
+        onQuery, onOrdenacao, onSomenteFavoritos, onAlternarRegiao, onAlternarExtensao, onLimparFiltros,
+      )
+      if (games.isEmpty()) Text(
+        "Nenhum jogo encontrado com essa busca/filtro.",
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp),
+        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+      )
     }
     val columns = if (landscape) 4 else 3
     items(games.chunked(columns), key = { row -> row.first().uri.toString() }) { row ->
@@ -334,6 +395,7 @@ private fun HomeLibrary(
             cover = covers[game.uri],
             icon = icons[game.uri],
             coverScale = coverScale,
+            tempo = tempos[gameKeyFor(game)],
             modifier = Modifier.weight(1f),
             onLaunch = onLaunch,
             onLongClick = {
@@ -516,6 +578,7 @@ private fun GridCard(
   cover: ImageBitmap?,
   icon: ImageBitmap?,
   coverScale: Float,
+  tempo: TempoJogo? = null,
   modifier: Modifier,
   onLaunch: (Game) -> Unit,
   onLongClick: () -> Unit,
@@ -553,7 +616,124 @@ private fun GridCard(
       textAlign = TextAlign.Center,
     )
     if (disc != null && disc.titleId != 0L) IdLine(disc, idStyle, prefix = "ID: ")
+    if (tempo != null && tempo.segundosTotais > 0) {
+      val ultima = TempoJogoCodec.ultimaVezTexto(tempo.ultimaVezMs, System.currentTimeMillis())
+      Text(
+        "\u23F1 " + TempoJogoCodec.formatarDuracao(tempo.segundosTotais) +
+          if (ultima.isEmpty()) "" else " \u00B7 $ultima",
+        style = MaterialTheme.typography.labelMedium.copy(color = HakuXGreen, fontWeight = FontWeight.Bold),
+        textAlign = TextAlign.Center,
+      )
+    }
   }
+}
+
+/** Busca + ordenar + filtros da biblioteca (prévia aprovada 2026-12-21):
+ * campo "Buscar jogo...", botão Ordenar com as opções e a fileira de
+ * chips Todos/Favoritos/Recentes/NTSC/PAL/formatos presentes. Tudo ligado
+ * ao LibraryViewModel/LibraryQuery — nada decorativo. */
+@Composable
+private fun BibliotecaControles(
+  query: String,
+  ordenacao: OrdenacaoBiblioteca,
+  somenteFavoritos: Boolean,
+  regioesFiltro: Set<Int>,
+  extensoesFiltro: Set<String>,
+  formatosPresentes: List<String>,
+  onQuery: (String) -> Unit,
+  onOrdenacao: (OrdenacaoBiblioteca) -> Unit,
+  onSomenteFavoritos: (Boolean) -> Unit,
+  onAlternarRegiao: (Int) -> Unit,
+  onAlternarExtensao: (String) -> Unit,
+  onLimparFiltros: () -> Unit,
+) {
+  val colors = MaterialTheme.colorScheme
+  var ordenarAberto by remember { mutableStateOf(false) }
+  fun rotulo(o: OrdenacaoBiblioteca) = when (o) {
+    OrdenacaoBiblioteca.NOME_AZ -> "Nome A-Z"
+    OrdenacaoBiblioteca.NOME_ZA -> "Nome Z-A"
+    OrdenacaoBiblioteca.RECENTES -> "Recentes"
+    OrdenacaoBiblioteca.MAIS_JOGADOS -> "Mais jogados"
+    OrdenacaoBiblioteca.ULTIMA_VEZ -> "Última vez"
+    OrdenacaoBiblioteca.FAVORITOS_PRIMEIRO -> "Favoritos primeiro"
+  }
+  Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      OutlinedTextField(
+        value = query,
+        onValueChange = onQuery,
+        modifier = Modifier.weight(1f),
+        placeholder = { Text("Buscar jogo...") },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Buscar jogo") },
+        singleLine = true,
+        shape = RoundedCornerShape(50),
+        colors = OutlinedTextFieldDefaults.colors(
+          focusedBorderColor = HakuXGreen,
+          unfocusedBorderColor = colors.outline,
+        ),
+      )
+      Box {
+        Column(
+          Modifier.clip(RoundedCornerShape(50))
+            .border(1.dp, HakuXGreen, RoundedCornerShape(50))
+            .background(HakuXGreen.copy(alpha = 0.18f))
+            .clickable { ordenarAberto = true }
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+          Text("Ordenar", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+          Text(rotulo(ordenacao), style = MaterialTheme.typography.labelLarge.copy(color = HakuXGreen, fontWeight = FontWeight.Bold))
+        }
+        DropdownMenu(expanded = ordenarAberto, onDismissRequest = { ordenarAberto = false }) {
+          for (o in OrdenacaoBiblioteca.entries) DropdownMenuItem(
+            text = { Text(rotulo(o)) },
+            onClick = { ordenarAberto = false; onOrdenacao(o) },
+          )
+        }
+      }
+    }
+    Spacer(Modifier.height(8.dp))
+    Row(
+      Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      val semFiltro = !somenteFavoritos && regioesFiltro.isEmpty() && extensoesFiltro.isEmpty() &&
+        ordenacao != OrdenacaoBiblioteca.RECENTES
+      ChipBiblioteca("Todos", semFiltro) { onLimparFiltros() }
+      ChipBiblioteca("Favoritos", somenteFavoritos) { onSomenteFavoritos(!somenteFavoritos) }
+      ChipBiblioteca("Recentes", ordenacao == OrdenacaoBiblioteca.RECENTES) {
+        onOrdenacao(if (ordenacao == OrdenacaoBiblioteca.RECENTES) OrdenacaoBiblioteca.NOME_AZ else OrdenacaoBiblioteca.RECENTES)
+      }
+      // NTSC = América do Norte + Japão; PAL = resto do mundo (bits do certificado).
+      ChipBiblioteca("NTSC", DiscInfo.REGION_NA in regioesFiltro) {
+        onAlternarRegiao(DiscInfo.REGION_NA); onAlternarRegiao(DiscInfo.REGION_JAPAN)
+      }
+      ChipBiblioteca("PAL", DiscInfo.REGION_REST_OF_WORLD in regioesFiltro) {
+        onAlternarRegiao(DiscInfo.REGION_REST_OF_WORLD)
+      }
+      for (formato in formatosPresentes) ChipBiblioteca(formato.uppercase(), formato in extensoesFiltro) {
+        onAlternarExtensao(formato)
+      }
+    }
+    Spacer(Modifier.height(10.dp))
+  }
+}
+
+@Composable
+private fun ChipBiblioteca(rotulo: String, selecionado: Boolean, onClick: () -> Unit) {
+  val colors = MaterialTheme.colorScheme
+  Text(
+    rotulo,
+    Modifier.clip(RoundedCornerShape(50))
+      .border(1.dp, if (selecionado) HakuXGreen else colors.outline, RoundedCornerShape(50))
+      .background(if (selecionado) HakuXGreen.copy(alpha = 0.22f) else Color.Transparent)
+      .clickable { onClick() }
+      .padding(horizontal = 16.dp, vertical = 8.dp),
+    style = MaterialTheme.typography.labelLarge.copy(
+      color = if (selecionado) HakuXGreen else colors.onSurface,
+      fontWeight = FontWeight.Bold,
+    ),
+  )
 }
 
 /** The long-press menu of one game: cover, settings, load state, mods, convert, favorites. */

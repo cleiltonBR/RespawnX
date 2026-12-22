@@ -40,14 +40,975 @@ static bool pread_all(int fd, void *buf, size_t len, uint64_t off)
     return true;
 }
 
+/* ---- compressed disc images: CSO, CCI and CHD v5 ----
+ * The scanner accepts .cso/.cci (and a .chd by its magic), so the core
+ * reads them as the ISO they wrap: every disc read goes through
+ * disc_read_at, which decompresses the block it lands in. Detection is
+ * by magic, never by name. A block is decoded into a two-slot cache
+ * under a mutex (reads come from several threads; decoding under the
+ * lock serializes them, which keeps the cache trivially safe).
+ *
+ * CSO/CISO: 24-byte little-endian header ("CISO", header size, logical
+ * size, block size, version, index shift), then a u32 index of block
+ * offsets (shifted left by the index shift) with one spare entry at
+ * the end, so a block's stored length is the next offset minus its
+ * own. Version 1: the index's top bit marks a block stored raw, the
+ * rest are deflate (raw, or zlib-wrapped by some writers). Version 2
+ * (maxcso's): a block stored at full size is raw, a shorter one is
+ * LZ4 when the top bit is set and deflate when it is clear.
+ *
+ * CCI (Cerbios): 32-byte little-endian header ("CCIM"), an index of
+ * u32 sector offsets (shifted left by 2) at the header's index offset,
+ * one spare entry at the end. The top bit is the opposite of CSO's:
+ * set means compressed. A compressed sector is a padding-length byte
+ * then a raw LZ4 block (no frame) for the 2048 bytes. A split CCI
+ * (.1.cci/.2.cci) is not read: one descriptor, one file.
+ *
+ * CHD v5 (MAME): 124-byte big-endian header ("MComprHD", four codec
+ * tags, logical size, map offset, hunk and unit sizes). With no codec
+ * the map is a u32 per hunk (offset / hunk size, 0 a hole of zeros).
+ * Otherwise the map is compressed: a 16-byte header (blob length,
+ * first data offset, CRC-16 of the expanded map, the bit widths of
+ * the length/self/parent fields), then one MSB-first bitstream
+ * holding a Huffman tree (16 symbols, RLE-coded lengths), one type
+ * symbol per hunk (with RLE runs) and then each hunk's fields. The
+ * expanded entry is type, length, offset and the hunk's CRC-16
+ * (IBM-3740: poly 0x1021, init 0xFFFF, as the map's own CRC). Hunk
+ * types: 0-3 the header's codecs, 4 stored raw, 5 the same as another
+ * hunk, 6 in a parent CHD (refused: there is no parent here), 7/8
+ * RLE runs in the type stream, 9-13 self/parent shortcuts the map
+ * decoder folds into 5/6. Of the codecs only 'zlib' is decoded (raw
+ * deflate, no zlib wrapper); 'lzma', 'flac', 'huff', 'zstd' and the
+ * CD codecs are named in the log and refused, never faked.
+ */
+
+#include <zlib.h>
+
+typedef enum ImgKind { IMG_CSO, IMG_CCI, IMG_CHD } ImgKind;
+
+typedef struct ChdEntry {
+    uint64_t offset;            /* in the file; type 5: the hunk it copies;
+                                   type 6: the parent unit; a hole: ~0 */
+    uint32_t length;            /* stored bytes (types 0-4) */
+    uint16_t crc;               /* of the decoded hunk, when has_crc */
+    uint8_t type;               /* 0-3 codec, 4 raw, 5 self, 6 parent */
+    bool has_crc;
+} ChdEntry;
+
+struct NcDiscImage {
+    ImgKind kind;
+    int fd;                     /* the disc's, not owned */
+    uint64_t file_size;
+    uint64_t logical_size;
+    uint32_t block_size;        /* CSO block, CCI sector, CHD hunk */
+    uint64_t nblocks;
+    /* CSO/CCI */
+    uint32_t *index;            /* nblocks + 1 entries, host order */
+    uint8_t version;            /* CSO 1 or 2 */
+    uint8_t shift;              /* index offset shift (CCI: 2) */
+    /* CHD */
+    uint32_t codecs[4];
+    ChdEntry *map;              /* nblocks entries */
+    uint8_t *scratch;           /* one stored block, under mu */
+    size_t scratch_cap;
+    unsigned logged_codecs;     /* codec slots already refused in the log */
+    bool logged_parent;
+    bool logged_crc;
+    pthread_mutex_t mu;
+    struct {
+        uint64_t block;         /* ~0: empty */
+        uint8_t *data;          /* block_size bytes */
+        uint64_t used;
+    } cache[2];
+    uint64_t tick;
+};
+
+static uint16_t img_rd_le16(const uint8_t *p)
+{
+    return (uint16_t)(p[0] | (p[1] << 8));
+}
+
+static uint32_t img_rd_le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+           ((uint32_t)p[3] << 24);
+}
+
+static uint64_t img_rd_le64(const uint8_t *p)
+{
+    return (uint64_t)img_rd_le32(p) | ((uint64_t)img_rd_le32(p + 4) << 32);
+}
+
+static uint16_t img_rd_be16(const uint8_t *p)
+{
+    return (uint16_t)((p[0] << 8) | p[1]);
+}
+
+static uint32_t img_rd_be32(const uint8_t *p)
+{
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+}
+
+static uint64_t img_rd_be48(const uint8_t *p)
+{
+    uint64_t v = 0;
+    for (int i = 0; i < 6; i++) {
+        v = (v << 8) | p[i];
+    }
+    return v;
+}
+
+static uint64_t img_rd_be64(const uint8_t *p)
+{
+    return ((uint64_t)img_rd_be32(p) << 32) | img_rd_be32(p + 4);
+}
+
+/* CRC-16/IBM-3740, CHD's checksum for the map and for each hunk. */
+static uint16_t img_crc16(const uint8_t *p, size_t len)
+{
+    uint16_t crc = 0xFFFF;
+    for (size_t i = 0; i < len; i++) {
+        crc ^= (uint16_t)p[i] << 8;
+        for (int b = 0; b < 8; b++) {
+            crc = crc & 0x8000 ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
+        }
+    }
+    return crc;
+}
+
+/* A raw LZ4 block (no frame), decoded with every bound checked: the
+ * literal and match lengths, the match offset against what has been
+ * produced. Output stops at dst_cap (a block whose logical tail is
+ * shorter than the block decodes to its prefix); trailing bytes after
+ * a full output are padding and ignored. *out_len is what was
+ * produced; false is a malformed stream. */
+static bool img_lz4_block(const uint8_t *src, size_t src_len, uint8_t *dst, size_t dst_cap,
+                          size_t *out_len)
+{
+    size_t ip = 0, op = 0;
+    while (ip < src_len && op < dst_cap) {
+        const uint8_t token = src[ip++];
+        size_t lit = token >> 4;
+        if (lit == 15) {
+            uint8_t b;
+            do {
+                if (ip >= src_len) {
+                    return false;
+                }
+                b = src[ip++];
+                lit += b;
+                if (lit > src_len) {    /* literals cannot outrun the input */
+                    return false;
+                }
+            } while (b == 255);
+        }
+        if (lit > src_len - ip) {
+            return false;
+        }
+        const size_t take = lit < dst_cap - op ? lit : dst_cap - op;
+        memcpy(dst + op, src + ip, take);
+        ip += lit;
+        op += take;
+        if (op == dst_cap || ip == src_len) {
+            break;                      /* full, or the final literals */
+        }
+        if (src_len - ip < 2) {
+            return false;
+        }
+        const size_t off = img_rd_le16(src + ip);
+        ip += 2;
+        if (!off || off > op) {
+            return false;
+        }
+        size_t match = (token & 15) + 4;
+        if ((token & 15) == 15) {
+            uint8_t b;
+            do {
+                if (ip >= src_len) {
+                    return false;
+                }
+                b = src[ip++];
+                match += b;
+                if (match > dst_cap + 19) {
+                    match = dst_cap + 19;   /* saturate: only the prefix is kept */
+                }
+            } while (b == 255);
+        }
+        const size_t mtake = match < dst_cap - op ? match : dst_cap - op;
+        for (size_t i = 0; i < mtake; i++) {
+            dst[op] = dst[op - off];
+            op++;
+        }
+    }
+    *out_len = op;
+    return true;
+}
+
+/* One deflate stream into dst_cap bytes. Success is a stream that ends
+ * or fills the output (a padded block); the caller checks the length. */
+static bool img_inflate(const uint8_t *src, size_t src_len, uint8_t *dst, size_t dst_cap,
+                        size_t *out_len, int window_bits)
+{
+    if (src_len > 0xFFFFFFFFu || dst_cap > 0xFFFFFFFFu) {
+        return false;
+    }
+    z_stream zs;
+    memset(&zs, 0, sizeof(zs));
+    if (inflateInit2(&zs, window_bits) != Z_OK) {
+        return false;
+    }
+    zs.next_in = (Bytef *)src;
+    zs.avail_in = (uInt)src_len;
+    zs.next_out = dst;
+    zs.avail_out = (uInt)dst_cap;
+    int ret;
+    do {
+        ret = inflate(&zs, Z_NO_FLUSH);
+    } while (ret == Z_OK && zs.avail_out && zs.avail_in);
+    *out_len = zs.total_out;
+    inflateEnd(&zs);
+    return ret == Z_STREAM_END || !zs.avail_out;
+}
+
+static NcDiscImage *img_alloc(ImgKind kind, int fd, uint64_t file_size, uint64_t logical,
+                              uint32_t block_size, size_t scratch_cap)
+{
+    NcDiscImage *im = calloc(1, sizeof(*im));
+    if (!im) {
+        return NULL;
+    }
+    im->kind = kind;
+    im->fd = fd;
+    im->file_size = file_size;
+    im->logical_size = logical;
+    im->block_size = block_size;
+    im->nblocks = (logical + block_size - 1) / block_size;
+    im->scratch_cap = scratch_cap;
+    im->scratch = malloc(scratch_cap);
+    im->cache[0].data = malloc(block_size);
+    im->cache[1].data = malloc(block_size);
+    im->cache[0].block = im->cache[1].block = ~0ull;
+    if (!im->scratch || !im->cache[0].data || !im->cache[1].data) {
+        free(im->scratch);
+        free(im->cache[0].data);
+        free(im->cache[1].data);
+        free(im);
+        return NULL;
+    }
+    pthread_mutex_init(&im->mu, NULL);
+    return im;
+}
+
+static void img_free(NcDiscImage *im)
+{
+    if (!im) {
+        return;
+    }
+    free(im->index);
+    free(im->map);
+    free(im->scratch);
+    free(im->cache[0].data);
+    free(im->cache[1].data);
+    pthread_mutex_destroy(&im->mu);
+    free(im);
+}
+
+/* The CSO/CCI index, read and checked: offsets (top bit masked out,
+ * shifted) inside the file and never going backwards, so a truncated
+ * or split image is refused at open, not mid-game. */
+static bool img_read_index(NcDiscImage *im, uint64_t index_off, const char *what)
+{
+    if (im->nblocks > 32000000ull) {
+        nc_log("hakuX-native", "disc: %s: %llu blocos, demais para o índice em memória", what,
+               (unsigned long long)im->nblocks);
+        return false;
+    }
+    const uint64_t bytes = (im->nblocks + 1) * 4;
+    if (index_off > im->file_size || bytes > im->file_size - index_off) {
+        nc_log("hakuX-native", "disc: %s: o índice não cabe no arquivo (imagem truncada ou "
+               "dividida em partes, que não é suportada)", what);
+        return false;
+    }
+    im->index = malloc(bytes);
+    if (!im->index || !pread_all(im->fd, im->index, bytes, index_off)) {
+        nc_log("hakuX-native", "disc: %s: não foi possível ler o índice", what);
+        return false;
+    }
+    uint64_t prev = 0;
+    for (uint64_t i = 0; i <= im->nblocks; i++) {
+        uint8_t raw[4];
+        memcpy(raw, (uint8_t *)im->index + i * 4, 4);
+        im->index[i] = img_rd_le32(raw);
+        const uint64_t off = (uint64_t)(im->index[i] & 0x7FFFFFFFu) << im->shift;
+        if (off > im->file_size || (i && off < prev)) {
+            nc_log("hakuX-native", "disc: %s: índice inválido no bloco %llu (imagem truncada "
+                   "ou dividida em partes, que não é suportada)", what,
+                   (unsigned long long)i);
+            return false;
+        }
+        prev = off;
+    }
+    return true;
+}
+
+static NcDiscImage *img_open_cso(int fd, uint64_t file_size, const uint8_t hdr[24])
+{
+    const uint32_t header_size = img_rd_le32(hdr + 4);
+    const uint64_t logical = img_rd_le64(hdr + 8);
+    const uint32_t block_size = img_rd_le32(hdr + 16);
+    const uint8_t version = hdr[20], shift = hdr[21];
+    if (version != 1 && version != 2) {
+        nc_log("hakuX-native", "disc: CSO versão %u não suportada (só 1 e 2)", version);
+        return NULL;
+    }
+    if (!logical || logical > (1ull << 40) || block_size < 512 || block_size > (4u << 20) ||
+        (block_size & (block_size - 1)) || shift > 16) {
+        nc_log("hakuX-native", "disc: CSO inválido (tamanho %llu, bloco %u, deslocamento %u)",
+               (unsigned long long)logical, block_size, shift);
+        return NULL;
+    }
+    NcDiscImage *im = img_alloc(IMG_CSO, fd, file_size, logical, block_size,
+                                block_size + block_size / 8 + (1u << shift) + 64);
+    if (!im) {
+        return NULL;
+    }
+    im->version = version;
+    im->shift = shift;
+    /* Some writers leave header_size unreliable; the index follows the
+     * 24-byte header unless a sane larger header says otherwise. */
+    const uint64_t index_off = header_size >= 24 && header_size <= 65536 ? header_size : 24;
+    if (!img_read_index(im, index_off, "CSO")) {
+        img_free(im);
+        return NULL;
+    }
+    nc_log("hakuX-native", "disc: imagem CSO v%u, %llu bytes lógicos, bloco de %u bytes",
+           version, (unsigned long long)logical, block_size);
+    return im;
+}
+
+static NcDiscImage *img_open_cci(int fd, uint64_t file_size, const uint8_t hdr[32])
+{
+    const uint32_t header_size = img_rd_le32(hdr + 4);
+    const uint64_t logical = img_rd_le64(hdr + 8);
+    const uint64_t index_off = img_rd_le64(hdr + 16);
+    const uint32_t block_size = img_rd_le32(hdr + 24);
+    const uint8_t version = hdr[28], shift = hdr[29];
+    if (header_size != 32 || block_size != NC_XDVDFS_SECTOR || version != 1 || shift != 2) {
+        nc_log("hakuX-native", "disc: CCI variante não suportada (cabeçalho %u, bloco %u, "
+               "versão %u, deslocamento %u)", header_size, block_size, version, shift);
+        return NULL;
+    }
+    if (!logical || logical > (1ull << 40)) {
+        nc_log("hakuX-native", "disc: CCI inválido (tamanho %llu)",
+               (unsigned long long)logical);
+        return NULL;
+    }
+    NcDiscImage *im = img_alloc(IMG_CCI, fd, file_size, logical, NC_XDVDFS_SECTOR, 8192);
+    if (!im) {
+        return NULL;
+    }
+    im->version = version;
+    im->shift = shift;
+    if (!img_read_index(im, index_off, "CCI")) {
+        img_free(im);
+        return NULL;
+    }
+    nc_log("hakuX-native", "disc: imagem CCI, %llu bytes lógicos", (unsigned long long)logical);
+    return im;
+}
+
+/* The CHD map's bitstream: MSB first, zero-padded past the end with
+ * the overflow remembered, so a short blob fails instead of reading
+ * past it. */
+typedef struct ImgBits {
+    const uint8_t *p;
+    size_t len;
+    size_t bytepos;
+    uint64_t acc;
+    int accbits;
+    bool overflow;
+} ImgBits;
+
+static uint32_t img_bits_read(ImgBits *b, int n)
+{
+    if (!n) {
+        return 0;
+    }
+    while (b->accbits < n) {
+        uint8_t byte = 0;
+        if (b->bytepos < b->len) {
+            byte = b->p[b->bytepos++];
+        } else {
+            b->overflow = true;
+        }
+        b->acc = (b->acc << 8) | byte;
+        b->accbits += 8;
+    }
+    b->accbits -= n;
+    const uint32_t v = (uint32_t)(b->acc >> b->accbits) &
+                       (n == 32 ? 0xFFFFFFFFu : (1u << n) - 1);
+    b->acc &= b->accbits ? (1ull << b->accbits) - 1 : 0;
+    return v;
+}
+
+/* The map's Huffman tree: 16 type symbols, code lengths RLE-coded in
+ * 4-bit entries (a 1 escapes: another 1 is a single length-1, any
+ * other value repeats that many + 3 times). Codes are canonical with
+ * the lowest codes on the longest lengths — the opposite of deflate's
+ * order, and the one place a CHD reader silently goes wrong. */
+typedef struct ImgHuff {
+    uint8_t len[16];
+    uint16_t code[16];
+} ImgHuff;
+
+static bool img_huff_import(ImgHuff *h, ImgBits *bits)
+{
+    memset(h, 0, sizeof(*h));
+    int node = 0;
+    while (node < 16) {
+        uint32_t v = img_bits_read(bits, 4);
+        if (v != 1) {
+            h->len[node++] = (uint8_t)v;
+            continue;
+        }
+        v = img_bits_read(bits, 4);
+        if (v == 1) {
+            h->len[node++] = 1;
+            continue;
+        }
+        uint32_t rep = img_bits_read(bits, 4) + 3;
+        if (rep > (uint32_t)(16 - node)) {
+            return false;
+        }
+        while (rep--) {
+            h->len[node++] = (uint8_t)v;
+        }
+    }
+    if (bits->overflow) {
+        return false;
+    }
+    uint32_t hist[9] = {0}, start[9] = {0};
+    for (int i = 0; i < 16; i++) {
+        if (h->len[i] > 8) {
+            return false;
+        }
+        hist[h->len[i]]++;
+    }
+    if (hist[0] == 16) {
+        return false;                   /* no symbol can be decoded */
+    }
+    uint32_t cur = 0;
+    for (int len = 8; len >= 1; len--) {
+        const uint32_t next = (cur + hist[len]) >> 1;
+        if (len != 1 && next * 2 != cur + hist[len]) {
+            return false;               /* not a tree the writer could make */
+        }
+        start[len] = cur;
+        if (start[len] + hist[len] > (1u << len)) {
+            return false;               /* oversubscribed */
+        }
+        cur = next;
+    }
+    for (int i = 0; i < 16; i++) {
+        if (h->len[i]) {
+            h->code[i] = (uint16_t)start[h->len[i]]++;
+        }
+    }
+    return true;
+}
+
+static int img_huff_decode(const ImgHuff *h, ImgBits *bits)
+{
+    uint32_t code = 0;
+    for (int len = 1; len <= 8; len++) {
+        code = (code << 1) | img_bits_read(bits, 1);
+        for (int i = 0; i < 16; i++) {
+            if (h->len[i] == len && h->code[i] == code) {
+                return i;
+            }
+        }
+    }
+    return -1;                          /* an incomplete tree's dead prefix */
+}
+
+static void img_codec_name(uint32_t tag, char out[8])
+{
+    for (int i = 0; i < 4; i++) {
+        const uint8_t c = (uint8_t)(tag >> (24 - 8 * i));
+        out[i] = c >= 0x20 && c < 0x7F ? (char)c : '?';
+    }
+    out[4] = 0;
+}
+
+static NcDiscImage *img_open_chd(int fd, uint64_t file_size, const uint8_t hdr[124])
+{
+    const uint32_t header_len = img_rd_be32(hdr + 8);
+    const uint32_t version = img_rd_be32(hdr + 12);
+    if (version != 5) {
+        nc_log("hakuX-native", "disc: CHD versão %u não suportada (só a 5)", version);
+        return NULL;
+    }
+    const uint64_t logical = img_rd_be64(hdr + 32);
+    const uint64_t map_off = img_rd_be64(hdr + 40);
+    const uint32_t hunk = img_rd_be32(hdr + 56);
+    const uint32_t unit = img_rd_be32(hdr + 60);
+    if (header_len < 124 || !logical || logical > (1ull << 40) || hunk < 512 ||
+        hunk > (16u << 20) || !unit || unit > hunk) {
+        nc_log("hakuX-native", "disc: CHD inválido (cabeçalho %u, tamanho %llu, hunk %u, "
+               "unidade %u)", header_len, (unsigned long long)logical, hunk, unit);
+        return NULL;
+    }
+    NcDiscImage *im = img_alloc(IMG_CHD, fd, file_size, logical, hunk,
+                                hunk + hunk / 8 + 64);
+    if (!im) {
+        return NULL;
+    }
+    for (int i = 0; i < 4; i++) {
+        im->codecs[i] = img_rd_be32(hdr + 16 + 4 * i);
+    }
+    if (im->nblocks > 8000000ull) {
+        nc_log("hakuX-native", "disc: CHD com %llu hunks, demais para o mapa em memória",
+               (unsigned long long)im->nblocks);
+        img_free(im);
+        return NULL;
+    }
+    im->map = calloc(im->nblocks, sizeof(*im->map));
+    if (!im->map) {
+        img_free(im);
+        return NULL;
+    }
+    for (int i = 0; i < 4; i++) {
+        if (im->codecs[i] && im->codecs[i] != 0x7A6C6962u /* 'zlib' */) {
+            char name[8];
+            img_codec_name(im->codecs[i], name);
+            nc_log("hakuX-native", "disc: CHD com codec '%s' no slot %d, que não é suportado "
+                   "(só 'zlib' e hunks sem compressão); hunks dele vão falhar", name, i);
+        }
+    }
+    if (!im->codecs[0]) {
+        /* Uncompressed: a u32 per hunk, its offset in hunks; 0 is a
+         * hole of zeros, not the file's start. */
+        const uint64_t bytes = im->nblocks * 4;
+        uint8_t *raw = malloc(bytes);
+        if (!raw || map_off > file_size || bytes > file_size - map_off ||
+            !pread_all(fd, raw, bytes, map_off)) {
+            nc_log("hakuX-native", "disc: CHD sem compressão: o mapa não cabe no arquivo");
+            free(raw);
+            img_free(im);
+            return NULL;
+        }
+        for (uint64_t i = 0; i < im->nblocks; i++) {
+            const uint32_t v = img_rd_be32(raw + i * 4);
+            ChdEntry *e = &im->map[i];
+            e->type = 4;
+            e->length = hunk;
+            e->offset = v ? (uint64_t)v * hunk : ~0ull;
+            if (v && (e->offset > file_size || hunk > file_size - e->offset)) {
+                nc_log("hakuX-native", "disc: CHD sem compressão: hunk %llu fora do arquivo",
+                       (unsigned long long)i);
+                free(raw);
+                img_free(im);
+                return NULL;
+            }
+        }
+        free(raw);
+        nc_log("hakuX-native", "disc: imagem CHD v5 sem compressão, %llu bytes lógicos, "
+               "hunk de %u bytes", (unsigned long long)logical, hunk);
+        return im;
+    }
+    uint8_t mh[16];
+    if (map_off > file_size || sizeof(mh) > file_size - map_off ||
+        !pread_all(fd, mh, sizeof(mh), map_off)) {
+        nc_log("hakuX-native", "disc: CHD: o mapa não cabe no arquivo");
+        img_free(im);
+        return NULL;
+    }
+    const uint32_t mapbytes = img_rd_be32(mh);
+    const uint64_t first_off = img_rd_be48(mh + 4);
+    const uint16_t map_crc = img_rd_be16(mh + 10);
+    const int lengthbits = mh[12], selfbits = mh[13], parentbits = mh[14];
+    if (!mapbytes || map_off + 16 > file_size || mapbytes > file_size - (map_off + 16) ||
+        first_off > file_size || lengthbits > 32 || selfbits > 32 || parentbits > 32) {
+        nc_log("hakuX-native", "disc: CHD: cabeçalho do mapa inválido (%u bytes de mapa, "
+               "larguras %d/%d/%d)", mapbytes, lengthbits, selfbits, parentbits);
+        img_free(im);
+        return NULL;
+    }
+    uint8_t *blob = malloc(mapbytes);
+    if (!blob || !pread_all(fd, blob, mapbytes, map_off + 16)) {
+        free(blob);
+        img_free(im);
+        return NULL;
+    }
+    ImgBits bits = {blob, mapbytes, 0, 0, 0, false};
+    ImgHuff huff;
+    bool ok = img_huff_import(&huff, &bits);
+    /* Pass 1: one type per hunk. An RLE symbol repeats the previous
+     * type for this hunk and 2+n (small) or 18+16*hi+lo (large) more,
+     * the counts themselves Huffman symbols. */
+    int lastcomp = 0;
+    uint32_t repcount = 0;
+    for (uint64_t i = 0; ok && i < im->nblocks; i++) {
+        if (repcount) {
+            im->map[i].type = (uint8_t)lastcomp;
+            repcount--;
+            continue;
+        }
+        const int v = img_huff_decode(&huff, &bits);
+        if (v < 0 || v > 13) {
+            ok = false;
+        } else if (v == 7) {
+            const int n = img_huff_decode(&huff, &bits);
+            if (n < 0) {
+                ok = false;
+            } else {
+                im->map[i].type = (uint8_t)lastcomp;
+                repcount = 2 + (uint32_t)n;
+            }
+        } else if (v == 8) {
+            const int hi = img_huff_decode(&huff, &bits);
+            const int lo = hi < 0 ? -1 : img_huff_decode(&huff, &bits);
+            if (lo < 0) {
+                ok = false;
+            } else {
+                im->map[i].type = (uint8_t)lastcomp;
+                repcount = 18 + ((uint32_t)hi << 4) + (uint32_t)lo;
+            }
+        } else {
+            im->map[i].type = (uint8_t)(lastcomp = v);
+        }
+    }
+    if (repcount) {
+        ok = false;                     /* an RLE run past the last hunk */
+    }
+    /* Pass 2, the same bitstream: each hunk's length/offset/CRC.
+     * Stored hunks (codec or raw) sit back to back from first_off;
+     * self/parent hunks store a reference instead. */
+    uint64_t curoff = first_off, last_parent = 0;
+    uint32_t last_self = 0, parent_hunks = 0;
+    uint16_t crc = 0xFFFF;
+    for (uint64_t i = 0; ok && i < im->nblocks; i++) {
+        ChdEntry *e = &im->map[i];
+        e->offset = curoff;
+        switch (e->type) {
+        case 0: case 1: case 2: case 3:
+            e->length = img_bits_read(&bits, lengthbits);
+            e->crc = (uint16_t)img_bits_read(&bits, 16);
+            e->has_crc = true;
+            curoff += e->length;
+            break;
+        case 4:
+            e->length = hunk;
+            e->crc = (uint16_t)img_bits_read(&bits, 16);
+            e->has_crc = true;
+            curoff += e->length;
+            break;
+        case 5:
+            last_self = img_bits_read(&bits, selfbits);
+            e->offset = last_self;
+            break;
+        case 6:
+            last_parent = img_bits_read(&bits, parentbits);
+            e->offset = last_parent;
+            break;
+        case 10:                        /* self, one past the last */
+            last_self++;
+            /* fall through */
+        case 9:                         /* self, the same as the last */
+            e->type = 5;
+            e->offset = last_self;
+            break;
+        case 11:                        /* the parent's same place */
+            e->type = 6;
+            last_parent = e->offset = i * hunk / unit;
+            break;
+        case 13:                        /* parent, one hunk past the last */
+            last_parent += hunk / unit;
+            /* fall through */
+        case 12:                        /* parent, the same as the last */
+            e->type = 6;
+            e->offset = last_parent;
+            break;
+        default:
+            ok = false;
+            break;
+        }
+        if (e->type == 6) {
+            parent_hunks++;
+        }
+        if ((e->type <= 4 && (e->offset > file_size || e->length > file_size - e->offset)) ||
+            (e->type == 5 && e->offset >= im->nblocks)) {
+            ok = false;
+        }
+        uint8_t entry[12];
+        entry[0] = e->type;
+        entry[1] = (uint8_t)(e->length >> 16);
+        entry[2] = (uint8_t)(e->length >> 8);
+        entry[3] = (uint8_t)e->length;
+        for (int b = 0; b < 6; b++) {
+            entry[4 + b] = (uint8_t)(e->offset >> (40 - 8 * b));
+        }
+        entry[10] = (uint8_t)(e->crc >> 8);
+        entry[11] = (uint8_t)e->crc;
+        /* CRC-16 continued over the expanded entries */
+        for (int b = 0; b < 12; b++) {
+            crc ^= (uint16_t)entry[b] << 8;
+            for (int bit = 0; bit < 8; bit++) {
+                crc = crc & 0x8000 ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
+            }
+        }
+    }
+    free(blob);
+    if (!ok || bits.overflow || crc != map_crc) {
+        nc_log("hakuX-native", "disc: CHD: mapa comprimido inválido (CRC %04x, esperado %04x)",
+               crc, map_crc);
+        img_free(im);
+        return NULL;
+    }
+    if (parent_hunks) {
+        nc_log("hakuX-native", "disc: CHD com %u hunks de um CHD pai, que não é suportado; "
+               "eles vão falhar", parent_hunks);
+    }
+    nc_log("hakuX-native", "disc: imagem CHD v5, %llu bytes lógicos, hunk de %u bytes",
+           (unsigned long long)logical, hunk);
+    return im;
+}
+
+/* One block decoded into dst (block_size bytes, zeroed first so a
+ * short logical tail and a CHD hole read as zeros). Under im->mu. */
+static bool img_block_load(NcDiscImage *im, uint64_t block, uint8_t *dst)
+{
+    const uint64_t logical_off = block * im->block_size;
+    const size_t expected = im->logical_size - logical_off < im->block_size
+                                ? (size_t)(im->logical_size - logical_off)
+                                : im->block_size;
+    memset(dst, 0, im->block_size);
+    if (im->kind == IMG_CHD) {
+        const ChdEntry *e = &im->map[block];
+        uint64_t steps = 0;
+        while (e->type == 5) {          /* the same as another hunk */
+            if (++steps > im->nblocks) {
+                return false;           /* a cycle of references */
+            }
+            e = &im->map[e->offset];
+        }
+        if (e->type == 6) {
+            if (!im->logged_parent) {
+                im->logged_parent = true;
+                nc_log("hakuX-native", "disc: CHD: hunk de um CHD pai não é suportado "
+                       "(não há arquivo pai)");
+            }
+            return false;
+        }
+        if (e->offset == ~0ull) {
+            return true;                /* a hole of zeros */
+        }
+        if (e->length > im->scratch_cap || !pread_all(im->fd, im->scratch, e->length, e->offset)) {
+            return false;
+        }
+        size_t out = 0;
+        if (e->type == 4) {
+            if (e->length < expected) {
+                return false;
+            }
+            memcpy(dst, im->scratch, im->block_size < e->length ? im->block_size : e->length);
+            out = im->block_size;
+        } else if (im->codecs[e->type] == 0x7A6C6962u /* 'zlib': raw deflate */) {
+            if (!img_inflate(im->scratch, e->length, dst, im->block_size, &out, -15) ||
+                out != im->block_size) {
+                return false;
+            }
+        } else {
+            if (!(im->logged_codecs & (1u << e->type))) {
+                im->logged_codecs |= 1u << e->type;
+                char name[8];
+                img_codec_name(im->codecs[e->type], name);
+                nc_log("hakuX-native", "disc: CHD: codec '%s' não é suportado (só 'zlib' e "
+                       "hunks sem compressão)", name);
+            }
+            return false;
+        }
+        if (e->has_crc && img_crc16(dst, im->block_size) != e->crc) {
+            if (!im->logged_crc) {
+                im->logged_crc = true;
+                nc_log("hakuX-native", "disc: CHD: CRC de um hunk não confere (arquivo "
+                       "corrompido)");
+            }
+            return false;
+        }
+        return true;
+    }
+    const uint32_t idx = im->index[block], next = im->index[block + 1];
+    const uint64_t off = (uint64_t)(idx & 0x7FFFFFFFu) << im->shift;
+    const uint64_t stored = ((uint64_t)(next & 0x7FFFFFFFu) << im->shift) - off;
+    if (stored > im->scratch_cap || !pread_all(im->fd, im->scratch, stored, off)) {
+        return false;
+    }
+    const bool top = (idx & 0x80000000u) != 0;
+    size_t out = 0;
+    if (im->kind == IMG_CCI) {
+        if (!top) {                     /* stored raw (CSO's bit, inverted) */
+            if (stored < expected) {
+                return false;
+            }
+            memcpy(dst, im->scratch, expected);
+            return true;
+        }
+        if (!stored) {
+            return false;
+        }
+        const size_t pad = im->scratch[0];
+        if (pad + 1 > stored) {
+            return false;
+        }
+        return img_lz4_block(im->scratch + 1, stored - 1 - pad, dst, im->block_size, &out) &&
+               out >= expected;
+    }
+    /* CSO */
+    if (im->version == 1 && top) {      /* stored raw */
+        if (stored < expected) {
+            return false;
+        }
+        memcpy(dst, im->scratch, expected);
+        return true;
+    }
+    if (im->version == 2 && stored >= im->block_size) {
+        memcpy(dst, im->scratch, expected);   /* full-size: stored raw */
+        return true;
+    }
+    bool ok;
+    if (im->version == 2 && top) {      /* LZ4 */
+        ok = img_lz4_block(im->scratch, stored, dst, im->block_size, &out);
+    } else {                            /* deflate, raw or zlib-wrapped */
+        const bool wrapped = stored >= 2 && (im->scratch[0] & 0x0F) == 8 &&
+                             ((im->scratch[0] << 8) | im->scratch[1]) % 31 == 0;
+        ok = img_inflate(im->scratch, stored, dst, im->block_size, &out, wrapped ? 15 : -15);
+        if (!ok || out < expected) {
+            ok = img_inflate(im->scratch, stored, dst, im->block_size, &out, wrapped ? -15 : 15);
+        }
+    }
+    if ((!ok || out < expected) && im->version == 2 && stored >= expected) {
+        memcpy(dst, im->scratch, expected);   /* a short raw tail block */
+        return true;
+    }
+    return ok && out >= expected;
+}
+
+static bool img_read(NcDiscImage *im, void *buf, size_t len, uint64_t off)
+{
+    if (!len) {
+        return true;
+    }
+    if (off > im->logical_size || len > im->logical_size - off) {
+        return false;
+    }
+    uint8_t *p = buf;
+    pthread_mutex_lock(&im->mu);
+    while (len) {
+        const uint64_t block = off / im->block_size;
+        const size_t within = (size_t)(off % im->block_size);
+        size_t chunk = im->block_size - within;
+        if (chunk > len) {
+            chunk = len;
+        }
+        int slot = im->cache[0].block == block ? 0 : im->cache[1].block == block ? 1 : -1;
+        if (slot < 0) {
+            slot = im->cache[0].used <= im->cache[1].used ? 0 : 1;
+            if (!img_block_load(im, block, im->cache[slot].data)) {
+                im->cache[slot].block = ~0ull;
+                pthread_mutex_unlock(&im->mu);
+                return false;
+            }
+            im->cache[slot].block = block;
+        }
+        im->cache[slot].used = ++im->tick;
+        memcpy(p, im->cache[slot].data + within, chunk);
+        p += chunk;
+        off += chunk;
+        len -= chunk;
+    }
+    pthread_mutex_unlock(&im->mu);
+    return true;
+}
+
+/* By magic: a compressed image, a raw one (*out NULL), or a recognized
+ * image that cannot be read (false, already logged). */
+static bool img_probe(int fd, NcDiscImage **out)
+{
+    *out = NULL;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 8) {
+        return true;                    /* as before: raw, pread decides */
+    }
+    const uint64_t file_size = (uint64_t)st.st_size;
+    uint8_t hdr[124];
+    const size_t want = file_size < sizeof(hdr) ? (size_t)file_size : sizeof(hdr);
+    if (!pread_all(fd, hdr, want, 0)) {
+        return true;
+    }
+    if (!memcmp(hdr, "CISO", 4)) {
+        if (want < 24) {
+            nc_log("hakuX-native", "disc: CSO truncado no cabeçalho");
+            return false;
+        }
+        *out = img_open_cso(fd, file_size, hdr);
+        return *out != NULL;
+    }
+    if (!memcmp(hdr, "CCIM", 4)) {
+        if (want < 32) {
+            nc_log("hakuX-native", "disc: CCI truncado no cabeçalho");
+            return false;
+        }
+        *out = img_open_cci(fd, file_size, hdr);
+        return *out != NULL;
+    }
+    if (!memcmp(hdr, "MComprHD", 8)) {
+        if (want < 124) {
+            nc_log("hakuX-native", "disc: CHD truncado no cabeçalho");
+            return false;
+        }
+        *out = img_open_chd(fd, file_size, hdr);
+        return *out != NULL;
+    }
+    return true;
+}
+
+/* The disc's own bytes at a logical offset: through the compressed
+ * image when there is one, the raw file otherwise. */
+static bool disc_read_at(const NcDisc *d, uint64_t off, void *buf, size_t len)
+{
+    if (d->img) {
+        return img_read(d->img, buf, len, off);
+    }
+    return d->fd >= 0 && pread_all(d->fd, buf, len, off);
+}
+
+bool nc_disc_read_at(const NcDisc *d, uint64_t off, void *buf, size_t len)
+{
+    return disc_read_at(d, off, buf, len);
+}
+
+uint64_t nc_disc_logical_size(const NcDisc *d)
+{
+    if (d->img) {
+        return d->img->logical_size;
+    }
+    struct stat st;
+    return d->fd >= 0 && fstat(d->fd, &st) == 0 ? (uint64_t)st.st_size : 0;
+}
+
+
 bool nc_disc_open(NcDisc *d, int fd)
 {
     memset(d, 0, sizeof(*d));
     d->fd = fd;
+    if (!img_probe(fd, &d->img)) {
+        return false;                   /* a recognized image we cannot read */
+    }
     for (size_t i = 0; i < sizeof(k_part_offsets) / sizeof(k_part_offsets[0]); i++) {
         uint8_t vd[NC_XDVDFS_SECTOR];
         uint64_t off = k_part_offsets[i];
-        if (!pread_all(fd, vd, sizeof(vd), off + 32ull * NC_XDVDFS_SECTOR)) {
+        if (!disc_read_at(d, off + 32ull * NC_XDVDFS_SECTOR, vd, sizeof(vd))) {
             continue;
         }
         if (memcmp(vd, k_magic, 20) == 0 && memcmp(vd + 0x7EC, k_magic, 20) == 0) {
@@ -60,6 +1021,8 @@ bool nc_disc_open(NcDisc *d, int fd)
         }
     }
     nc_log("hakuX-native", "disc: no XDVDFS volume found");
+    img_free(d->img);
+    d->img = NULL;
     return false;
 }
 
@@ -70,6 +1033,7 @@ void nc_disc_close(NcDisc *d)
     if (d->fd >= 0) {
         close(d->fd);
     }
+    img_free(d->img);
     ov_free_all(d);
     memset(d, 0, sizeof(*d));
     d->fd = -1;
@@ -213,8 +1177,8 @@ static bool disc_find(const NcDisc *d, const char *path, NcDiscFile *out)
         if (!dir) {
             return false;
         }
-        bool ok = pread_all(d->fd, dir, cur.size,
-                            d->part_off + (uint64_t)cur.sector * NC_XDVDFS_SECTOR) &&
+        bool ok = disc_read_at(d, d->part_off + (uint64_t)cur.sector * NC_XDVDFS_SECTOR,
+                               dir, cur.size) &&
                   dir_search(dir, cur.size, p, (size_t)(end - p), &cur);
         free(dir);
         if (!ok) {
@@ -325,8 +1289,8 @@ bool nc_disc_list(const NcDisc *d, const char *dir,
             if (!buf) {
                 disc_ok = false;
             } else {
-                if (pread_all(d->fd, buf, cur.size,
-                              d->part_off + (uint64_t)cur.sector * NC_XDVDFS_SECTOR)) {
+                if (disc_read_at(d, d->part_off + (uint64_t)cur.sector * NC_XDVDFS_SECTOR,
+                                 buf, cur.size)) {
                     struct ListSkip l = {&children, fn, ctx};
                     dir_walk(buf, cur.size, list_skip_entry, &l);
                 } else {
@@ -1153,7 +2117,7 @@ bool nc_disc_read_orig(const NcDisc *d, const NcDiscFile *f, uint64_t off, void 
         return ok;
     }
     return f->sector < NC_DISC_OVERLAY && off + len <= f->size &&
-           pread_all(d->fd, buf, len, d->part_off + (uint64_t)f->sector * NC_XDVDFS_SECTOR + off);
+           disc_read_at(d, d->part_off + (uint64_t)f->sector * NC_XDVDFS_SECTOR + off, buf, len);
 }
 
 bool nc_disc_read_file(const NcDisc *d, const NcDiscFile *f, uint64_t off, void *buf, size_t len)
@@ -1163,7 +2127,7 @@ bool nc_disc_read_file(const NcDisc *d, const NcDiscFile *f, uint64_t off, void 
     }
     return f->sector >= NC_DISC_OVERLAY
                ? ov_read(d, f, off, buf, len)
-               : pread_all(d->fd, buf, len, d->part_off + (uint64_t)f->sector * NC_XDVDFS_SECTOR + off);
+               : disc_read_at(d, d->part_off + (uint64_t)f->sector * NC_XDVDFS_SECTOR + off, buf, len);
 }
 
 bool nc_disc_read(const NcDisc *d, const NcDiscFile *f, uint64_t off, void *buf, size_t len)

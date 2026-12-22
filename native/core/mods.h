@@ -8,6 +8,8 @@
  *                        made with it on, its bytes go back to the disc's
  *   cheat <TAB> <0|1 on> <TAB> <0|1 once> <TAB> <name>
  *   code  <TAB> <a code line of the cheat above>
+ *   ips   <TAB> <mod> <TAB> <host .ips file>   a user's IPS patch over
+ *                        default.xbe (ipsoff: the same, off, as patchoff)
  *   refresh <TAB> <Hz>   the vblank's rate for a 60 Hz video mode (a 50 Hz
  *                        one scales with it)
  *

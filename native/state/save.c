@@ -127,10 +127,11 @@ static void identity(NcStateInfo *in)
         in->disc_size = c->disc.folder_bytes | (1ull << 63);
         in->disc_hash = c->disc.folder_hash;
     } else {
-        struct stat st;
-        in->disc_size = fstat(c->disc.fd, &st) == 0 ? (uint64_t)st.st_size : 0;
+        /* Logical size/bytes, so a state taken on the ISO loads on its
+         * CSO/CCI/CHD wrapping and the other way round. */
+        in->disc_size = nc_disc_logical_size(&c->disc);
         uint8_t sec[2048];
-        in->disc_hash = pread(c->disc.fd, sec, sizeof(sec), (off_t)(c->disc.part_off + 32 * 2048)) == (ssize_t)sizeof(sec)
+        in->disc_hash = nc_disc_read_at(&c->disc, c->disc.part_off + 32 * 2048, sec, sizeof(sec))
                             ? (uint32_t)crc32(0, sec, sizeof(sec))
                             : 0;
     }

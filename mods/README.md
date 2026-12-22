@@ -99,3 +99,17 @@ w8 0x0060F100 0xFF
   makes an `if` false.
 - Values are written only when they differ, little-endian as the Xbox
   stores them.
+
+## A user's IPS patch (imported in the app)
+
+The Mods screen imports a classic `.ips` file for one exact disc release
+("Patch IPS seu"): it is validated (PATCH header, records, RLE, EOF; BPS is
+refused by name), stored under `mods/importados/<TITLE ID>.<VERSION>/ips-<name>/`
+in the data folder (`patch.ips` + `name.txt`), and listed after the catalog
+mods as a mod that can be turned on and off. The manifest carries it as
+`ips`/`ipsoff` lines; the core applies it over `default.xbe` by file offset
+in 256-byte slices, remembering the slices inside a section or the headers
+by virtual address so savestates flip them like a catalog patch. A record
+past the XBE's end refuses the whole patch (it is probably for another
+release); an IPS truncate size is logged and ignored, since the disc
+file's size does not change.

@@ -479,6 +479,249 @@ void nc_mods_after_load(NcKernel *k, const char *image_path)
     }
 }
 
+/* ---- a user's IPS patch over default.xbe (imported in the app) ----
+ * The classic IPS format: "PATCH", records of a 3-byte big-endian offset
+ * and a 2-byte big-endian length (0: an RLE record, a 2-byte count and
+ * the byte), "EOF" and an optional 3-byte truncate size. The truncate is
+ * logged and ignored: the disc file's size does not change here, so a
+ * record past the XBE's end refuses the whole patch instead of applying
+ * half of it. Two passes: the file is validated whole before any byte is
+ * applied. Applied in slices of at most 256 bytes (a savestate's patch
+ * record holds that much), split again where the file offset's virtual
+ * address stops being contiguous, so a slice inside a section or the
+ * headers is remembered by VA and a savestate flips it like a mod's
+ * patch; a slice outside them (padding between sections) is only in the
+ * overlay. BPS is refused by name: it is another format, not a broken IPS. */
+
+/* IPS-PARSER-BEGIN (self-contained: the harness compiles this part alone) */
+typedef bool (*IpsApplyFn)(void *ctx, uint32_t off, const uint8_t *data, uint8_t rle, uint32_t len);
+
+typedef struct IpsStats {
+    unsigned records;
+    uint64_t bytes;
+    uint32_t max_end;                   /* one past the last patched byte */
+    bool truncate;
+    uint32_t truncate_size;
+} IpsStats;
+
+static bool ips_parse(const uint8_t *buf, size_t len, IpsApplyFn fn, void *ctx, IpsStats *st,
+                      const char **err)
+{
+    memset(st, 0, sizeof(*st));
+    *err = NULL;
+    if (len >= 4 && !memcmp(buf, "BPS1", 4)) {
+        *err = "é um patch BPS, que não é suportado (só IPS)";
+        return false;
+    }
+    if (len < 8 || memcmp(buf, "PATCH", 5)) {
+        *err = "não é um patch IPS (falta o cabeçalho PATCH)";
+        return false;
+    }
+    size_t pos = 5;
+    for (;;) {
+        if (len - pos < 3) {
+            *err = "arquivo truncado (falta o EOF)";
+            return false;
+        }
+        const uint32_t off = (uint32_t)buf[pos] << 16 | (uint32_t)buf[pos + 1] << 8 | buf[pos + 2];
+        pos += 3;
+        if (off == 0x454F46u) {         /* "EOF" */
+            break;
+        }
+        if (len - pos < 2) {
+            *err = "arquivo truncado num registro";
+            return false;
+        }
+        uint32_t n = (uint32_t)buf[pos] << 8 | buf[pos + 1];
+        pos += 2;
+        const uint8_t *data = NULL;
+        uint8_t rle = 0;
+        if (!n) {                       /* RLE: count, then the byte */
+            if (len - pos < 3) {
+                *err = "arquivo truncado num registro RLE";
+                return false;
+            }
+            n = (uint32_t)buf[pos] << 8 | buf[pos + 1];
+            rle = buf[pos + 2];
+            pos += 3;
+            if (!n) {
+                *err = "registro RLE com contagem zero";
+                return false;
+            }
+        } else {
+            if (len - pos < n) {
+                *err = "arquivo truncado nos dados de um registro";
+                return false;
+            }
+            data = buf + pos;
+            pos += n;
+        }
+        if (++st->records > 1000000u || (st->bytes += n) > (64ull << 20)) {
+            *err = "patch grande demais";
+            return false;
+        }
+        if (off + n > st->max_end) {
+            st->max_end = off + n;
+        }
+        if (fn && !fn(ctx, off, data, rle, n)) {
+            *err = "não foi possível aplicar um registro";
+            return false;
+        }
+    }
+    if (len - pos == 3) {
+        st->truncate = true;
+        st->truncate_size = (uint32_t)buf[pos] << 16 | (uint32_t)buf[pos + 1] << 8 | buf[pos + 2];
+    } else if (len - pos) {
+        *err = "bytes sobrando depois do EOF";
+        return false;
+    }
+    if (!st->records) {
+        *err = "patch IPS sem nenhum registro";
+        return false;
+    }
+    return true;
+}
+/* IPS-PARSER-END */
+
+/* File offset -> VA, and how far the mapping stays contiguous. */
+static bool ips_va(const HleXbeInfo *x, uint32_t off, uint32_t *va, uint32_t *contig)
+{
+    uint32_t hdr_end = 0x1000;
+    for (unsigned i = 0; i < x->nsections; i++) {
+        hdr_end = MIN(hdr_end, x->sections[i].raw_off);
+    }
+    hdr_end = MAX(hdr_end, x->sizeof_headers);
+    if (off < hdr_end) {
+        *va = x->base + off;
+        *contig = hdr_end - off;
+        return true;
+    }
+    for (unsigned i = 0; i < x->nsections; i++) {
+        const HleXbeSection *s = &x->sections[i];
+        if (off >= s->raw_off && off - s->raw_off < s->raw_size) {
+            *va = s->va + (off - s->raw_off);
+            *contig = s->raw_off + s->raw_size - off;
+            return true;
+        }
+    }
+    return false;
+}
+
+typedef struct IpsCtx {
+    NcDisc *disc;
+    const char *mod;
+    bool on;
+    HleXbeInfo x;
+    NcDiscFile file;                    /* default.xbe as the overlay sees it */
+    NcDiscFile orig;                    /* ... and the disc's own */
+    unsigned slices;
+    unsigned remembered;
+} IpsCtx;
+
+static bool ips_slice(IpsCtx *c, uint32_t off, const uint8_t *neu, unsigned n)
+{
+    uint32_t va = 0, contig = 0;
+    const bool mapped = ips_va(&c->x, off, &va, &contig);
+    uint8_t cur[256];
+    if (c->on) {
+        if (!nc_disc_read(c->disc, &c->file, off, cur, n) ||
+            !nc_disc_overlay_patch(c->disc, "default.xbe", off, neu, n)) {
+            return false;
+        }
+    } else if (!nc_disc_read_orig(c->disc, &c->orig, off, cur, n)) {
+        return false;
+    }
+    if (mapped) {
+        remember(&g_mp, &g_nmp, "default.xbe", va, cur, neu, n, c->on);
+        c->remembered++;
+    }
+    c->slices++;
+    return true;
+}
+
+static bool ips_apply(void *ctx_, uint32_t off, const uint8_t *data, uint8_t rle, uint32_t len)
+{
+    IpsCtx *c = ctx_;
+    while (len) {
+        uint32_t va, contig;
+        unsigned n = len > 256 ? 256 : len;
+        if (ips_va(&c->x, off, &va, &contig) && contig < n) {
+            n = contig;                 /* the VA mapping breaks here */
+        }
+        uint8_t buf[256];
+        if (data) {
+            memcpy(buf, data, n);
+            data += n;
+        } else {
+            memset(buf, rle, n);
+        }
+        if (!ips_slice(c, off, buf, n)) {
+            return false;
+        }
+        off += n;
+        len -= n;
+    }
+    return true;
+}
+
+/* One ips/ipsoff manifest line: the user's patch file over default.xbe. */
+static void ips_mod(NcDisc *disc, const char *mod, const char *path, bool on)
+{
+    FILE *fp = fopen(path, "rb");
+    if (!fp) {
+        nc_log("hakuX-native-mods", "%s: patch IPS não encontrado (%s)", mod, path);
+        return;
+    }
+    fseek(fp, 0, SEEK_END);
+    const long size = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    uint8_t *buf = size > 0 && size <= (32 << 20) ? malloc((size_t)size) : NULL;
+    const bool read = buf && fread(buf, 1, (size_t)size, fp) == (size_t)size;
+    fclose(fp);
+    if (!read) {
+        nc_log("hakuX-native-mods", "%s: patch IPS ilegível ou grande demais (%ld bytes)", mod, size);
+        free(buf);
+        return;
+    }
+    IpsStats st;
+    const char *err = NULL;
+    if (!ips_parse(buf, (size_t)size, NULL, NULL, &st, &err)) {
+        nc_log("hakuX-native-mods", "%s: %s — nada foi aplicado", mod, err);
+        free(buf);
+        return;
+    }
+    IpsCtx c = {.disc = disc, .mod = mod, .on = on};
+    if (!nc_disc_find(disc, "default.xbe", &c.file) ||
+        !nc_disc_find_orig(disc, "default.xbe", &c.orig) || !xbe_info(disc, "default.xbe", &c.x)) {
+        nc_log("hakuX-native-mods", "%s: default.xbe não encontrado no disco", mod);
+        free(buf);
+        return;
+    }
+    if (st.max_end > c.file.size) {
+        nc_log("hakuX-native-mods",
+               "%s: o patch IPS escreve até 0x%x, além do default.xbe deste disco (%u bytes) — "
+               "provavelmente é de outra versão do jogo; nada foi aplicado",
+               mod, st.max_end, c.file.size);
+        free(buf);
+        return;
+    }
+    if (st.truncate) {
+        nc_log("hakuX-native-mods",
+               "%s: o patch IPS pede truncate para %u bytes, que é ignorado (o tamanho do "
+               "default.xbe não muda)", mod, st.truncate_size);
+    }
+    if (!ips_parse(buf, (size_t)size, ips_apply, &c, &st, &err)) {
+        nc_log("hakuX-native-mods", "%s: %s", mod, err);
+    } else {
+        nc_log("hakuX-native-mods",
+               "%s: patch IPS %s: %u registros, %llu bytes em %u fatias (%u lembradas por VA "
+               "para o savestate)",
+               mod, on ? "aplicado" : "desligado, só lembrado", st.records,
+               (unsigned long long)st.bytes, c.slices, c.remembered);
+    }
+    free(buf);
+}
+
 /* ---- the manifest ---- */
 
 static char *field(char **s)
@@ -529,7 +772,10 @@ void nc_mods_install(NcDisc *disc)
             nc_disc_overlay_seal(disc);
             sealed = true;
         }
-        if (!strcmp(kind, "patch") || !strcmp(kind, "patchoff")) {
+        if (!strcmp(kind, "ips") || !strcmp(kind, "ipsoff")) {
+            const char *mod = field(&s);
+            ips_mod(disc, mod, s, kind[3] != 'o');
+        } else if (!strcmp(kind, "patch") || !strcmp(kind, "patchoff")) {
             const char *xbe = field(&s), *mod = field(&s);
             patch(disc, xbe, mod, s, kind[5] != 'o');
         } else if (!strcmp(kind, "cheat")) {

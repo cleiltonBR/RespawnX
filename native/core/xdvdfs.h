@@ -26,6 +26,7 @@ extern "C" {
 #define NC_DISC_ORIG    0x08000000u
 
 typedef struct NcDiscOverlay NcDiscOverlay;
+typedef struct NcDiscImage NcDiscImage;  /* CSO/CCI/CHD decompression (xdvdfs.c) */
 
 typedef struct NcDisc {
     int fd;                /* the image's; -1: a folder game, or no disc */
@@ -33,6 +34,7 @@ typedef struct NcDisc {
     uint32_t root_sector;
     uint32_t root_size;
     NcDiscOverlay *ov;     /* NULL: the disc as it is */
+    NcDiscImage *img;      /* NULL: a raw image; else CSO/CCI/CHD */
     bool folder;           /* opened from a folder manifest, not an image */
     uint64_t folder_bytes; /* the folder's files' total size (identity) */
     uint32_t folder_hash;  /* of its paths and sizes (identity) */
@@ -62,6 +64,11 @@ bool nc_disc_open_folder_manifest(NcDisc *d, const char *manifest_path);
 void nc_disc_set_document_opener(int (*opener)(const char *uri));
 /* Closes the image and every cached overlay descriptor, frees the overlay. */
 void nc_disc_close(NcDisc *d);
+/* The disc image's own bytes at a logical offset (through CSO/CCI/CHD
+ * decompression when present) and its logical size: the same for the
+ * ISO and any compressed wrapping of it, so identity checks agree. */
+bool nc_disc_read_at(const NcDisc *d, uint64_t off, void *buf, size_t len);
+uint64_t nc_disc_logical_size(const NcDisc *d);
 
 /* Finds a path such as "\\default.xbe" or "media/x.bin" (either slash,
  * case-insensitive). */

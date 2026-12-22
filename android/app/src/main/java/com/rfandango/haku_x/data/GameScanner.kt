@@ -68,7 +68,10 @@ fun escolherUmCardPorDisco(candidatos: List<CandidatoCard>): Set<String> {
 /** The games in a folder (and its subfolders): a listing, no image is opened. */
 object GameScanner {
   private const val TAG = "RespawnX-library"
-  private val gameExts = setOf("iso", "xiso", "cso", "cci")
+  // .chd entra na listagem como os outros formatos comprimidos; abrir é do
+  // núcleo — se ele não abrir um CHD, o erro aparece ao lançar, como num
+  // .cso/.cci inválido. Não prometer além disso na UI.
+  private val gameExts = setOf("iso", "xiso", "cso", "cci", "chd")
 
   /** O MIME de pasta do SAF (Document.MIME_TYPE_DIR), como texto para a lógica pura. */
   const val MIME_PASTA = "vnd.android.document/directory"

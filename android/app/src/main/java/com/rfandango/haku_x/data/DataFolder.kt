@@ -22,7 +22,7 @@ object DataFolder {
   /** Nome interno -> pasta visível na raiz escolhida. */
   private val MAP = mapOf(
     "native/hdd" to "saves", "native/states" to "save-states", "native" to "saves",
-    "mods" to "mods", "downloaded_mods" to "mods/baixados",
+    "mods" to "mods", "downloaded_mods" to "mods/baixados", "user_mods" to "mods/importados",
     "texture-dumps" to "dump-texturas", "custom-textures" to "dump-texturas/personalizadas",
     "reshade-shaders" to "shaders", "gpu_drivers" to "drivers/pacotes",
     "logs" to "logs", "lsfg" to "configurações/lsfg", "console" to "configurações/console",
