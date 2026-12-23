@@ -2375,34 +2375,19 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     lateinit var postfxRowsRef: (LinearLayout) -> Unit
 
     // --- the two panels ---
-    // Translucent like the reference image: the dark background lets the
-    // game show faintly through (alpha 215/255), it is neither opaque nor
-    // fully transparent. While a slider is dragged they fade to fully
-    // transparent instead (see setMenuDimmed).
-    val panelBgAlpha = 215
+    // Fully transparent background (Cleilton, 2026-12-23): no theme panel
+    // texture, no gradient square behind the options in any theme - only
+    // the letters/icons in the theme colour and a thin border, so the game
+    // stays fully visible while graphic options are changed and applied.
+    // panelBgAlpha is now just the border drawable's alpha for the
+    // slider-drag fade (see setMenuDimmed).
+    val panelBgAlpha = 255
     fun panelBackground(): android.graphics.drawable.Drawable {
-      val grad = GradientDrawable(
-      GradientDrawable.Orientation.TL_BR,
-      intArrayOf(
-        (pal.containerInt and 0x00FFFFFF) or (panelBgAlpha shl 24),
-        (pal.surfaceInt and 0x00FFFFFF) or (panelBgAlpha shl 24),
-        (pal.backgroundInt and 0x00FFFFFF) or (panelBgAlpha shl 24),
-      ),
-    ).apply {
-      cornerRadius = dp(pal.cornerDp).toFloat()
-      setStroke(dp(if (pal.themed) 2 else 1), if (pal.themed) pal.primaryInt else pal.outlineInt)
-    }
-      // Real image art: the theme atlas's panel texture under a translucent
-      // veil, so the quick menu looks like its concept image (Parte 1).
-      val atlasRes = com.rfandango.haku_x.ui.theme.ThemeArt.atlasRes(pal.id)
-      if (atlasRes == 0) return grad
-      val atlas = BitmapFactory.decodeResource(resources, atlasRes) ?: return grad
-      val cw = atlas.width / com.rfandango.haku_x.ui.theme.ThemeArt.COLS
-      val ch = atlas.height / 4
-      val cell = com.rfandango.haku_x.ui.theme.ThemeArt.PANEL
-      val panelBmp = Bitmap.createBitmap(atlas, (cell % 6) * cw, (cell / 6) * ch, cw, ch)
-      grad.alpha = 150
-      return LayerDrawable(arrayOf(BitmapDrawable(resources, panelBmp), grad))
+      return GradientDrawable().apply {
+        setColor(android.graphics.Color.TRANSPARENT)
+        cornerRadius = dp(pal.cornerDp).toFloat()
+        setStroke(dp(if (pal.themed) 2 else 1), if (pal.themed) pal.primaryInt else pal.outlineInt)
+      }
     }
     val leftPanel = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
