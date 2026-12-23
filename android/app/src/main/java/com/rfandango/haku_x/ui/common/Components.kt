@@ -92,12 +92,15 @@ fun SubScreen(
   actions: @Composable RowScope.() -> Unit = {},
   content: @Composable (PaddingValues) -> Unit,
 ) {
+  Box(Modifier.fillMaxSize()) {
+  ConsoleCircuitBackground()
   Scaffold(
+    containerColor = Color.Transparent,
     snackbarHost = { snackbar?.let { SnackbarHost(it) } },
     topBar = {
       TopAppBar(
         colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
-          containerColor = MaterialTheme.colorScheme.background,
+          containerColor = Color.Transparent,
           titleContentColor = MaterialTheme.colorScheme.onSurface,
         ),
         title = {
@@ -139,6 +142,7 @@ fun SubScreen(
     },
     content = content,
   )
+  }
 }
 
 /** A screen's notices (a view model's, say) shown as they come; onShown clears the one shown. */
@@ -160,12 +164,18 @@ fun SnackbarHostState.notify(scope: CoroutineScope, text: String) {
 /** A group's title in a list of settings. */
 @Composable
 fun Section(title: String) {
+  Row(
+    Modifier.padding(start = 8.dp, end = 8.dp, top = 14.dp, bottom = 3.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Box(Modifier.width(4.dp).height(16.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)))
+    Spacer(Modifier.width(8.dp))
   Text(
     title,
     style = MaterialTheme.typography.labelLarge,
     color = MaterialTheme.colorScheme.primary,
-    modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 3.dp),
   )
+  }
 }
 
 /** A screen's or a section's explanation, under its title. */
@@ -199,9 +209,7 @@ fun SwitchItem(title: String, summary: String?, checked: Boolean, onChange: (Boo
     trailingContent = { Switch(checked = checked, onCheckedChange = null) },
     modifier = Modifier
       .padding(horizontal = 6.dp, vertical = 1.dp)
-      .clip(RoundedCornerShape(12.dp))
-      .background(MaterialTheme.colorScheme.surfaceContainerLow)
-      .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+      .consoleGlass(14.dp)
       .toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
   )
 }
@@ -213,9 +221,7 @@ fun CheckItem(label: String, note: String?, checked: Boolean, onChange: (Boolean
     Modifier
       .fillMaxWidth()
       .padding(horizontal = 12.dp, vertical = 3.dp)
-      .clip(RoundedCornerShape(12.dp))
-      .background(MaterialTheme.colorScheme.surfaceContainerLow)
-      .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+      .consoleGlass(14.dp)
       .toggleable(value = checked, role = Role.Checkbox, onValueChange = onChange)
       .padding(horizontal = 12.dp, vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -237,9 +243,7 @@ fun ActionItem(title: String, summary: String?, icon: ImageVector?, enabled: Boo
     leadingContent = icon?.let { { Icon(it, contentDescription = null) } },
     modifier = Modifier
       .padding(horizontal = 12.dp, vertical = 3.dp)
-      .clip(RoundedCornerShape(12.dp))
-      .background(MaterialTheme.colorScheme.surfaceContainerLow)
-      .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+      .consoleGlass(14.dp)
       .clickable(enabled = enabled, onClick = onClick),
   )
 }

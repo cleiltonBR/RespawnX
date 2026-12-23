@@ -209,7 +209,7 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
   if (detailsGame == null) {
   Column(
     modifier = Modifier.fillMaxSize()
-      .background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.background)))
+      .background(Color.Transparent)
       .padding(horizontal = 12.dp, vertical = 8.dp),
     verticalArrangement = Arrangement.spacedBy(9.dp),
   ) {
@@ -218,8 +218,8 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
         // The same glowing green X sphere as the home header.
         XboxSphere(size = 40.dp)
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-          Text("Loja", style = MaterialTheme.typography.titleLarge, color = Color.White, maxLines = 1, softWrap = false)
-          Text("Xbox Clássico · ${results.size} jogos carregados", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1, softWrap = false)
+          Text("Loja", style = MaterialTheme.typography.headlineMedium, color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, maxLines = 1, softWrap = false)
+          Text("Biblioteca integrada para organizar seus jogos · ${results.size} carregados", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1, softWrap = false)
         }
       }
       Row(

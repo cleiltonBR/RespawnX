@@ -79,6 +79,7 @@ import com.rfandango.haku_x.HakuXTaskScope
 import com.rfandango.haku_x.data.XisoConverter
 import com.rfandango.haku_x.data.Updates
 import com.rfandango.haku_x.ui.common.ActionItem
+import com.rfandango.haku_x.ui.common.consoleGlass
 import com.rfandango.haku_x.ui.common.BluishNavBackground
 import com.rfandango.haku_x.ui.common.themePanel
 import com.rfandango.haku_x.ui.common.BluishNavBorder
@@ -334,8 +335,7 @@ fun SettingsScreen(
       // take the whole height below it.
       Row(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp)) {
         Column(
-          Modifier.width(116.dp).fillMaxSize().verticalScroll(rememberScrollState()).clip(RoundedCornerShape(12.dp))
-            .themePanel(BluishNavBackground).border(1.dp, BluishNavBorder, RoundedCornerShape(12.dp))
+          Modifier.width(132.dp).fillMaxSize().verticalScroll(rememberScrollState()).consoleGlass(16.dp, 0.62f)
             .padding(5.dp),
           verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(5.dp),
         ) {
@@ -353,11 +353,11 @@ fun SettingsScreen(
             Text(
               label,
               modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
                 .border(1.dp, if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(8.dp))
                 .clickable { selectedSettingsCategory = key }
                 .padding(horizontal = 8.dp, vertical = 12.dp),
-              color = if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface,
+              color = if (selected) Color.Black else MaterialTheme.colorScheme.onSurface,
               style = MaterialTheme.typography.labelMedium,
             )
           }
@@ -367,8 +367,7 @@ fun SettingsScreen(
         ) {
         Column(
           Modifier.weight(1f).fillMaxSize().padding(start = 8.dp)
-            .clip(RoundedCornerShape(12.dp)).themePanel(MaterialTheme.colorScheme.surfaceContainerLow)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+            .consoleGlass(16.dp, 0.50f)
             .verticalScroll(rememberScrollState()).padding(vertical = 6.dp),
         ) {
       if (selectedSettingsCategory == "games") {

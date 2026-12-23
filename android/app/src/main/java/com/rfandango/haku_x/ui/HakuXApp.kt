@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
@@ -81,6 +82,8 @@ import com.rfandango.haku_x.ui.common.XboxSphere
 import com.rfandango.haku_x.ui.controllers.ControllerMappingScreen
 import com.rfandango.haku_x.ui.controllers.ControllersScreen
 import com.rfandango.haku_x.ui.common.ConfirmDialog
+import com.rfandango.haku_x.ui.common.ConsoleCircuitBackground
+import com.rfandango.haku_x.ui.common.consoleGlass
 import com.rfandango.haku_x.ui.controls.ControlsEditorScreen
 import com.rfandango.haku_x.ui.driver.GpuDriverScreen
 import com.rfandango.haku_x.ui.hdd.HddScreen
@@ -231,7 +234,10 @@ fun HakuXApp(
     nav.navigate(Routes.DOWNLOADS) { launchSingleTop = true }
   }
 
+  Box(Modifier.fillMaxSize()) {
+  ConsoleCircuitBackground()
   Scaffold(
+    containerColor = Color.Transparent,
     bottomBar = {
       if (showMainTabs && !landscape) {
         Column(Modifier.fillMaxWidth()) {
@@ -395,6 +401,7 @@ fun HakuXApp(
     }
   }
   }
+  }
   if (aboutDialog) {
     AlertDialog(
       onDismissRequest = { aboutDialog = false },
@@ -447,7 +454,7 @@ private fun BluishBottomBar(items: List<BottomNavItem>) {
   // The bar sits ABOVE the Android system navigation buttons, never over
   // them: the app is edge-to-edge, so the system navigation-bar inset is
   // applied here (the Scaffold's bottomBar slot does not add it).
-  Column(Modifier.fillMaxWidth().themePanel(BluishNavBackground).navigationBarsPadding()) {
+  Column(Modifier.fillMaxWidth().consoleGlass(0.dp, 0.72f).navigationBarsPadding()) {
     Box(
       Modifier.fillMaxWidth().height(2.dp).background(
         Brush.horizontalGradient(
@@ -484,8 +491,8 @@ private fun BluishSidebar(
   onAbout: () -> Unit,
 ) {
   Column(
-    Modifier.fillMaxHeight().width(208.dp).themePanel(BluishNavBackground)
-      .border(width = 1.dp, color = BluishNavBorder)
+    Modifier.fillMaxHeight().width(216.dp).consoleGlass(0.dp, 0.72f)
+      .border(width = 1.dp, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
       .navigationBarsPadding()
       .padding(vertical = 12.dp),
   ) {
@@ -514,8 +521,13 @@ private fun BluishSidebar(
       Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)
           .background(
-            if (item.selected) BluishNavSelectedBackground else Color.Transparent,
-            MaterialTheme.shapes.small,
+            if (item.selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent,
+            RoundedCornerShape(12.dp),
+          )
+          .border(
+            1.dp,
+            if (item.selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+            RoundedCornerShape(12.dp),
           )
           .clickable { item.onClick() }
           .padding(horizontal = 12.dp, vertical = 10.dp),

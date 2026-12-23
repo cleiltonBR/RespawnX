@@ -2385,8 +2385,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     fun panelBackground(): android.graphics.drawable.Drawable {
       return GradientDrawable().apply {
         setColor(android.graphics.Color.TRANSPARENT)
-        cornerRadius = dp(pal.cornerDp).toFloat()
-        setStroke(dp(if (pal.themed) 2 else 1), if (pal.themed) pal.primaryInt else pal.outlineInt)
+        cornerRadius = dp(18).toFloat()
+        setStroke(dp(2), pal.primaryInt)
       }
     }
     val leftPanel = LinearLayout(this).apply {
@@ -2436,7 +2436,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       addView(TextView(this@NativeCoreActivity).apply {
         text = "Menu rápido"
         setTextColor(pal.secondaryInt)
-        textSize = 15f
+        textSize = 18f
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         maxLines = 1
         ellipsize = android.text.TextUtils.TruncateAt.END
@@ -2445,7 +2445,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     leftPanel.addView(leftHeader)
     // Blue glow line under the header (the reference menu's blue edge).
     leftPanel.addView(View(this).apply {
-      setBackgroundColor(pal.tertiaryInt)
+      setBackgroundColor(pal.primaryInt)
       alpha = 0.8f
     }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)).apply {
       topMargin = dp(8)

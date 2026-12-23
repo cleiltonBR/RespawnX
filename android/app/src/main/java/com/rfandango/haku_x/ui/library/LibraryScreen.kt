@@ -127,6 +127,7 @@ import com.rfandango.haku_x.data.Updates
 import com.rfandango.haku_x.data.XisoConverter
 import com.rfandango.haku_x.ui.common.ConfirmDialog
 import com.rfandango.haku_x.ui.common.HakuXGreen
+import com.rfandango.haku_x.ui.common.consoleGlass
 import com.rfandango.haku_x.ui.common.ProgressBlock
 import com.rfandango.haku_x.ui.common.XboxSphere
 import com.rfandango.haku_x.ui.common.fractionOf
@@ -192,7 +193,7 @@ fun LibraryScreen(
     onLaunch(game)
   }
 
-  Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0)) { padding ->
+  Scaffold(containerColor = Color.Transparent, contentWindowInsets = WindowInsets(0, 0, 0, 0)) { padding ->
     Column(Modifier.padding(padding).fillMaxSize()) {
       // No top icon row (approved 2026-12-20): wifi/refresh/home are gone,
       // pull-to-refresh stays, and the dashboard moved onto the banner's
@@ -367,7 +368,10 @@ private fun HomeLibrary(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Text("BIBLIOTECA", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+        Column {
+          Text("Biblioteca", style = MaterialTheme.typography.headlineMedium, color = Color.White, fontWeight = FontWeight.Bold)
+          Text("Sua coleção de jogos do Xbox Clássico", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
         Spacer(Modifier.weight(1f))
         Text(
           if (games.size == 1) "1 jogo" else "${games.size} jogos",
@@ -588,6 +592,8 @@ private fun GridCard(
   val idStyle = SMALL_PRINT.copy(fontFamily = FontFamily.Monospace, color = colors.onSurfaceVariant)
   Column(
     modifier
+      .consoleGlass(14.dp, 0.35f)
+      .padding(8.dp)
       .onFocusChanged { focused = it.isFocused }
       .onKeyEvent { e ->
         if (e.key != Key.ButtonY && e.key != Key.Menu) return@onKeyEvent false
@@ -726,11 +732,11 @@ private fun ChipBiblioteca(rotulo: String, selecionado: Boolean, onClick: () -> 
     rotulo,
     Modifier.clip(RoundedCornerShape(50))
       .border(1.dp, if (selecionado) HakuXGreen else colors.outline, RoundedCornerShape(50))
-      .background(if (selecionado) HakuXGreen.copy(alpha = 0.22f) else Color.Transparent)
+      .background(if (selecionado) HakuXGreen else Color.Black.copy(alpha = 0.45f))
       .clickable { onClick() }
       .padding(horizontal = 16.dp, vertical = 8.dp),
     style = MaterialTheme.typography.labelLarge.copy(
-      color = if (selecionado) HakuXGreen else colors.onSurface,
+      color = if (selecionado) Color.Black else colors.onSurface,
       fontWeight = FontWeight.Bold,
     ),
   )
