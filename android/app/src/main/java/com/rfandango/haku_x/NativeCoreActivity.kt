@@ -2975,7 +2975,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       MenuEntry("ajustes", MenuIconKind.GEAR, "Ajustes", "Informações, efeitos, texturas e tema"),
       MenuEntry("video", MenuIconKind.MONITOR, "Vídeo", "Resolução, FSR 1.0, CAS, NIS e LSFG"),
       MenuEntry("controles", MenuIconKind.CHIP, "Controles", "Editar, jogadores e HUD por gênero"),
-      MenuEntry("capturas", MenuIconKind.DOWNLOAD, "Capturas", "Salvar e carregar estado"),
+      MenuEntry("capturas", MenuIconKind.DOWNLOAD, "Salvar", "Salvar e carregar estado"),
       MenuEntry("exit", MenuIconKind.POWER, "Sair", "Fechar o jogo", destructive = true),
     )
 
@@ -3097,7 +3097,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         }
         "capturas" -> {
           rightIcon.kind = MenuIconKind.DOWNLOAD
-          rightTitle.text = "CAPTURAS"
+          rightTitle.text = "SALVAR JOGO"
           capturasRows(rightContent)
         }
         "overlay" -> {
