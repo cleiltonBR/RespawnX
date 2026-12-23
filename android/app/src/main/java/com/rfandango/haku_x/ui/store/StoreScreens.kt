@@ -85,7 +85,12 @@ import coil.compose.AsyncImage
 import com.rfandango.haku_x.data.CustomCoverSource
 import com.rfandango.haku_x.data.XboxCoverCache
 import com.rfandango.haku_x.ui.common.HakuXGreen
+import com.rfandango.haku_x.ui.common.RedesignChip
+import com.rfandango.haku_x.ui.common.RedesignLogo
+import com.rfandango.haku_x.ui.common.RedesignNeon
+import com.rfandango.haku_x.ui.common.RedesignSphere
 import com.rfandango.haku_x.ui.common.XboxSphere
+import com.rfandango.haku_x.ui.common.redesignGlass
 import com.rfandango.haku_x.data.store.ArchiveDownload
 import com.rfandango.haku_x.data.store.ArchiveDownloadOption
 import com.rfandango.haku_x.data.store.ArchiveXboxDownloads
@@ -214,12 +219,46 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
     verticalArrangement = Arrangement.spacedBy(9.dp),
   ) {
     if (selectedStoreTab == "catalog") {
-      Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        // The same glowing green X sphere as the home header.
-        XboxSphere(size = 40.dp)
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-          Text("Loja", style = MaterialTheme.typography.headlineMedium, color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, maxLines = 1, softWrap = false)
-          Text("Biblioteca integrada para organizar seus jogos · ${results.size} carregados", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1, softWrap = false)
+      // Redesign do zero (prévia Loja): destaque grande com esfera X,
+      // busca e gêneros em chips neon, grade de capas em vidro.
+      val featured = visibleGames.firstOrNull()
+      Row(
+        Modifier.fillMaxWidth().redesignGlass(20.dp, alpha = 0.78f).padding(18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+      ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          if (!landscape) RedesignLogo(Modifier.fillMaxWidth(0.7f), height = 44.dp)
+          Text("DESTAQUE DA SEMANA", color = RedesignNeon, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+          Text(
+            featured?.title ?: "Loja",
+            color = Color.White, style = MaterialTheme.typography.headlineLarge,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            "Biblioteca integrada para organizar seus jogos · ${results.size} carregados",
+            color = Color(0xFFC9D6CC), style = MaterialTheme.typography.bodyMedium,
+          )
+          Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (featured != null) {
+              Box(
+                Modifier.clip(RoundedCornerShape(50)).background(RedesignNeon)
+                  .clickable { detailsGame = featured }.padding(horizontal = 20.dp, vertical = 11.dp),
+              ) { Text("▶  Ver jogo", color = Color.Black, fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold) }
+            }
+            Box(
+              Modifier.clip(RoundedCornerShape(50))
+                .border(1.dp, RedesignNeon.copy(alpha = 0.7f), RoundedCornerShape(50))
+                .clickable { onOpenDownloads() }.padding(horizontal = 20.dp, vertical = 11.dp),
+            ) { Text("+  Downloads", color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }
+          }
+        }
+        if (featured != null) {
+          Box(Modifier.size(if (landscape) 190.dp else 120.dp).clip(RoundedCornerShape(16.dp))) {
+            ArchiveGameCover(game = featured, onClick = { detailsGame = featured }, modifier = Modifier.fillMaxSize())
+          }
+        } else {
+          RedesignSphere(if (landscape) 170.dp else 110.dp)
         }
       }
       Row(
@@ -299,17 +338,7 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
       val hasActiveFilter = selectedGenre != "Todos" || favoritesOnly || alphabetical || query.isNotBlank() || loadedQuery.isNotEmpty()
       Row(modifier = Modifier.fillMaxWidth().horizontalScroll(vm.archiveChipScrollState), horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
         genres.forEach { genre ->
-          val glyph = when (genre) { "Todos" -> "▦"; "FPS" -> "🎮"; "Luta" -> "★"; "Corrida" -> "🚘"; "Ação" -> "♟"; "Esportes" -> "⚽"; "RPG" -> "⚔"; "Plataforma" -> "◈"; else -> "•" }
-          FilterChip(
-            modifier = Modifier.height(38.dp), selected = selectedGenre == genre,
-            onClick = { selectedGenre = genre },
-            label = { Text("$glyph  $genre", style = MaterialTheme.typography.labelSmall) },
-            colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-              selectedContainerColor = HakuXGreen, selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-              containerColor = colors.surfaceContainerLow, labelColor = colors.onSurface,
-            ),
-            border = FilterChipDefaults.filterChipBorder(enabled = true, selected = selectedGenre == genre, borderColor = colors.outlineVariant, selectedBorderColor = HakuXGreen),
-          )
+          RedesignChip(genre, selectedGenre == genre) { selectedGenre = genre }
         }
         FilterChip(
           modifier = Modifier.height(38.dp), selected = favoritesOnly,
@@ -370,8 +399,7 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
           Card(
             modifier = Modifier.fillMaxWidth().clickable { detailsGame = game },
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = colors.surfaceContainerLow),
-            border = BorderStroke(1.dp, colors.outlineVariant),
+            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
           ) {
             Column {
               Box(modifier = Modifier.fillMaxWidth()) {

@@ -15,7 +15,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.width
@@ -54,7 +59,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.res.stringResource
@@ -79,7 +86,12 @@ import com.rfandango.haku_x.HakuXTaskScope
 import com.rfandango.haku_x.data.XisoConverter
 import com.rfandango.haku_x.data.Updates
 import com.rfandango.haku_x.ui.common.ActionItem
+import com.rfandango.haku_x.ui.common.RedesignChip
+import com.rfandango.haku_x.ui.common.RedesignNeon
+import com.rfandango.haku_x.ui.common.RedesignSphere
+import com.rfandango.haku_x.ui.common.RedesignTitle
 import com.rfandango.haku_x.ui.common.consoleGlass
+import com.rfandango.haku_x.ui.common.redesignGlass
 import com.rfandango.haku_x.ui.common.BluishNavBackground
 import com.rfandango.haku_x.ui.common.themePanel
 import com.rfandango.haku_x.ui.common.BluishNavBorder
@@ -329,45 +341,78 @@ fun SettingsScreen(
     )
   }
   SubScreen(title = stringResource(R.string.settings_title), onBack = onBack, snackbar = snackbar) { padding ->
-    Column(Modifier.padding(padding).fillMaxSize()) {
-      // No extra header box: the RespawnX metallic wordmark +
-      // "Configurações" sit in the top bar (SubScreen) and the two panels
-      // take the whole height below it.
-      Row(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp)) {
-        Column(
-          Modifier.width(132.dp).fillMaxSize().verticalScroll(rememberScrollState()).consoleGlass(16.dp, 0.62f)
-            .padding(5.dp),
-          verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(5.dp),
-        ) {
-          listOf(
-            "games" to "Jogos",
-            "controls" to "Controles",
-            "display" to "Interface",
-            "console" to "Sistema",
-            "video" to "Vídeo",
-            "graphics" to "Gráficos",
-            "updates" to "Atualizações",
-            "logs" to "Diagnóstico",
-          ).forEach { (key, label) ->
-            val selected = selectedSettingsCategory == key
-            Text(
-              label,
-              modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
-                .border(1.dp, if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(8.dp))
-                .clickable { selectedSettingsCategory = key }
-                .padding(horizontal = 8.dp, vertical = 12.dp),
-              color = if (selected) Color.Black else MaterialTheme.colorScheme.onSurface,
-              style = MaterialTheme.typography.labelMedium,
+    // Redesign do zero (prévia Configurações Principais): título grande,
+    // fileira de cards grandes com a arte recortada da prévia e o painel
+    // de detalhe abaixo. Sem o trilho lateral antigo. Cada card abre a
+    // categoria real correspondente — nada decorativo.
+    Column(Modifier.padding(padding).fillMaxSize().padding(horizontal = 16.dp)) {
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+          Text("RESPAWNX  /  CONFIGURAÇÕES", color = RedesignNeon, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+          RedesignTitle("Configurações", "Ajuste seu emulador do seu jeito. Experiência otimizada, visual impecável.", accentWord = "Principais")
+        }
+        RedesignSphere(130.dp)
+      }
+      Spacer(Modifier.height(12.dp))
+      Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        val cards = listOf(
+          Triple("graphics", "Gráficos", R.drawable.redesign_cfg_graficos) to
+            ("Resolução, renderização e desempenho" to "● ${scaleHalfLabel(scaleHalfSteps)} · Vulkan"),
+          Triple("video", "Vídeo", R.drawable.redesign_sphere) to
+            ("Formato, cabo e modos de tela" to "● Xbox Clássico"),
+          Triple("controls", "Controles", R.drawable.redesign_cfg_controles) to
+            ("Mapeamento, vibração e dispositivos" to "● HUD por gênero"),
+          Triple("graphics", "Texturas", R.drawable.redesign_cfg_texturas) to
+            ("Pacotes HD e carregamento" to if (customTexturesEnabled) "● Personalizadas ligadas" else "● Personalizadas desligadas"),
+          Triple("display", "Temas", R.drawable.redesign_cfg_temas) to
+            ("Personalize a interface" to "● ${respawnPalette(theme)?.label ?: stringResource(themeLabel(theme))}"),
+        )
+        for ((card, texts) in cards) {
+          val (key, label, art) = card
+          val selected = selectedSettingsCategory == key && label != "Texturas" ||
+            (label == "Texturas" && selectedSettingsCategory == "graphics" && customTexturesEnabled)
+          Column(
+            Modifier.width(190.dp).redesignGlass(18.dp, selected = selected, alpha = 0.78f)
+              .clickable { selectedSettingsCategory = key }
+              .padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
+            Image(
+              painterResource(art),
+              contentDescription = label,
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.fillMaxWidth().aspectRatio(1.35f).clip(RoundedCornerShape(12.dp)),
             )
+            Spacer(Modifier.height(10.dp))
+            Text(label, color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
+            Text(texts.first, color = Color(0xFFC9D6CC), style = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Spacer(Modifier.height(8.dp))
+            Text(texts.second, color = RedesignNeon, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
           }
         }
+      }
+      Spacer(Modifier.height(10.dp))
+      Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        listOf(
+          "games" to "Jogos", "display" to "Interface", "console" to "Sistema",
+          "updates" to "Atualizações", "logs" to "Diagnóstico",
+        ).forEach { (key, label) ->
+          RedesignChip(label, selectedSettingsCategory == key) { selectedSettingsCategory = key }
+        }
+      }
+      Spacer(Modifier.height(10.dp))
         CompositionLocalProvider(
           LocalDensity provides Density(density = LocalDensity.current.density, fontScale = LocalDensity.current.fontScale * 0.88f),
         ) {
         Column(
-          Modifier.weight(1f).fillMaxSize().padding(start = 8.dp)
-            .consoleGlass(16.dp, 0.50f)
+          Modifier.weight(1f).fillMaxWidth().padding(bottom = 10.dp)
+            .redesignGlass(18.dp, alpha = 0.72f)
             .verticalScroll(rememberScrollState()).padding(vertical = 6.dp),
         ) {
       if (selectedSettingsCategory == "games") {
@@ -960,7 +1005,6 @@ fun SettingsScreen(
 
         }
         }
-      }
     }
   }
 

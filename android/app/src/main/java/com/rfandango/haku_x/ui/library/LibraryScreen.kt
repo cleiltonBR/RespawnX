@@ -127,7 +127,14 @@ import com.rfandango.haku_x.data.Updates
 import com.rfandango.haku_x.data.XisoConverter
 import com.rfandango.haku_x.ui.common.ConfirmDialog
 import com.rfandango.haku_x.ui.common.HakuXGreen
+import com.rfandango.haku_x.ui.common.RedesignChip
+import com.rfandango.haku_x.ui.common.RedesignFooterHint
+import com.rfandango.haku_x.ui.common.RedesignLogo
+import com.rfandango.haku_x.ui.common.RedesignNeon
+import com.rfandango.haku_x.ui.common.RedesignSphere
+import com.rfandango.haku_x.ui.common.RedesignTitle
 import com.rfandango.haku_x.ui.common.consoleGlass
+import com.rfandango.haku_x.ui.common.redesignGlass
 import com.rfandango.haku_x.ui.common.ProgressBlock
 import com.rfandango.haku_x.ui.common.XboxSphere
 import com.rfandango.haku_x.ui.common.fractionOf
@@ -359,25 +366,29 @@ private fun HomeLibrary(
   fun gameKeyFor(game: Game) =
     GameOverrides.gameKey(info[game.uri]?.titleId ?: 0L, info[game.uri]?.version ?: 0L, game.relativePath)
 
-  Column(Modifier.fillMaxSize()) {
-    // Fixed banner: it never scrolls away; only the library grid below moves.
-    RespawnBanner(landscape, bannerStatic, onDashboard)
-    LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 16.dp)) {
-    item(key = "library-label") {
-      Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Column {
-          Text("Biblioteca", style = MaterialTheme.typography.headlineMedium, color = Color.White, fontWeight = FontWeight.Bold)
-          Text("Sua coleção de jogos do Xbox Clássico", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-        }
-        Spacer(Modifier.weight(1f))
+  // Redesign do zero (prévia Biblioteca): logo recortado + título grande +
+  // esfera X à direita; grade de capas; painel de detalhe à direita em
+  // paisagem. Sem o banner antigo.
+  Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    Row(
+      Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(Modifier.weight(1f)) {
+        if (!landscape) RedesignLogo(Modifier.fillMaxWidth(0.62f), height = 52.dp)
+        RedesignTitle("Biblioteca", "Sua coleção de jogos do Xbox Clássico")
         Text(
-          if (games.size == 1) "1 jogo" else "${games.size} jogos",
-          style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant,
+          "● " + (if (games.size == 1) "1 jogo" else "${games.size} jogos") + " · Xbox Clássico",
+          color = RedesignNeon, fontWeight = FontWeight.Bold,
+          style = MaterialTheme.typography.labelLarge,
+          modifier = Modifier.padding(top = 6.dp),
         )
       }
+      RedesignSphere(if (landscape) 150.dp else 96.dp, onClick = onDashboard)
+    }
+    Row(Modifier.weight(1f).fillMaxWidth()) {
+    LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(bottom = 16.dp, end = 10.dp)) {
+    item(key = "library-label") {
       if (showControls) BibliotecaControles(
         query, ordenacao, somenteFavoritos, regioesFiltro, extensoesFiltro, formatosPresentes,
         onQuery, onOrdenacao, onSomenteFavoritos, onAlternarRegiao, onAlternarExtensao, onLimparFiltros,
@@ -389,7 +400,7 @@ private fun HomeLibrary(
         textAlign = TextAlign.Center,
       )
     }
-    val columns = if (landscape) 4 else 3
+    val columns = if (landscape) 5 else 3
     items(games.chunked(columns), key = { row -> row.first().uri.toString() }) { row ->
       Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (game in row) {
@@ -413,12 +424,51 @@ private fun HomeLibrary(
       Spacer(Modifier.height(12.dp))
     }
     item(key = "footer") {
-      Text(
-        "Reviva os clássicos. Com qualidade ainda maior.",
-        Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 8.dp),
-        style = MaterialTheme.typography.bodyMedium.copy(color = HakuXGreen),
-        textAlign = TextAlign.Center,
-      )
+      Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        RedesignFooterHint("Selecionar  Voltar  Favoritar  Opções")
+        Spacer(Modifier.weight(1f))
+        Text("${games.size} jogos encontrados", color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+      }
+    }
+    }
+    if (landscape && games.isNotEmpty()) {
+      val featured = games.first()
+      val featuredDisc = info[featured.uri]
+      Column(
+        Modifier.width(290.dp).fillMaxHeight().padding(bottom = 12.dp)
+          .redesignGlass(18.dp, alpha = 0.80f).padding(16.dp),
+      ) {
+        Box(Modifier.fillMaxWidth().aspectRatio(0.82f).clip(RoundedCornerShape(12.dp))) {
+          SeriesXGameCover(featured, covers[featured.uri], icons[featured.uri], Modifier.fillMaxSize(), corner = 12.dp, shadow = 8.dp)
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(featured.title, color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text("XBOX CLÁSSICO", color = RedesignNeon, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+        if (featuredDisc != null && featuredDisc.titleId != 0L) IdLine(featuredDisc, SMALL_PRINT.copy(fontFamily = FontFamily.Monospace, color = colors.onSurfaceVariant), prefix = "ID: ")
+        val tempo = tempos[gameKeyFor(featured)]
+        if (tempo != null && tempo.segundosTotais > 0) Text(
+          "Tempo jogado: " + TempoJogoCodec.formatarDuracao(tempo.segundosTotais),
+          color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+          modifier = Modifier.padding(top = 8.dp),
+        )
+        Spacer(Modifier.weight(1f))
+        Box(
+          Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(RedesignNeon)
+            .clickable { onLaunch(featured) }.padding(vertical = 14.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text("▶  Jogar agora", color = Color.Black, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleMedium)
+        }
+        Spacer(Modifier.height(10.dp))
+        Box(
+          Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .border(1.dp, RedesignNeon.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+            .clickable { menuFor = featured.uri }.padding(vertical = 12.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text("···  Opções", color = Color.White, fontWeight = FontWeight.Bold)
+        }
+      }
     }
     }
   }
@@ -592,7 +642,7 @@ private fun GridCard(
   val idStyle = SMALL_PRINT.copy(fontFamily = FontFamily.Monospace, color = colors.onSurfaceVariant)
   Column(
     modifier
-      .consoleGlass(14.dp, 0.35f)
+      .redesignGlass(14.dp, selected = focused, alpha = 0.55f)
       .padding(8.dp)
       .onFocusChanged { focused = it.isFocused }
       .onKeyEvent { e ->
@@ -727,19 +777,7 @@ private fun BibliotecaControles(
 
 @Composable
 private fun ChipBiblioteca(rotulo: String, selecionado: Boolean, onClick: () -> Unit) {
-  val colors = MaterialTheme.colorScheme
-  Text(
-    rotulo,
-    Modifier.clip(RoundedCornerShape(50))
-      .border(1.dp, if (selecionado) HakuXGreen else colors.outline, RoundedCornerShape(50))
-      .background(if (selecionado) HakuXGreen else Color.Black.copy(alpha = 0.45f))
-      .clickable { onClick() }
-      .padding(horizontal = 16.dp, vertical = 8.dp),
-    style = MaterialTheme.typography.labelLarge.copy(
-      color = if (selecionado) Color.Black else colors.onSurface,
-      fontWeight = FontWeight.Bold,
-    ),
-  )
+  RedesignChip(rotulo, selecionado, onClick)
 }
 
 /** The long-press menu of one game: cover, settings, load state, mods, convert, favorites. */

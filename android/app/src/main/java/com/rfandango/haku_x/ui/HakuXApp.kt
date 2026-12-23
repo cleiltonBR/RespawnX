@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
@@ -78,6 +79,11 @@ import com.rfandango.haku_x.ui.common.BluishNavBorder
 import com.rfandango.haku_x.ui.common.BluishNavGlow
 import com.rfandango.haku_x.ui.common.BluishNavSelectedBackground
 import com.rfandango.haku_x.ui.common.HakuXGreen
+import com.rfandango.haku_x.ui.common.RedesignBackground
+import com.rfandango.haku_x.ui.common.RedesignFooterHint
+import com.rfandango.haku_x.ui.common.RedesignLogo
+import com.rfandango.haku_x.ui.common.RedesignNeon
+import com.rfandango.haku_x.ui.common.redesignGlass
 import com.rfandango.haku_x.ui.common.XboxSphere
 import com.rfandango.haku_x.ui.controllers.ControllerMappingScreen
 import com.rfandango.haku_x.ui.controllers.ControllersScreen
@@ -235,7 +241,7 @@ fun HakuXApp(
   }
 
   Box(Modifier.fillMaxSize()) {
-  ConsoleCircuitBackground()
+  RedesignBackground()
   Scaffold(
     containerColor = Color.Transparent,
     bottomBar = {
@@ -445,32 +451,25 @@ private data class SidebarItem(
 )
 
 /**
- * Portrait bottom navigation: dark blue translucent, with a blue glow on
- * its top edge. Início, Meus Jogos, Loja, Ajustes — no settings gear on
- * the home header; configuration lives here.
+ * Redesign do zero: barra inferior flutuante de vidro neon (retrato),
+ * como o rodapé das prévias — sem a barra azul antiga.
  */
 @Composable
 private fun BluishBottomBar(items: List<BottomNavItem>) {
-  // The bar sits ABOVE the Android system navigation buttons, never over
-  // them: the app is edge-to-edge, so the system navigation-bar inset is
-  // applied here (the Scaffold's bottomBar slot does not add it).
-  Column(Modifier.fillMaxWidth().consoleGlass(0.dp, 0.72f).navigationBarsPadding()) {
-    Box(
-      Modifier.fillMaxWidth().height(2.dp).background(
-        Brush.horizontalGradient(
-          listOf(Color.Transparent, BluishNavGlow, BluishNavGlow, Color.Transparent),
-        ),
-      ),
-    )
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+  Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp)) {
+    Row(
+      Modifier.fillMaxWidth().redesignGlass(28.dp, alpha = 0.82f).padding(horizontal = 8.dp, vertical = 8.dp),
+    ) {
       for (item in items) {
-        val color = if (item.selected) HakuXGreen else MaterialTheme.colorScheme.onSurfaceVariant
+        val color = if (item.selected) Color.Black else Color(0xFFD7E4DA)
         Column(
-          Modifier.weight(1f).clickable { item.onClick() }.padding(vertical = 4.dp),
+          Modifier.weight(1f).clip(RoundedCornerShape(22.dp))
+            .background(if (item.selected) RedesignNeon else Color.Transparent, RoundedCornerShape(22.dp))
+            .clickable { item.onClick() }.padding(vertical = 6.dp),
           horizontalAlignment = Alignment.CenterHorizontally,
         ) {
           Icon(item.icon, contentDescription = item.label, tint = color)
-          Text(item.label, fontSize = 11.sp, color = color, fontWeight = if (item.selected) FontWeight.Bold else FontWeight.Normal)
+          Text(item.label, fontSize = 11.sp, color = color, fontWeight = FontWeight.Bold)
         }
       }
     }
@@ -478,9 +477,9 @@ private fun BluishBottomBar(items: List<BottomNavItem>) {
 }
 
 /**
- * Landscape sidebar: dark blue translucent, with a blue glow on its right
- * edge. The logo and the version sit at the top and bottom; the items in
- * between.
+ * Redesign do zero: trilho lateral da prévia (paisagem) — logo metálico
+ * recortado da prévia no topo, itens com pílula neon no selecionado e
+ * rodapé com os botões A/B/X/Y. Sem a sidebar azul antiga.
  */
 @Composable
 private fun BluishSidebar(
@@ -491,60 +490,51 @@ private fun BluishSidebar(
   onAbout: () -> Unit,
 ) {
   Column(
-    Modifier.fillMaxHeight().width(216.dp).consoleGlass(0.dp, 0.72f)
-      .border(width = 1.dp, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+    Modifier.fillMaxHeight().width(230.dp).padding(10.dp)
+      .redesignGlass(20.dp, alpha = 0.78f)
       .navigationBarsPadding()
-      .padding(vertical = 12.dp),
+      .padding(horizontal = 12.dp, vertical = 14.dp),
   ) {
-    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-      XboxSphere(size = 40.dp)
-      Spacer(Modifier.width(10.dp))
-      Column {
-        Text("RespawnX", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White)
-        Text("Emulador de Xbox Clássico", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      }
-    }
-    Spacer(Modifier.height(16.dp))
+    RedesignLogo(Modifier.fillMaxWidth(), height = 58.dp)
+    Spacer(Modifier.height(18.dp))
     val items = listOf(
       SidebarItem("Início", Icons.Filled.Home, selectedTab == "inicio" && currentRoute == Routes.LIBRARY) { onLibrary(LibraryFilter.ALL, "inicio") },
-      SidebarItem("Meus Jogos", Icons.Filled.SportsEsports, selectedTab == "meus_jogos" && currentRoute == Routes.LIBRARY) { onLibrary(LibraryFilter.ALL, "meus_jogos") },
-      SidebarItem("Explorador", Icons.Filled.Folder, selectedTab == "explorador" && currentRoute == Routes.FILE_MANAGER) { onRoute(Routes.FILE_MANAGER, "explorador") },
+      SidebarItem("Biblioteca", Icons.Filled.SportsEsports, selectedTab == "meus_jogos" && currentRoute == Routes.LIBRARY) { onLibrary(LibraryFilter.ALL, "meus_jogos") },
       SidebarItem("Favoritos", Icons.Filled.Star, selectedTab == "favoritos" && currentRoute == Routes.LIBRARY) { onLibrary(LibraryFilter.FAVORITES, "favoritos") },
-      SidebarItem("Histórico", Icons.Filled.History, selectedTab == "historico" && currentRoute == Routes.LIBRARY) { onLibrary(LibraryFilter.HISTORY, "historico") },
+      SidebarItem("Recentes", Icons.Filled.History, selectedTab == "historico" && currentRoute == Routes.LIBRARY) { onLibrary(LibraryFilter.HISTORY, "historico") },
       SidebarItem("Loja", Icons.Filled.ShoppingBag, currentRoute == Routes.STORE) { onRoute(Routes.STORE, "loja") },
       SidebarItem("Downloads", Icons.Filled.Refresh, currentRoute == Routes.DOWNLOADS) { onRoute(Routes.DOWNLOADS, "downloads") },
+      SidebarItem("Explorador", Icons.Filled.Folder, selectedTab == "explorador" && currentRoute == Routes.FILE_MANAGER) { onRoute(Routes.FILE_MANAGER, "explorador") },
       SidebarItem("Configurações", Icons.Filled.Settings, currentRoute == Routes.SETTINGS) { onRoute(Routes.SETTINGS, "configuracoes") },
-      SidebarItem("Sobre", Icons.Filled.Info, false, onAbout),
+      SidebarItem("Ajuda", Icons.Filled.Info, false, onAbout),
     )
     for (item in items) {
-      val color = if (item.selected) HakuXGreen else MaterialTheme.colorScheme.onSurface
       Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)
+        Modifier.fillMaxWidth().padding(vertical = 2.dp)
+          .clip(RoundedCornerShape(12.dp))
           .background(
-            if (item.selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent,
+            if (item.selected) Brush.horizontalGradient(listOf(RedesignNeon.copy(alpha = 0.85f), RedesignNeon.copy(alpha = 0.25f)))
+            else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent)),
             RoundedCornerShape(12.dp),
           )
-          .border(
-            1.dp,
-            if (item.selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-            RoundedCornerShape(12.dp),
-          )
+          .border(1.dp, if (item.selected) RedesignNeon else Color.Transparent, RoundedCornerShape(12.dp))
           .clickable { item.onClick() }
-          .padding(horizontal = 12.dp, vertical = 10.dp),
+          .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Icon(item.icon, contentDescription = item.label, tint = color)
+        Icon(item.icon, contentDescription = item.label, tint = if (item.selected) Color.Black else Color(0xFFD7E4DA))
         Spacer(Modifier.width(12.dp))
-        Text(item.label, color = color, fontWeight = if (item.selected) FontWeight.Bold else FontWeight.Normal)
+        Text(
+          item.label,
+          color = if (item.selected) Color.Black else Color.White,
+          fontWeight = FontWeight.Bold,
+          fontSize = 16.sp,
+        )
       }
     }
     Spacer(Modifier.weight(1f))
-    Text(
-      "RespawnX",
-      fontSize = 10.sp,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      textAlign = TextAlign.Center,
-      modifier = Modifier.fillMaxWidth(),
-    )
+    RedesignFooterHint("Selecionar · Voltar")
+    Spacer(Modifier.height(8.dp))
+    Text("HakuX redesign · ${BuildConfig.VERSION_NAME}", fontSize = 11.sp, color = Color(0xFF8FA598))
   }
 }

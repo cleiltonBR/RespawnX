@@ -1869,7 +1869,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       isFocusable = true
     }
     val label = TextView(this).apply {
-      text = title
+      text = title.uppercase()
       setTextColor(if (destructive) Color.rgb(255, 90, 90) else Color.WHITE)
       textSize = 14f
       typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -2278,11 +2278,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
       setPadding(dp(10), dp(9), dp(10), dp(9))
-      background = if (selected) GradientDrawable().apply {
-        setColor(pal.containerInt)
-        cornerRadius = dp(12).toFloat()
-        setStroke(dp(1), pal.primaryInt)
-      } else null
+      // Redesign (prévia Menu rápido): fileiras angulares translúcidas
+      // sobre o jogo, selecionada em verde neon — sem painel atrás.
+      background = GradientDrawable().apply {
+        setColor(if (selected) android.graphics.Color.argb(150, 20, 90, 35) else android.graphics.Color.argb(85, 4, 18, 8))
+        cornerRadii = floatArrayOf(dp(4).toFloat(), dp(4).toFloat(), dp(18).toFloat(), dp(18).toFloat(), dp(4).toFloat(), dp(4).toFloat(), dp(18).toFloat(), dp(18).toFloat())
+        setStroke(dp(if (selected) 2 else 1), if (selected) pal.primaryInt else android.graphics.Color.argb(120, 57, 255, 106))
+      }
       isClickable = true
       isFocusable = true
     }
@@ -2296,10 +2298,11 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
     }
     texts.addView(TextView(this).apply {
-      text = title
+      text = title.uppercase()
       setTextColor(if (destructive) Color.rgb(255, 90, 90) else if (selected) pal.secondaryInt else Color.WHITE)
-      textSize = 14f
-      typeface = Typeface.create("sans-serif-medium", if (selected) Typeface.BOLD else Typeface.NORMAL)
+      textSize = 16f
+      letterSpacing = 0.04f
+      typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
       maxLines = 1
       ellipsize = android.text.TextUtils.TruncateAt.END
     })
@@ -2416,25 +2419,24 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       gravity = Gravity.CENTER_VERTICAL
     }
     leftHeader.addView(ImageView(this).apply {
-      setImageResource(R.drawable.dashboard_sphere)
-      if (pal.themed) setColorFilter(pal.primaryInt, android.graphics.PorterDuff.Mode.MULTIPLY)
+      setImageResource(R.drawable.redesign_quick_sphere)
       contentDescription = "RespawnX"
       scaleType = ImageView.ScaleType.FIT_CENTER
-      layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { rightMargin = dp(10) }
+      layoutParams = LinearLayout.LayoutParams(dp(76), dp(76)).apply { rightMargin = dp(10) }
     })
     leftHeader.addView(LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
       addView(ImageView(this@NativeCoreActivity).apply {
-        setImageResource(R.drawable.respawnx_wordmark)
+        setImageResource(R.drawable.redesign_quick_logo)
         if (pal.themed) setColorFilter(pal.secondaryInt, android.graphics.PorterDuff.Mode.MULTIPLY)
         contentDescription = "RespawnX"
         scaleType = ImageView.ScaleType.FIT_START
         adjustViewBounds = true
-        layoutParams = LinearLayout.LayoutParams(dp(150), dp(29))
+        layoutParams = LinearLayout.LayoutParams(dp(210), dp(56))
       })
       addView(TextView(this@NativeCoreActivity).apply {
-        text = "Menu rápido"
+        text = "MENU RÁPIDO"
         setTextColor(pal.secondaryInt)
         textSize = 18f
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)

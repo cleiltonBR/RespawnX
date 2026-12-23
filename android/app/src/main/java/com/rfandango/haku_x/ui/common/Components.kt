@@ -93,7 +93,7 @@ fun SubScreen(
   content: @Composable (PaddingValues) -> Unit,
 ) {
   Box(Modifier.fillMaxSize()) {
-  ConsoleCircuitBackground()
+  RedesignBackground()
   Scaffold(
     containerColor = Color.Transparent,
     snackbarHost = { snackbar?.let { SnackbarHost(it) } },
@@ -110,7 +110,7 @@ fun SubScreen(
             val themeMode by com.rfandango.haku_x.ui.theme.AppTheme.mode.collectAsState()
             val themePal = com.rfandango.haku_x.ui.theme.respawnPalette(themeMode)
             Image(
-              painterResource(R.drawable.respawnx_wordmark),
+              painterResource(R.drawable.redesign_logo),
               colorFilter = themePal?.let { ColorFilter.tint(Color(it.primary), BlendMode.Hue) },
               contentDescription = "RespawnX",
               contentScale = ContentScale.Fit,
@@ -209,7 +209,7 @@ fun SwitchItem(title: String, summary: String?, checked: Boolean, onChange: (Boo
     trailingContent = { Switch(checked = checked, onCheckedChange = null) },
     modifier = Modifier
       .padding(horizontal = 6.dp, vertical = 1.dp)
-      .consoleGlass(14.dp)
+      .redesignGlass(14.dp, alpha = 0.55f)
       .toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
   )
 }
@@ -221,7 +221,7 @@ fun CheckItem(label: String, note: String?, checked: Boolean, onChange: (Boolean
     Modifier
       .fillMaxWidth()
       .padding(horizontal = 12.dp, vertical = 3.dp)
-      .consoleGlass(14.dp)
+      .redesignGlass(14.dp, alpha = 0.55f)
       .toggleable(value = checked, role = Role.Checkbox, onValueChange = onChange)
       .padding(horizontal = 12.dp, vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -243,7 +243,7 @@ fun ActionItem(title: String, summary: String?, icon: ImageVector?, enabled: Boo
     leadingContent = icon?.let { { Icon(it, contentDescription = null) } },
     modifier = Modifier
       .padding(horizontal = 12.dp, vertical = 3.dp)
-      .consoleGlass(14.dp)
+      .redesignGlass(14.dp, alpha = 0.55f)
       .clickable(enabled = enabled, onClick = onClick),
   )
 }
