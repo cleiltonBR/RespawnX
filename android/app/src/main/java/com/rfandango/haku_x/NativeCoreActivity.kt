@@ -3212,6 +3212,18 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         textSize = 13f
         setPadding(dp(4), dp(2), dp(4), dp(6))
       })
+      addQuickRow(container, quickAction("Preset: Realismo") {
+        prefs.postfxEnabled = true
+        try { nativeReshadePresetRealismo() } catch (e: UnsatisfiedLinkError) { }
+        refreshGraphics()
+        showSubmenuRef("postfx")
+      })
+      addQuickRow(container, TextView(this).apply {
+        text = "Realismo: Deband + LiftGammaGain + FilmicPass + MagicBloom + ReflectiveBumpMapping + AdaptiveSharpen + Vignette — um toque ativa tudo, sem LUT."
+        setTextColor(pal.secondaryInt)
+        textSize = 13f
+        setPadding(dp(4), dp(2), dp(4), dp(6))
+      })
       val effects = list.optJSONArray("effects") ?: return
       for (ei in 0 until effects.length()) {
         val effect = effects.optJSONObject(ei) ?: continue
@@ -4157,6 +4169,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     external fun nativeReshadeSavePreset()
     @JvmStatic
     external fun nativeReshadePresetVivid()
+    @JvmStatic
+    external fun nativeReshadePresetRealismo()
     @JvmStatic
     external fun nativeReshadeReset()
 

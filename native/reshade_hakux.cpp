@@ -1318,6 +1318,82 @@ void reshade_hakux_preset_vivid(void)
     }
 }
 
+/* Preset "Realismo": um toque ativa o conjunto inteiro de realismo
+ * dos pacotes ja baixados (Standard slim + SweetFX + Legacy), sem
+ * depth e sem LUT. Reseta tudo primeiro (sem empilhar com o preset
+ * anterior), depois Deband (banding), LiftGammaGain (neutro, ajuste
+ * fino disponivel), FilmicPass suave, MagicBloom baixo sem sujeira
+ * de lente, ReflectiveBumpMapping sutil, AdaptiveSharpen leve no
+ * lugar do FineSharp e Vignette bem leve. Efeitos/uniforms ausentes
+ * sao pulados; efeito com textura ausente nunca ativa. */
+void reshade_hakux_preset_realismo(void)
+{
+    try {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_runtime == nullptr || g_runtime->is_loading()) return;
+    reshade::api::effect_runtime *rt = g_runtime;
+    rt->enumerate_techniques(nullptr,
+        [](reshade::api::effect_runtime *ert, reshade::api::effect_technique tech) {
+            ert->set_technique_state(tech, false);
+            char effect_name[256] = {};
+            ert->get_technique_effect_name(tech, effect_name);
+            ert->enumerate_uniform_variables(effect_name,
+                [](reshade::api::effect_runtime *urt, reshade::api::effect_uniform_variable var) {
+                    urt->reset_uniform_value(var);
+                });
+        });
+    auto enable = [&](const char *effect, const char *technique) {
+        const std::string stem = fs::path(effect).stem().string();
+        if (g_missing_texture_effects.count(stem) != 0) {
+            LOGW("preset Realismo: %s nao ativado, textura ausente", effect);
+            return;
+        }
+        reshade::api::effect_technique tech = g_runtime->find_technique(effect, technique);
+        if (tech.handle == 0) tech = g_runtime->find_technique(stem.c_str(), technique);
+        if (tech.handle != 0) {
+            g_runtime->set_technique_state(tech, true);
+            LOGI("preset Realismo: %s / %s on", effect, technique);
+        } else {
+            LOGW("preset Realismo: %s / %s nao encontrado", effect, technique);
+        }
+    };
+    auto setf = [&](const char *effect, const char *variable, float value) {
+        reshade::api::effect_uniform_variable var =
+            g_runtime->find_uniform_variable(effect, variable);
+        if (var.handle == 0) {
+            const std::string stem = fs::path(effect).stem().string();
+            var = g_runtime->find_uniform_variable(stem.c_str(), variable);
+        }
+        if (var.handle != 0) g_runtime->set_uniform_value_float(var, &value, 1, 0);
+    };
+    enable("Deband.fx", "Deband");
+    enable("LiftGammaGain.fx", "LiftGammaGain");
+    enable("FilmicPass.fx", "FilmicPass");
+    setf("FilmicPass.fx", "Strength", 0.55f);
+    setf("FilmicPass.fx", "Fade", 0.15f);
+    setf("FilmicPass.fx", "Contrast", 1.05f);
+    setf("FilmicPass.fx", "Saturation", 0.05f);
+    enable("MagicBloom.fx", "MagicBloom");
+    setf("MagicBloom.fx", "fBloom_Intensity", 0.45f);
+    setf("MagicBloom.fx", "fDirt_Intensity", 0.0f);
+    enable("ReflectiveBumpMapping.fx", "ReflectiveBumpmapping");
+    setf("ReflectiveBumpMapping.fx", "fRBM_ReliefHeight", 0.18f);
+    setf("ReflectiveBumpMapping.fx", "fRBM_FresnelReflectance", 0.15f);
+    enable("AdaptiveSharpen.fx", "AdaptiveSharpen");
+    setf("AdaptiveSharpen.fx", "curve_height", 0.45f);
+    enable("Vignette.fx", "Vignette");
+    setf("Vignette.fx", "Amount", -0.25f);
+    setf("Vignette.fx", "Radius", 2.0f);
+    g_runtime->save_current_preset();
+    nc_present_note_reshade_change();
+    LOGI("preset Realismo aplicado");
+    } catch (const std::exception &e) {
+        LOGE("excecao em reshade_hakux_preset_realismo: %s", e.what());
+    } catch (...) {
+        LOGE("excecao desconhecida em reshade_hakux_preset_realismo");
+    }
+}
+
 void reshade_hakux_reset(void)
 {
     try {
@@ -1409,6 +1485,12 @@ JNIEXPORT void JNICALL
 Java_com_rfandango_haku_1x_NativeCoreActivity_nativeReshadePresetVivid(JNIEnv *, jclass)
 {
     reshade_hakux_preset_vivid();
+}
+
+JNIEXPORT void JNICALL
+Java_com_rfandango_haku_1x_NativeCoreActivity_nativeReshadePresetRealismo(JNIEnv *, jclass)
+{
+    reshade_hakux_preset_realismo();
 }
 
 JNIEXPORT void JNICALL
