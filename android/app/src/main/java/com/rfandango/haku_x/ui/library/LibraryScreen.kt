@@ -37,9 +37,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
@@ -628,10 +625,11 @@ private fun GridCard(
   }
 }
 
-/** Busca + ordenar + filtros da biblioteca (prévia aprovada 2026-12-21):
- * campo "Buscar jogo...", botão Ordenar com as opções e a fileira de
- * chips Todos/Favoritos/Recentes/NTSC/PAL/formatos presentes. Tudo ligado
- * ao LibraryViewModel/LibraryQuery — nada decorativo. */
+/** Filtros da biblioteca: fileira de chips Todos/Favoritos/Recentes/
+ * NTSC/PAL/formatos presentes, ligados ao LibraryViewModel/LibraryQuery —
+ * nada decorativo. Sem campo de busca e sem botão Ordenar (removidos a
+ * pedido do Cleilton em 2026-12-23: é só deslizar o dedo para ver todos
+ * os jogos); o chip Recentes continua usando a ordenação internamente. */
 @Composable
 private fun BibliotecaControles(
   query: String,
@@ -647,52 +645,7 @@ private fun BibliotecaControles(
   onAlternarExtensao: (String) -> Unit,
   onLimparFiltros: () -> Unit,
 ) {
-  val colors = MaterialTheme.colorScheme
-  var ordenarAberto by remember { mutableStateOf(false) }
-  fun rotulo(o: OrdenacaoBiblioteca) = when (o) {
-    OrdenacaoBiblioteca.NOME_AZ -> "Nome A-Z"
-    OrdenacaoBiblioteca.NOME_ZA -> "Nome Z-A"
-    OrdenacaoBiblioteca.RECENTES -> "Recentes"
-    OrdenacaoBiblioteca.MAIS_JOGADOS -> "Mais jogados"
-    OrdenacaoBiblioteca.ULTIMA_VEZ -> "Última vez"
-    OrdenacaoBiblioteca.FAVORITOS_PRIMEIRO -> "Favoritos primeiro"
-  }
   Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      OutlinedTextField(
-        value = query,
-        onValueChange = onQuery,
-        modifier = Modifier.weight(1f),
-        placeholder = { Text("Buscar jogo...") },
-        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Buscar jogo") },
-        singleLine = true,
-        shape = RoundedCornerShape(50),
-        colors = OutlinedTextFieldDefaults.colors(
-          focusedBorderColor = HakuXGreen,
-          unfocusedBorderColor = colors.outline,
-        ),
-      )
-      Box {
-        Column(
-          Modifier.clip(RoundedCornerShape(50))
-            .border(1.dp, HakuXGreen, RoundedCornerShape(50))
-            .background(HakuXGreen.copy(alpha = 0.18f))
-            .clickable { ordenarAberto = true }
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-          horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-          Text("Ordenar", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-          Text(rotulo(ordenacao), style = MaterialTheme.typography.labelLarge.copy(color = HakuXGreen, fontWeight = FontWeight.Bold))
-        }
-        DropdownMenu(expanded = ordenarAberto, onDismissRequest = { ordenarAberto = false }) {
-          for (o in OrdenacaoBiblioteca.entries) DropdownMenuItem(
-            text = { Text(rotulo(o)) },
-            onClick = { ordenarAberto = false; onOrdenacao(o) },
-          )
-        }
-      }
-    }
-    Spacer(Modifier.height(8.dp))
     Row(
       Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
