@@ -4,7 +4,7 @@ name: Build RespawnX (APK)
 
 on:
   push:
-    branches: [RespawnX-FSR1-LosslessScaling]
+    branches: [RespawnX-FSR1-LosslessScaling, RespawnX-Redesign-Console-Futurista]
   pull_request:
     branches: [RespawnX-FSR1-LosslessScaling]
   workflow_dispatch:
@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/RespawnX-FSR1-LosslessScaling'
+    if: github.ref == 'refs/heads/RespawnX-FSR1-LosslessScaling' || github.ref == 'refs/heads/RespawnX-Redesign-Console-Futurista'
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
