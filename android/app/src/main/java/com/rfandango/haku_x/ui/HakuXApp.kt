@@ -80,7 +80,6 @@ import com.rfandango.haku_x.ui.common.BluishNavGlow
 import com.rfandango.haku_x.ui.common.BluishNavSelectedBackground
 import com.rfandango.haku_x.ui.common.HakuXGreen
 import com.rfandango.haku_x.ui.common.RedesignBackground
-import com.rfandango.haku_x.ui.common.RedesignFooterHint
 import com.rfandango.haku_x.ui.common.RedesignLogo
 import com.rfandango.haku_x.ui.common.RedesignNeon
 import com.rfandango.haku_x.ui.common.redesignGlass
@@ -170,6 +169,13 @@ fun HakuXApp(
   // depois); the library's update button keeps showing it too (Updates).
   val context = LocalContext.current
   val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+  // Rotação livre paisagem/retrato por sensor (manifest equivalente:
+  // android:screenOrientation="sensor" nas activities de interface).
+  val activity = context as? android.app.Activity
+  LaunchedEffect(activity) {
+    activity?.requestedOrientation =
+      android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR
+  }
   var startupUpdate by remember { mutableStateOf<Updates.Release?>(null) }
   // "Atualizar depois" silences that version only until the app is closed/reopened:
   // the next opening offers it again.
@@ -255,7 +261,9 @@ fun HakuXApp(
           BluishBottomBar(
           items = listOf(
             BottomNavItem("Início", Icons.Filled.Home, mainTab == "inicio" && currentRoute == Routes.LIBRARY) { goLibrary(LibraryFilter.ALL, "inicio") },
-            BottomNavItem("Meus Jogos", Icons.Filled.SportsEsports, mainTab == "meus_jogos" && currentRoute == Routes.LIBRARY) { goLibrary(LibraryFilter.ALL, "meus_jogos") },
+            BottomNavItem("Biblioteca", Icons.Filled.SportsEsports, mainTab == "meus_jogos" && currentRoute == Routes.LIBRARY) { goLibrary(LibraryFilter.ALL, "meus_jogos") },
+            BottomNavItem("Favoritos", Icons.Filled.Star, mainTab == "favoritos" && currentRoute == Routes.LIBRARY) { goLibrary(LibraryFilter.FAVORITES, "favoritos") },
+            BottomNavItem("Recentes", Icons.Filled.History, mainTab == "historico" && currentRoute == Routes.LIBRARY) { goLibrary(LibraryFilter.HISTORY, "historico") },
             BottomNavItem("Loja", Icons.Filled.ShoppingBag, currentRoute == Routes.STORE) { go(Routes.STORE, "loja") },
             BottomNavItem("Ajustes", Icons.Filled.Settings, currentRoute == Routes.SETTINGS) { go(Routes.SETTINGS, "ajustes") },
           ),
@@ -469,7 +477,7 @@ private fun BluishBottomBar(items: List<BottomNavItem>) {
           horizontalAlignment = Alignment.CenterHorizontally,
         ) {
           Icon(item.icon, contentDescription = item.label, tint = color)
-          Text(item.label, fontSize = 11.sp, color = color, fontWeight = FontWeight.Bold)
+          Text(item.label, fontSize = 10.sp, maxLines = 1, softWrap = false, color = color, fontWeight = FontWeight.Bold)
         }
       }
     }
@@ -479,7 +487,7 @@ private fun BluishBottomBar(items: List<BottomNavItem>) {
 /**
  * Redesign do zero: trilho lateral da prévia (paisagem) — logo metálico
  * recortado da prévia no topo, itens com pílula neon no selecionado e
- * rodapé com os botões A/B/X/Y. Sem a sidebar azul antiga.
+ * Sem rodapé ABXY e sem a sidebar azul antiga.
  */
 @Composable
 private fun BluishSidebar(
@@ -490,7 +498,7 @@ private fun BluishSidebar(
   onAbout: () -> Unit,
 ) {
   Column(
-    Modifier.fillMaxHeight().width(198.dp).padding(8.dp)
+    Modifier.fillMaxHeight().width(176.dp).padding(8.dp)
       .redesignGlass(20.dp, alpha = 0.78f)
       .navigationBarsPadding()
       .padding(horizontal = 12.dp, vertical = 14.dp),
@@ -503,10 +511,7 @@ private fun BluishSidebar(
       SidebarItem("Favoritos", Icons.Filled.Star, selectedTab == "favoritos" && currentRoute == Routes.LIBRARY) { onLibrary(LibraryFilter.FAVORITES, "favoritos") },
       SidebarItem("Recentes", Icons.Filled.History, selectedTab == "historico" && currentRoute == Routes.LIBRARY) { onLibrary(LibraryFilter.HISTORY, "historico") },
       SidebarItem("Loja", Icons.Filled.ShoppingBag, currentRoute == Routes.STORE) { onRoute(Routes.STORE, "loja") },
-      SidebarItem("Downloads", Icons.Filled.Refresh, currentRoute == Routes.DOWNLOADS) { onRoute(Routes.DOWNLOADS, "downloads") },
-      SidebarItem("Explorador", Icons.Filled.Folder, selectedTab == "explorador" && currentRoute == Routes.FILE_MANAGER) { onRoute(Routes.FILE_MANAGER, "explorador") },
-      SidebarItem("Configurações", Icons.Filled.Settings, currentRoute == Routes.SETTINGS) { onRoute(Routes.SETTINGS, "configuracoes") },
-      SidebarItem("Ajuda", Icons.Filled.Info, false, onAbout),
+      SidebarItem("Ajustes", Icons.Filled.Settings, currentRoute == Routes.SETTINGS) { onRoute(Routes.SETTINGS, "ajustes") },
     )
     for (item in items) {
       Row(
@@ -533,8 +538,6 @@ private fun BluishSidebar(
       }
     }
     Spacer(Modifier.weight(1f))
-    RedesignFooterHint("Selecionar · Voltar")
-    Spacer(Modifier.height(8.dp))
     Text("HakuX redesign · ${BuildConfig.VERSION_NAME}", fontSize = 11.sp, color = Color(0xFF8FA598))
   }
 }

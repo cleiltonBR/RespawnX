@@ -114,7 +114,8 @@ fun RedesignSphere(size: Dp = 120.dp, onClick: (() -> Unit)? = null) {
   Image(
     painterResource(R.drawable.redesign_sphere),
     contentDescription = "Esfera X do Xbox Clássico",
-    contentScale = ContentScale.Crop,
+    contentScale = ContentScale.Fit,
+    alignment = Alignment.Center,
     modifier = m,
   )
 }
@@ -174,23 +175,5 @@ fun RedesignTitle(
         Brush.horizontalGradient(listOf(RedesignNeon, Color.Transparent)),
       ),
     )
-  }
-}
-
-/** Linha de rodapé da prévia: botões A/B/X/Y + texto. */
-@Composable
-fun RedesignFooterHint(text: String) {
-  Row(verticalAlignment = Alignment.CenterVertically) {
-    listOf("A" to Color(0xFF39FF6A), "B" to Color(0xFFFF4B4B), "X" to Color(0xFF3FA9FF), "Y" to Color(0xFFFFD23F))
-      .forEach { (letter, color) ->
-        Box(
-          Modifier.size(22.dp).clip(CircleShape).border(1.5.dp, color, CircleShape),
-          contentAlignment = Alignment.Center,
-        ) {
-          Text(letter, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        }
-        Spacer(Modifier.width(6.dp))
-      }
-    Text(text, color = Color(0xFFC9D6CC), fontSize = 13.sp)
   }
 }

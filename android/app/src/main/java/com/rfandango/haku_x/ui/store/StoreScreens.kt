@@ -166,7 +166,7 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
         hasMore = page.hasMore && page.items.isNotEmpty()
         loadedQuery = term
         vm.archiveLoadedOnce = true
-        message = "${page.total} registros encontrados · ${merged.size} carregados"
+        message = ""
       } catch (error: Exception) {
         message = error.message ?: "Não foi possível carregar a biblioteca online."
         if (reset) {
@@ -188,6 +188,7 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
     if (alphabetical) filtered.sortedBy { it.title.lowercase(java.util.Locale.ROOT) } else filtered
   }
   LaunchedEffect(Unit) {
+    alphabetical = false // ordenar removido da loja (2026-12-23)
     // Só carrega na primeira entrada (ou após morte do processo, na
     // mesma busca); voltar da ficha/Downloads/aba mantém os jogos.
     if (!vm.archiveLoadedOnce && !loading) loadCatalog(reset = true, term = loadedQuery)
@@ -226,7 +227,7 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
       // Responsivo (vídeo 2026-12-23): destaque compacto no retrato para
       // a grade de jogos aparecer; botões nunca espremidos na vertical.
       Row(
-        Modifier.fillMaxWidth().redesignGlass(18.dp, alpha = 0.78f).padding(if (landscape) 16.dp else 12.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = if (landscape) 10.dp else 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
@@ -348,7 +349,7 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
           }
         },
       )
-      val hasActiveFilter = selectedGenre != "Todos" || favoritesOnly || alphabetical || query.isNotBlank() || loadedQuery.isNotEmpty()
+      val hasActiveFilter = selectedGenre != "Todos" || favoritesOnly || query.isNotBlank() || loadedQuery.isNotEmpty()
       Row(modifier = Modifier.fillMaxWidth().horizontalScroll(vm.archiveChipScrollState), horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
         genres.forEach { genre ->
           RedesignChip(genre, selectedGenre == genre) { selectedGenre = genre }
@@ -360,16 +361,6 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
           colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primaryContainer, selectedLabelColor = Color(0xFFFF5252), containerColor = colors.surfaceContainerLow, labelColor = colors.onSurface),
           border = FilterChipDefaults.filterChipBorder(enabled = true, selected = favoritesOnly, borderColor = colors.outlineVariant, selectedBorderColor = HakuXGreen),
         )
-        FilterChip(
-          modifier = Modifier.height(38.dp), selected = alphabetical,
-          onClick = { alphabetical = !alphabetical },
-          label = { Text("☷  ${if (alphabetical) "A–Z" else "Ordem"}", style = MaterialTheme.typography.labelSmall) },
-          colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-            selectedContainerColor = HakuXGreen, selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-            containerColor = colors.surfaceContainerLow, labelColor = colors.onSurface,
-          ),
-          border = FilterChipDefaults.filterChipBorder(enabled = true, selected = alphabetical, borderColor = colors.outlineVariant, selectedBorderColor = HakuXGreen),
-        )
         if (hasActiveFilter) {
           FilterChip(
             modifier = Modifier.height(38.dp), selected = false,
@@ -380,14 +371,11 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
           )
         }
       }
-      Text(
-        message,
-        color = colors.onSurfaceVariant,
-        style = MaterialTheme.typography.labelSmall,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.fillMaxWidth(),
-      )
+    if (message.isNotBlank() && !loading) Text(
+      message, color = colors.onSurfaceVariant,
+      style = MaterialTheme.typography.labelSmall, maxLines = 2,
+      overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(),
+    )
     val coolRomFavoriteCount = favorites.count { it.startsWith("coolrom:") }
     if (favoritesOnly && coolRomFavoriteCount > 0) {
       TextButton(

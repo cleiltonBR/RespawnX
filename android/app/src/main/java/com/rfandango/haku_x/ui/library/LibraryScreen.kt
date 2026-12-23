@@ -37,9 +37,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
@@ -128,7 +125,6 @@ import com.rfandango.haku_x.data.XisoConverter
 import com.rfandango.haku_x.ui.common.ConfirmDialog
 import com.rfandango.haku_x.ui.common.HakuXGreen
 import com.rfandango.haku_x.ui.common.RedesignChip
-import com.rfandango.haku_x.ui.common.RedesignFooterHint
 import com.rfandango.haku_x.ui.common.RedesignLogo
 import com.rfandango.haku_x.ui.common.RedesignNeon
 import com.rfandango.haku_x.ui.common.RedesignSphere
@@ -394,13 +390,13 @@ private fun HomeLibrary(
         onQuery, onOrdenacao, onSomenteFavoritos, onAlternarRegiao, onAlternarExtensao, onLimparFiltros,
       )
       if (games.isEmpty()) Text(
-        "Nenhum jogo encontrado com essa busca/filtro.",
+        "Nenhum jogo encontrado com esse filtro.",
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp),
         style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
         textAlign = TextAlign.Center,
       )
     }
-    val columns = if (landscape) 5 else 3
+    val columns = if (landscape) 6 else 3
     items(games.chunked(columns), key = { row -> row.first().uri.toString() }) { row ->
       Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (game in row) {
@@ -423,19 +419,12 @@ private fun HomeLibrary(
       }
       Spacer(Modifier.height(12.dp))
     }
-    item(key = "footer") {
-      Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        RedesignFooterHint("Selecionar  Voltar  Favoritar  Opções")
-        Spacer(Modifier.weight(1f))
-        Text("${games.size} jogos encontrados", color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
-      }
-    }
     }
     if (landscape && games.isNotEmpty()) {
       val featured = games.first()
       val featuredDisc = info[featured.uri]
       Column(
-        Modifier.width(248.dp).fillMaxHeight().padding(bottom = 12.dp)
+        Modifier.width(232.dp).fillMaxHeight().padding(bottom = 12.dp)
           .redesignGlass(18.dp, alpha = 0.80f).padding(16.dp),
       ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1.15f).clip(RoundedCornerShape(12.dp))) {
@@ -684,10 +673,10 @@ private fun GridCard(
   }
 }
 
-/** Busca + ordenar + filtros da biblioteca (prévia aprovada 2026-12-21):
- * campo "Buscar jogo...", botão Ordenar com as opções e a fileira de
- * chips Todos/Favoritos/Recentes/NTSC/PAL/formatos presentes. Tudo ligado
- * ao LibraryViewModel/LibraryQuery — nada decorativo. */
+/** Filtros da biblioteca (prévia fiel, 2026-12-23): só a fileira de chips
+ * Todos/Favoritos/Recentes/NTSC/PAL/formatos presentes — sem campo de busca
+ * e sem botão Ordenar (removidos a pedido). Tudo ligado ao
+ * LibraryViewModel/LibraryQuery — nada decorativo. */
 @Composable
 private fun BibliotecaControles(
   query: String,
@@ -703,52 +692,7 @@ private fun BibliotecaControles(
   onAlternarExtensao: (String) -> Unit,
   onLimparFiltros: () -> Unit,
 ) {
-  val colors = MaterialTheme.colorScheme
-  var ordenarAberto by remember { mutableStateOf(false) }
-  fun rotulo(o: OrdenacaoBiblioteca) = when (o) {
-    OrdenacaoBiblioteca.NOME_AZ -> "Nome A-Z"
-    OrdenacaoBiblioteca.NOME_ZA -> "Nome Z-A"
-    OrdenacaoBiblioteca.RECENTES -> "Recentes"
-    OrdenacaoBiblioteca.MAIS_JOGADOS -> "Mais jogados"
-    OrdenacaoBiblioteca.ULTIMA_VEZ -> "Última vez"
-    OrdenacaoBiblioteca.FAVORITOS_PRIMEIRO -> "Favoritos primeiro"
-  }
   Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      OutlinedTextField(
-        value = query,
-        onValueChange = onQuery,
-        modifier = Modifier.weight(1f),
-        placeholder = { Text("Buscar jogo...") },
-        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Buscar jogo") },
-        singleLine = true,
-        shape = RoundedCornerShape(50),
-        colors = OutlinedTextFieldDefaults.colors(
-          focusedBorderColor = HakuXGreen,
-          unfocusedBorderColor = colors.outline,
-        ),
-      )
-      Box {
-        Column(
-          Modifier.clip(RoundedCornerShape(50))
-            .border(1.dp, HakuXGreen, RoundedCornerShape(50))
-            .background(HakuXGreen.copy(alpha = 0.18f))
-            .clickable { ordenarAberto = true }
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-          horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-          Text("Ordenar", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-          Text(rotulo(ordenacao), style = MaterialTheme.typography.labelLarge.copy(color = HakuXGreen, fontWeight = FontWeight.Bold))
-        }
-        DropdownMenu(expanded = ordenarAberto, onDismissRequest = { ordenarAberto = false }) {
-          for (o in OrdenacaoBiblioteca.entries) DropdownMenuItem(
-            text = { Text(rotulo(o)) },
-            onClick = { ordenarAberto = false; onOrdenacao(o) },
-          )
-        }
-      }
-    }
-    Spacer(Modifier.height(8.dp))
     Row(
       Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
       horizontalArrangement = Arrangement.spacedBy(8.dp),

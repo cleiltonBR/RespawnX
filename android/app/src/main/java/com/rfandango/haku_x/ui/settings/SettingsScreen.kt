@@ -372,8 +372,8 @@ fun SettingsScreen(
         val cards = listOf(
           Triple("graphics", "Gráficos", R.drawable.redesign_cfg_graficos) to
             ("Resolução, renderização e desempenho" to "● ${scaleHalfLabel(scaleHalfSteps)} · Vulkan"),
-          Triple("video", "Vídeo", R.drawable.redesign_sphere) to
-            ("Formato, cabo e modos de tela" to "● Xbox Clássico"),
+          Triple("audio", "Áudio", R.drawable.redesign_cfg_audio) to
+            ("Saída, volume e efeitos sonoros" to "● Xbox Clássico"),
           Triple("controls", "Controles", R.drawable.redesign_cfg_controles) to
             ("Mapeamento, vibração e dispositivos" to "● HUD por gênero"),
           Triple("graphics", "Texturas", R.drawable.redesign_cfg_texturas) to
@@ -411,7 +411,7 @@ fun SettingsScreen(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         listOf(
-          "games" to "Jogos", "display" to "Interface", "console" to "Sistema",
+          "games" to "Jogos", "video" to "Vídeo", "display" to "Interface", "console" to "Sistema",
           "updates" to "Atualizações", "logs" to "Diagnóstico",
         ).forEach { (key, label) ->
           RedesignChip(label, selectedSettingsCategory == key) { selectedSettingsCategory = key }
@@ -681,6 +681,11 @@ fun SettingsScreen(
 
       if (selectedSettingsCategory == "console") NetworkSettings(prefs, onInsignia)
 
+      }
+
+      if (selectedSettingsCategory == "audio") {
+      Section("ÁUDIO")
+      Hint("A saída de som segue o volume do aparelho. Os ajustes de áudio de cada jogo ficam nas opções do jogo e no menu rápido durante a partida.")
       }
 
       if (selectedSettingsCategory == "video") {
