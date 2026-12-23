@@ -114,12 +114,11 @@ fun SubScreen(
               colorFilter = themePal?.let { ColorFilter.tint(Color(it.primary), BlendMode.Hue) },
               contentDescription = "RespawnX",
               contentScale = ContentScale.Fit,
-              modifier = Modifier.height(24.dp).width(125.dp),
+              modifier = Modifier.height(17.dp).width(92.dp),
             )
             Text(
               title,
-              style = if (subtitle == null) MaterialTheme.typography.titleLarge
-                else MaterialTheme.typography.titleMedium,
+              style = MaterialTheme.typography.titleMedium, maxLines = 1,
             )
             if (subtitle != null) {
               Text(

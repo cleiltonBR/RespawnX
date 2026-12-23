@@ -223,43 +223,55 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
       // Redesign do zero (prévia Loja): destaque grande com esfera X,
       // busca e gêneros em chips neon, grade de capas em vidro.
       val featured = visibleGames.firstOrNull()
+      // Responsivo (vídeo 2026-12-23): destaque compacto no retrato para
+      // a grade de jogos aparecer; botões nunca espremidos na vertical.
       Row(
-        Modifier.fillMaxWidth().redesignGlass(20.dp, alpha = 0.78f).padding(18.dp),
+        Modifier.fillMaxWidth().redesignGlass(18.dp, alpha = 0.78f).padding(if (landscape) 16.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          if (!landscape) RedesignLogo(Modifier.fillMaxWidth(0.7f), height = 44.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          if (!landscape) RedesignLogo(Modifier.fillMaxWidth(0.55f), height = 30.dp)
           Text("DESTAQUE DA SEMANA", color = RedesignNeon, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
           Text(
             featured?.title ?: "Loja",
-            color = Color.White, style = MaterialTheme.typography.headlineLarge,
+            color = Color.White,
+            style = if (landscape) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
             fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
           )
           Text(
             "Biblioteca integrada para organizar seus jogos · ${results.size} carregados",
-            color = Color(0xFFC9D6CC), style = MaterialTheme.typography.bodyMedium,
+            color = Color(0xFFC9D6CC), style = MaterialTheme.typography.bodySmall,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
           )
-          Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (featured != null) {
               Box(
-                Modifier.clip(RoundedCornerShape(50)).background(RedesignNeon)
-                  .clickable { detailsGame = featured }.padding(horizontal = 20.dp, vertical = 11.dp),
-              ) { Text("▶  Ver jogo", color = Color.Black, fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold) }
+                Modifier.weight(1f).clip(RoundedCornerShape(50)).background(RedesignNeon)
+                  .clickable { detailsGame = featured }.padding(horizontal = 10.dp, vertical = 9.dp),
+                contentAlignment = Alignment.Center,
+              ) {
+                Text("▶ Ver jogo", color = Color.Black, fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
+                  maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge)
+              }
             }
             Box(
-              Modifier.clip(RoundedCornerShape(50))
+              Modifier.weight(1f).clip(RoundedCornerShape(50))
                 .border(1.dp, RedesignNeon.copy(alpha = 0.7f), RoundedCornerShape(50))
-                .clickable { onOpenDownloads() }.padding(horizontal = 20.dp, vertical = 11.dp),
-            ) { Text("+  Downloads", color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }
+                .clickable { onOpenDownloads() }.padding(horizontal = 10.dp, vertical = 9.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              Text("+ Downloads", color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge)
+            }
           }
         }
         if (featured != null) {
-          Box(Modifier.size(if (landscape) 190.dp else 120.dp).clip(RoundedCornerShape(16.dp))) {
+          Box(Modifier.size(width = if (landscape) 132.dp else 82.dp, height = if (landscape) 168.dp else 110.dp).clip(RoundedCornerShape(14.dp))) {
             ArchiveGameCover(game = featured, onClick = { detailsGame = featured }, modifier = Modifier.fillMaxSize())
           }
         } else {
-          RedesignSphere(if (landscape) 170.dp else 110.dp)
+          RedesignSphere(if (landscape) 120.dp else 76.dp)
         }
       }
       Row(
@@ -318,7 +330,7 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
       }
       OutlinedTextField(
         value = query, onValueChange = { query = it },
-        modifier = Modifier.fillMaxWidth().height(54.dp),
+        modifier = Modifier.fillMaxWidth().height(50.dp),
         singleLine = true, shape = RoundedCornerShape(30.dp),
         textStyle = MaterialTheme.typography.bodyMedium,
         label = { Text("⌕  Pesquisar jogos", style = MaterialTheme.typography.labelMedium) },

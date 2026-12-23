@@ -490,13 +490,13 @@ private fun BluishSidebar(
   onAbout: () -> Unit,
 ) {
   Column(
-    Modifier.fillMaxHeight().width(230.dp).padding(10.dp)
+    Modifier.fillMaxHeight().width(198.dp).padding(8.dp)
       .redesignGlass(20.dp, alpha = 0.78f)
       .navigationBarsPadding()
       .padding(horizontal = 12.dp, vertical = 14.dp),
   ) {
-    RedesignLogo(Modifier.fillMaxWidth(), height = 58.dp)
-    Spacer(Modifier.height(18.dp))
+    RedesignLogo(Modifier.fillMaxWidth(), height = 42.dp)
+    Spacer(Modifier.height(10.dp))
     val items = listOf(
       SidebarItem("Início", Icons.Filled.Home, selectedTab == "inicio" && currentRoute == Routes.LIBRARY) { onLibrary(LibraryFilter.ALL, "inicio") },
       SidebarItem("Biblioteca", Icons.Filled.SportsEsports, selectedTab == "meus_jogos" && currentRoute == Routes.LIBRARY) { onLibrary(LibraryFilter.ALL, "meus_jogos") },
@@ -519,7 +519,7 @@ private fun BluishSidebar(
           )
           .border(1.dp, if (item.selected) RedesignNeon else Color.Transparent, RoundedCornerShape(12.dp))
           .clickable { item.onClick() }
-          .padding(horizontal = 14.dp, vertical = 11.dp),
+          .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Icon(item.icon, contentDescription = item.label, tint = if (item.selected) Color.Black else Color(0xFFD7E4DA))
@@ -528,7 +528,7 @@ private fun BluishSidebar(
           item.label,
           color = if (item.selected) Color.Black else Color.White,
           fontWeight = FontWeight.Bold,
-          fontSize = 16.sp,
+          fontSize = 14.sp, maxLines = 1, softWrap = false,
         )
       }
     }

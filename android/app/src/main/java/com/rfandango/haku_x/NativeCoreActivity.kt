@@ -2277,7 +2277,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     val row = LinearLayout(this).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
-      setPadding(dp(10), dp(9), dp(10), dp(9))
+      setPadding(dp(9), dp(6), dp(9), dp(6))
       // Redesign (prévia Menu rápido): fileiras angulares translúcidas
       // sobre o jogo, selecionada em verde neon — sem painel atrás.
       background = GradientDrawable().apply {
@@ -2291,7 +2291,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     // The icon is drawn as a thin light-green stroke (or the LSFG text);
     // exit is red. Single icon + two text lines, one row — no wrap.
     row.addView(MenuIconView(this, icon, if (destructive) Color.rgb(255, 90, 90) else pal.secondaryInt).apply {
-      layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { rightMargin = dp(8) }
+      layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { rightMargin = dp(7) }
     })
     val texts = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
@@ -2300,8 +2300,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     texts.addView(TextView(this).apply {
       text = title.uppercase()
       setTextColor(if (destructive) Color.rgb(255, 90, 90) else if (selected) pal.secondaryInt else Color.WHITE)
-      textSize = 16f
-      letterSpacing = 0.04f
+      textSize = 13.5f
+      letterSpacing = 0.02f
       typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
       maxLines = 1
       ellipsize = android.text.TextUtils.TruncateAt.END
@@ -2309,7 +2309,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     texts.addView(TextView(this).apply {
       text = description
       setTextColor(pal.onSurfaceVariantInt)
-      textSize = 11f
+      textSize = 10f
       maxLines = 1
       ellipsize = android.text.TextUtils.TruncateAt.END
     })
@@ -2395,13 +2395,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     val leftPanel = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       background = panelBackground()
-      setPadding(dp(14), dp(12), dp(14), dp(12))
+      setPadding(dp(10), dp(8), dp(10), dp(8))
     }
     val rightPanelBg = panelBackground()
     val rightPanel = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       background = rightPanelBg
-      setPadding(dp(14), dp(12), dp(14), dp(12))
+      setPadding(dp(10), dp(8), dp(10), dp(8))
     }
     val root = LinearLayout(this).apply {
       orientation = LinearLayout.HORIZONTAL
@@ -2422,7 +2422,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       setImageResource(R.drawable.redesign_quick_sphere)
       contentDescription = "RespawnX"
       scaleType = ImageView.ScaleType.FIT_CENTER
-      layoutParams = LinearLayout.LayoutParams(dp(76), dp(76)).apply { rightMargin = dp(10) }
+      layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { rightMargin = dp(8) }
     })
     leftHeader.addView(LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
@@ -2433,12 +2433,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         contentDescription = "RespawnX"
         scaleType = ImageView.ScaleType.FIT_START
         adjustViewBounds = true
-        layoutParams = LinearLayout.LayoutParams(dp(210), dp(56))
+        layoutParams = LinearLayout.LayoutParams(dp(150), dp(38))
       })
       addView(TextView(this@NativeCoreActivity).apply {
         text = "MENU RÁPIDO"
         setTextColor(pal.secondaryInt)
-        textSize = 18f
+        textSize = 14f
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         maxLines = 1
         ellipsize = android.text.TextUtils.TruncateAt.END
@@ -2468,11 +2468,11 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     }
     // The submenu's icon (gear / LSFG text / info): swapped on selection.
     val rightIcon = MenuIconView(this, MenuIconKind.GEAR).apply {
-      layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { rightMargin = dp(8) }
+      layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { rightMargin = dp(7) }
     }
     val rightTitle = TextView(this).apply {
       setTextColor(Color.WHITE)
-      textSize = 16f
+      textSize = 14f
       typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
       maxLines = 1
       ellipsize = android.text.TextUtils.TruncateAt.END
@@ -2551,8 +2551,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     }
     val resetButton = footerButton("Redefinir padrões", MenuIconKind.TRASH, false)
     val applyButton = footerButton("Aplicar", MenuIconKind.CHECK, true)
-    rightFooter.addView(resetButton, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(8) })
-    rightFooter.addView(applyButton, LinearLayout.LayoutParams(0, dp(48), 1f))
+    rightFooter.addView(resetButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(8) })
+    rightFooter.addView(applyButton, LinearLayout.LayoutParams(0, dp(42), 1f))
     rightPanel.addView(rightFooter, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
 
     // --- fading the menu out while a slider is dragged ---
@@ -3584,8 +3584,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       setGravity(Gravity.CENTER)
       clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
       val metrics = resources.displayMetrics
-      val width = (metrics.widthPixels * 0.88f).toInt().coerceIn(dp(620), dp(1100))
-      val height = (metrics.heightPixels * 0.92f).toInt()
+      val width = minOf((metrics.widthPixels * 0.94f).toInt(), dp(1100))
+      val height = (metrics.heightPixels * 0.94f).toInt()
       setLayout(width, height)
     }
   }

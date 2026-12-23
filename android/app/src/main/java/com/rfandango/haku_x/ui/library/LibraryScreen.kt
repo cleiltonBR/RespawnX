@@ -375,8 +375,8 @@ private fun HomeLibrary(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Column(Modifier.weight(1f)) {
-        if (!landscape) RedesignLogo(Modifier.fillMaxWidth(0.62f), height = 52.dp)
-        RedesignTitle("Biblioteca", "Sua coleção de jogos do Xbox Clássico")
+        if (!landscape) RedesignLogo(Modifier.fillMaxWidth(0.55f), height = 36.dp)
+        RedesignTitle("Biblioteca", "Sua coleção de jogos do Xbox Clássico", titleSize = if (landscape) 34.sp else 27.sp)
         Text(
           "● " + (if (games.size == 1) "1 jogo" else "${games.size} jogos") + " · Xbox Clássico",
           color = RedesignNeon, fontWeight = FontWeight.Bold,
@@ -384,7 +384,7 @@ private fun HomeLibrary(
           modifier = Modifier.padding(top = 6.dp),
         )
       }
-      RedesignSphere(if (landscape) 150.dp else 96.dp, onClick = onDashboard)
+      RedesignSphere(if (landscape) 104.dp else 64.dp, onClick = onDashboard)
     }
     Row(Modifier.weight(1f).fillMaxWidth()) {
     LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(bottom = 16.dp, end = 10.dp)) {
@@ -435,10 +435,10 @@ private fun HomeLibrary(
       val featured = games.first()
       val featuredDisc = info[featured.uri]
       Column(
-        Modifier.width(290.dp).fillMaxHeight().padding(bottom = 12.dp)
+        Modifier.width(248.dp).fillMaxHeight().padding(bottom = 12.dp)
           .redesignGlass(18.dp, alpha = 0.80f).padding(16.dp),
       ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(0.82f).clip(RoundedCornerShape(12.dp))) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1.15f).clip(RoundedCornerShape(12.dp))) {
           SeriesXGameCover(featured, covers[featured.uri], icons[featured.uri], Modifier.fillMaxSize(), corner = 12.dp, shadow = 8.dp)
         }
         Spacer(Modifier.height(12.dp))

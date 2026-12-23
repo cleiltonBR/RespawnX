@@ -61,6 +61,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import android.content.res.Configuration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -345,18 +347,27 @@ fun SettingsScreen(
     // fileira de cards grandes com a arte recortada da prévia e o painel
     // de detalhe abaixo. Sem o trilho lateral antigo. Cada card abre a
     // categoria real correspondente — nada decorativo.
-    Column(Modifier.padding(padding).fillMaxSize().padding(horizontal = 16.dp)) {
+    // Responsivo (vídeo 2026-12-23): retrato/paisagem baixa = cabeçalho e
+    // cards compactos, para as opções aparecerem sem ficar ocultas.
+    val cfg = LocalConfiguration.current
+    val compact = cfg.orientation != Configuration.ORIENTATION_LANDSCAPE || cfg.screenHeightDp < 500
+    Column(Modifier.padding(padding).fillMaxSize().padding(horizontal = if (compact) 12.dp else 16.dp)) {
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-          Text("RESPAWNX  /  CONFIGURAÇÕES", color = RedesignNeon, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-          RedesignTitle("Configurações", "Ajuste seu emulador do seu jeito. Experiência otimizada, visual impecável.", accentWord = "Principais")
+          Text("RESPAWNX  /  CONFIGURAÇÕES", color = RedesignNeon, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+          RedesignTitle(
+            "Configurações",
+            if (compact) "Ajuste seu emulador do seu jeito." else "Ajuste seu emulador do seu jeito. Experiência otimizada, visual impecável.",
+            accentWord = "Principais",
+            titleSize = if (compact) 25.sp else 34.sp,
+          )
         }
-        RedesignSphere(130.dp)
+        RedesignSphere(if (compact) 58.dp else 96.dp)
       }
-      Spacer(Modifier.height(12.dp))
+      Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
       Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp),
       ) {
         val cards = listOf(
           Triple("graphics", "Gráficos", R.drawable.redesign_cfg_graficos) to
@@ -375,22 +386,22 @@ fun SettingsScreen(
           val selected = selectedSettingsCategory == key && label != "Texturas" ||
             (label == "Texturas" && selectedSettingsCategory == "graphics" && customTexturesEnabled)
           Column(
-            Modifier.width(190.dp).redesignGlass(18.dp, selected = selected, alpha = 0.78f)
+            Modifier.width(if (compact) 124.dp else 168.dp).redesignGlass(16.dp, selected = selected, alpha = 0.78f)
               .clickable { selectedSettingsCategory = key }
-              .padding(14.dp),
+              .padding(if (compact) 9.dp else 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
           ) {
             Image(
               painterResource(art),
               contentDescription = label,
               contentScale = ContentScale.Crop,
-              modifier = Modifier.fillMaxWidth().aspectRatio(1.35f).clip(RoundedCornerShape(12.dp)),
+              modifier = Modifier.fillMaxWidth().aspectRatio(if (compact) 1.7f else 1.45f).clip(RoundedCornerShape(10.dp)),
             )
-            Spacer(Modifier.height(10.dp))
-            Text(label, color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
-            Text(texts.first, color = Color(0xFFC9D6CC), style = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            Spacer(Modifier.height(8.dp))
-            Text(texts.second, color = RedesignNeon, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+            Spacer(Modifier.height(6.dp))
+            Text(label, color = Color.White, style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
+            Text(texts.first, color = Color(0xFFC9D6CC), style = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Spacer(Modifier.height(5.dp))
+            Text(texts.second, color = RedesignNeon, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
           }
         }
       }

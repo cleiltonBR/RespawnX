@@ -43,6 +43,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import android.content.res.Configuration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -570,7 +572,8 @@ internal fun GameDetailsScreen(
       modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Box(modifier = Modifier.fillMaxWidth().height(218.dp)) {
+      val detailsLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+      Box(modifier = Modifier.fillMaxWidth().height(if (detailsLandscape) 190.dp else 168.dp)) {
         val hero = info?.background ?: info?.cover ?: info?.screenshots?.firstOrNull()
         if (hero != null) AsyncImage(model = hero, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.94f)))))
@@ -581,10 +584,10 @@ internal fun GameDetailsScreen(
         ) {
           if (info?.cover != null) {
             AsyncImage(model = info?.cover, contentDescription = "Capa de $title",
-              modifier = Modifier.size(width = 104.dp, height = 142.dp).clip(MaterialTheme.shapes.medium),
+              modifier = Modifier.size(width = 82.dp, height = 112.dp).clip(MaterialTheme.shapes.medium),
               contentScale = ContentScale.Crop)
           } else {
-            Surface(modifier = Modifier.size(width = 104.dp, height = 142.dp), color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.medium) {
+            Surface(modifier = Modifier.size(width = 82.dp, height = 112.dp), color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.medium) {
               Box(contentAlignment = Alignment.Center) { Text("XBOX", style = MaterialTheme.typography.titleMedium) }
             }
           }
@@ -631,7 +634,7 @@ internal fun GameDetailsScreen(
               Text("CAPTURAS DA VERSÃO XBOX", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
               Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 shots.forEach { image ->
-                  Card(modifier = Modifier.width(240.dp).clickable { expandedImage = image }) {
+                  Card(modifier = Modifier.width(200.dp).clickable { expandedImage = image }) {
                     AsyncImage(model = image, contentDescription = "Captura de $title no Xbox Clássico",
                       modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f), contentScale = ContentScale.Crop)
                   }

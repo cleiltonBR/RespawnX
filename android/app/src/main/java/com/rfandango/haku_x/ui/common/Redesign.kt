@@ -54,7 +54,7 @@ fun RedesignBackground(modifier: Modifier = Modifier) {
       contentDescription = null,
       contentScale = ContentScale.Crop,
       alignment = Alignment.TopEnd,
-      modifier = Modifier.fillMaxWidth().height(300.dp),
+      modifier = Modifier.fillMaxWidth().height(220.dp),
     )
     Box(
       Modifier.fillMaxSize().background(
@@ -128,33 +128,49 @@ fun RedesignChip(label: String, selected: Boolean, onClick: () -> Unit) {
       .background(if (selected) RedesignNeon else Color.Black.copy(alpha = 0.55f), shape)
       .border(1.dp, RedesignNeon.copy(alpha = if (selected) 1f else 0.45f), shape)
       .clickable { onClick() }
-      .padding(horizontal = 16.dp, vertical = 8.dp),
+      .padding(horizontal = 13.dp, vertical = 7.dp),
   ) {
     Text(
       label,
       color = if (selected) Color.Black else Color.White,
       fontWeight = FontWeight.Bold,
-      fontSize = 14.sp,
+      fontSize = 13.sp,
       maxLines = 1,
+      softWrap = false,
     )
   }
 }
 
 /** Título grande de tela, como "Biblioteca" / "Configurações Principais". */
 @Composable
-fun RedesignTitle(title: String, subtitle: String, accentWord: String? = null) {
+fun RedesignTitle(
+  title: String,
+  subtitle: String,
+  accentWord: String? = null,
+  titleSize: androidx.compose.ui.unit.TextUnit = 40.sp,
+) {
   Column {
-    if (accentWord == null) {
-      Text(title, color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-    } else {
-      Text(title, color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-      Text(accentWord, color = RedesignNeon, fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+    // Responsivo (vídeo 2026-12-23): no retrato o título encolhe e nunca
+    // é cortado pela esfera; subtítulo no máximo 2 linhas.
+    Text(
+      title, color = Color.White, fontSize = titleSize, lineHeight = titleSize,
+      fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false,
+      overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+    )
+    if (accentWord != null) {
+      Text(
+        accentWord, color = RedesignNeon, fontSize = titleSize, lineHeight = titleSize,
+        fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false,
+      )
     }
     Spacer(Modifier.height(4.dp))
-    Text(subtitle, color = Color(0xFFC9D6CC), fontSize = 15.sp)
-    Spacer(Modifier.height(8.dp))
+    Text(
+      subtitle, color = Color(0xFFC9D6CC), fontSize = 13.sp, maxLines = 2,
+      overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+    )
+    Spacer(Modifier.height(6.dp))
     Box(
-      Modifier.width(180.dp).height(2.dp).background(
+      Modifier.width(140.dp).height(2.dp).background(
         Brush.horizontalGradient(listOf(RedesignNeon, Color.Transparent)),
       ),
     )
