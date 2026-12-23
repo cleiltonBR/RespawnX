@@ -14,6 +14,7 @@ import android.graphics.RenderNode
 import android.os.Build
 import android.os.SystemClock
 import android.util.AttributeSet
+import android.util.Log
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -223,6 +224,7 @@ class OnScreenController @JvmOverloads constructor(
   // Velocidade suavizada do dedo (px/ms), vetorial: a direção do deslize
   // é preservada em qualquer ângulo, sem travar nos eixos cardeais.
   private var cameraVelX = 0f
+  private var cameraLoggedSens = -1f
   private var cameraVelY = 0f
 
   /** Only the jewel shows (a gamepad is attached, or the user hid the controls). */
@@ -1344,9 +1346,15 @@ class OnScreenController @JvmOverloads constructor(
     postDelayed(cameraIdle, 140L)
     val dt = (timeMs - cameraLastMs).coerceIn(1L, 100L).toFloat()
     // Velocidade instantânea do dedo (px/ms), suavizada de leve no tempo
-    // (tau 35 ms) e vetorial: direção preservada em qualquer ângulo, sem
-    // clamp por eixo empurrando o movimento para cima/baixo/esquerda/direita.
-    val alpha = 1f - exp(-dt / 35f)
+    // e vetorial: direção preservada em qualquer ângulo, sem clamp por
+    // eixo empurrando o movimento para cima/baixo/esquerda/direita.
+    // A escala vai a 600%: em sensibilidade alta a suavização encurta
+    // (tau 35 ms até 100%, ~12 ms em 600% — cerca de dois quadros numa
+    // tela de 144 Hz), para aproveitar a taxa de amostragem alta do
+    // toque em vez de atrasar a resposta atrás da média.
+    val sens = hudConfig.cameraSensitivity.coerceIn(0.5f, 6f)
+    val tauMs = (35f / sens).coerceIn(12f, 35f)
+    val alpha = 1f - exp(-dt / tauMs)
     cameraVelX += ((x - cameraLastX) / dt - cameraVelX) * alpha
     cameraVelY += ((y - cameraLastY) / dt - cameraVelY) * alpha
     cameraLastX = x; cameraLastY = y; cameraLastMs = timeMs
@@ -1354,9 +1362,12 @@ class OnScreenController @JvmOverloads constructor(
     // Curva saturante com expoente < 1: deslize lento já sai da zona
     // morta e gira devagar, normal gira bem, rápido satura perto de 1.
     // A 100%: ~300 px/s -> ~0,44; ~800 px/s -> ~0,75; ~2000 px/s -> ~0,96
-    // (numa tela de 1080 de altura). O slider 50-300% escala a curva.
+    // (numa tela de 1080 de altura). O slider 50-600% escala a curva.
     val speed = hypot(cameraVelX, cameraVelY) * 1000f / height.coerceAtLeast(1)
-    val sens = hudConfig.cameraSensitivity.coerceIn(0.5f, 3f)
+    if (sens != cameraLoggedSens) {
+      cameraLoggedSens = sens
+      Log.i("RespawnX", "SWIPE sens=${(sens * 100).toInt()}% tauMs=${tauMs.toInt()} dtMs=${dt.toInt()}")
+    }
     val mag = (1f - exp(-speed * 1.6f * sens)).pow(0.8f)
     val velMag = hypot(cameraVelX, cameraVelY)
     if (velMag > 0.001f && mag > 0.01f) {

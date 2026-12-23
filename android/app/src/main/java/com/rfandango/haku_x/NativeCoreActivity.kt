@@ -2862,10 +2862,10 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       }.view)
       addQuickRow(container, makeSliderRow(
         title = "Sensibilidade da câmera (deslizar o dedo)",
-        initial = ((prefs.hudCameraSensitivity - 0.5f) / 0.1f).toInt().coerceIn(0, 25),
-        max = 25,
+        initial = ((prefs.hudCameraSensitivity - 0.5f) / 0.1f).toInt().coerceIn(0, 55),
+        max = 55,
         valueLabel = { "${50 + it * 10}%" },
-        startLabel = "50%", endLabel = "300%",
+        startLabel = "50%", endLabel = "600%",
         onValueChange = { prefs.hudCameraSensitivity = 0.5f + it * 0.1f; applyHudConfig() },
       ).view)
       addQuickRow(container, quickSwitch("Barra rápida (Start/pausa/salvar/carregar)", prefs.hudQuickBar) {
