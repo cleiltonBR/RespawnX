@@ -409,7 +409,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
             throw IllegalStateException("A pasta PNG foi movida ou renomeada. Selecione o novo diretório nas configurações.")
           }
           val target = com.rfandango.haku_x.data.DataFolder.file(this, "custom-textures/${gameKey()}")
-          val mirrorPngsBefore = target.listFiles()?.count { it.isFile && it.extension.equals("png", true) } ?: 0
+          val mirrorPngsBefore = target.listFiles()?.count { it.isFile && (it.extension.equals("png", true) || it.extension.equals("dds", true)) } ?: 0
           if (!settings.customTexturesEnabled && mirrorPngsBefore > 0) {
             args += "customtex_dir=${target.absolutePath}"
             Log.i(TAG, "CUSTOMTEX_ARG added=${target.absolutePath} (espelho existente, comeca desligado)")
@@ -429,6 +429,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
               when {
                 child.isDirectory -> collectPngs(child, depth + 1)
                 child.isFile && (child.name?.endsWith(".png", true) == true ||
+                  child.name?.endsWith(".dds", true) == true ||
                   child.name?.equals("texture_aliases.txt", true) == true ||
                   child.name?.equals("texture_hashes.txt", true) == true) -> documents += child
               }
@@ -460,7 +461,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
                   }
                 }
               }
-              if (name.endsWith(".png", true)) {
+              if (name.endsWith(".png", true) || name.endsWith(".dds", true)) {
                 if (copied <= 0L) importFailed = true
                 else {
                   importedPngs++
@@ -470,7 +471,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
               }
             }
           }
-          val mirrorPngs = target.listFiles()?.count { it.isFile && it.extension.equals("png", true) } ?: 0
+          val mirrorPngs = target.listFiles()?.count { it.isFile && (it.extension.equals("png", true) || it.extension.equals("dds", true)) } ?: 0
           Log.i(TAG, "CUSTOMTEX_IMPORT source=$sourceUri scanned=${visited.size} selected=${documents.size} imported=$importedPngs mirror=$mirrorPngs bytes=$importedBytes dir=${target.absolutePath}")
           importedNames.forEach { Log.i(TAG, "CUSTOMTEX_FILE $it") }
           if (!importFailed && importedPngs > 0 && mirrorPngs == importedPngs && importedBytes > 0L) {

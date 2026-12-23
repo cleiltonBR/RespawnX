@@ -9,6 +9,7 @@
 #include "hw/xbox/hle/mem/barrier.h"
 #include "hw/xbox/hle/mem/guestmem.h"
 #include "hw/xbox/hle/pb/pbres.h"
+#include "hw/xbox/hle/pb/dds_custom.h"
 #include "hw/xbox/hle/tex/xdk_res.h"
 #include "hw/xbox/hle/tex/tex_dump.h"
 #include "hw/xbox/hle/tex/xg_swizzle.h"
@@ -442,8 +443,15 @@ static bool tex_custom_png_path(char *path, size_t path_size,
     const char *dir = getenv("HAKUX_CUSTOM_TEXTURE_DIR");
     if (!dir || !*dir || !path || !path_size) return false;
 
-    int n = snprintf(path, path_size, "%s/tex_%08x_%ux%u_f%x.png", dir, id, w, h, fmt);
+    /* DDS wins over PNG for the same key: a pack converted to DDS (the
+     * upscaler output) dropped beside the PNGs it came from must be the
+     * one that loads, not silently shadowed by them. */
+    int n = snprintf(path, path_size, "%s/tex_%08x_%ux%u_f%x.dds", dir, id, w, h, fmt);
     if (n <= 0 || (size_t)n >= path_size) return false;
+    if (access(path, R_OK) != 0) {
+        n = snprintf(path, path_size, "%s/tex_%08x_%ux%u_f%x.png", dir, id, w, h, fmt);
+        if (n <= 0 || (size_t)n >= path_size) return false;
+    }
     if (access(path, R_OK) == 0) {
         if (res_id) *res_id = id;
         if (res_w) *res_w = w;
@@ -465,6 +473,9 @@ static bool tex_custom_png_path(char *path, size_t path_size,
         if (a->aid != id || a->aw != w || a->ah != h || a->af != fmt) continue;
         char alias_path[PATH_MAX];
         int an = snprintf(alias_path, sizeof(alias_path),
+                          "%s/tex_%08x_%ux%u_f%x.dds", dir, a->cid, a->cw, a->ch, a->cf);
+        if (an > 0 && (size_t)an < sizeof(alias_path) && access(alias_path, R_OK) != 0)
+            an = snprintf(alias_path, sizeof(alias_path),
                           "%s/tex_%08x_%ux%u_f%x.png", dir, a->cid, a->cw, a->ch, a->cf);
         if (an > 0 && (size_t)an < sizeof(alias_path) &&
             access(alias_path, R_OK) == 0) {
@@ -588,9 +599,27 @@ static void tex_custom_index_load(void)
         while ((entry = readdir(folder)) != NULL) {
             uint32_t file_id, file_w, file_h, file_fmt;
             char tail;
-            if (sscanf(entry->d_name, "tex_%8x_%ux%u_f%x.png%c",
+            bool is_dds = sscanf(entry->d_name, "tex_%8x_%ux%u_f%x.dds%c",
+                                 &file_id, &file_w, &file_h, &file_fmt, &tail) == 4;
+            if (!is_dds &&
+                sscanf(entry->d_name, "tex_%8x_%ux%u_f%x.png%c",
                        &file_id, &file_w, &file_h, &file_fmt, &tail) != 4)
                 continue;
+            /* Same key as PNG and DDS: keep only the DDS (the exact
+             * lookup's rule), so preload/cache cannot serve the PNG. */
+            bool shadowed = false;
+            for (size_t i = 0; i < g_tex_dir_n; i++) {
+                TexDirEntry *old = &g_tex_dir_entries[i];
+                if (old->id != file_id || old->w != file_w ||
+                    old->h != file_h || old->fmt != file_fmt) continue;
+                size_t olen = strlen(old->name);
+                bool old_dds = olen > 4 && !strcmp(old->name + olen - 4, ".dds");
+                if (is_dds && !old_dds)
+                    snprintf(old->name, sizeof(old->name), "%s", entry->d_name);
+                shadowed = true;
+                break;
+            }
+            if (shadowed) continue;
             if (g_tex_dir_n == g_tex_dir_cap) {
                 size_t ncap = g_tex_dir_cap ? g_tex_dir_cap * 2 : 256;
                 TexDirEntry *nbuf = realloc(g_tex_dir_entries, ncap * sizeof(*nbuf));
@@ -642,17 +671,30 @@ static bool tex_custom_png_dimensions_path(const char *path, uint32_t id, bool q
 {
     FILE *f = fopen(path, "rb");
     if (!f) return false;
-    uint8_t header[24];
-    static const uint8_t sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
-    bool ok = fread(header, 1, sizeof(header), f) == sizeof(header) &&
-              memcmp(header, sig, sizeof(sig)) == 0 &&
-              png_be32(header + 8) == 13 && !memcmp(header + 12, "IHDR", 4);
+    uint8_t header[148];
+    size_t got = fread(header, 1, sizeof(header), f);
     fclose(f);
-    if (!ok) {
-        if (!quiet) hle_log("hakuX-hle-front", "CUSTOMTEX reject=invalid-IHDR id=%08x path=%s", id, path);
-        return false;
+    uint32_t w, h;
+    RespawnDdsInfo dds;
+    if (respawn_dds_is(header, got)) {
+        if (!respawn_dds_parse(header, got, &dds)) {
+            if (!quiet) hle_log("hakuX-hle-front", "CUSTOMTEX reject=invalid-DDS id=%08x path=%s", id, path);
+            return false;
+        }
+        w = dds.w;
+        h = dds.h;
+    } else {
+        static const uint8_t sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+        bool ok = got >= 24 &&
+                  memcmp(header, sig, sizeof(sig)) == 0 &&
+                  png_be32(header + 8) == 13 && !memcmp(header + 12, "IHDR", 4);
+        if (!ok) {
+            if (!quiet) hle_log("hakuX-hle-front", "CUSTOMTEX reject=invalid-IHDR id=%08x path=%s", id, path);
+            return false;
+        }
+        w = png_be32(header + 16);
+        h = png_be32(header + 20);
     }
-    uint32_t w = png_be32(header + 16), h = png_be32(header + 20);
     /* Bound allocations: at most 16384 per axis and 256 MiB decoded RGBA. */
     if (!w || !h || w > 16384 || h > 16384 || (uint64_t)w * h * 4 > 256u * 1024u * 1024u) {
         if (!quiet) hle_log("hakuX-hle-front", "CUSTOMTEX reject=dimensions id=%08x png=%ux%u path=%s",
@@ -847,10 +889,50 @@ static void unfilter_row(uint8_t *cur, const uint8_t *prev, size_t n, size_t bpp
     }
 }
 
+/* DDS replacement: decode the base level to BGRA (dds_custom.h); the
+ * caller builds the mip chain from it, exactly as for PNG. Only the
+ * header + base level are read, however large the file's own mip chain. */
+static bool tex_custom_dds_file(const char *path, uint32_t w, uint32_t h,
+                                uint8_t *dst, uint32_t total)
+{
+    if (!w || !h || (uint64_t)w * h * 4 != total) return false;
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    uint8_t header[148];
+    size_t got = fread(header, 1, sizeof(header), f);
+    RespawnDdsInfo info;
+    bool ok = respawn_dds_parse(header, got, &info) && info.w == w && info.h == h;
+    uint8_t *data = NULL;
+    size_t need = 0;
+    if (ok) {
+        uint64_t bytes = (uint64_t)info.data_offset + respawn_dds_base_bytes(&info);
+        ok = bytes <= 256u * 1024u * 1024u + 148u;
+        need = (size_t)bytes;
+    }
+    if (ok) {
+        data = malloc(need);
+        ok = data != NULL;
+    }
+    if (ok) {
+        memcpy(data, header, got < need ? got : need);
+        ok = got >= need || fread(data + got, 1, need - got, f) == need - got;
+    }
+    fclose(f);
+    if (ok) ok = respawn_dds_decode_base(data, need, w, h, dst);
+    free(data);
+    if (ok)
+        hle_log("hakuX-hle-front", "CUSTOMTEX DDS decoded %ux%u kind=%u path=%s",
+                w, h, (unsigned)info.kind, path);
+    return ok;
+}
+
 static bool tex_custom_png_file(const char *path, uint32_t w, uint32_t h,
                                 uint8_t *dst, uint32_t total)
 {
     if (!w || !h) return false; /* PNG replaces the base level; the caller builds the mip chain from it. */
+    size_t plen = strlen(path);
+    if (plen > 4 && !strcmp(path + plen - 4, ".dds"))
+        return tex_custom_dds_file(path, w, h, dst, total);
 
     FILE *f = fopen(path, "rb");
     if (!f) return false;

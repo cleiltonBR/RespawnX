@@ -781,7 +781,7 @@ fun SettingsScreen(
       )
       Section("TEXTURAS")
       SwitchItem(
-        title = "Carregar texturas personalizadas (PNG)",
+        title = "Carregar texturas personalizadas (PNG/DDS)",
         summary = "Substitui texturas do jogo por arquivos PNG da pasta selecionada. Aplicado ao iniciar o jogo.",
         checked = customTexturesEnabled,
         onChange = { customTexturesEnabled = it; prefs.customTexturesEnabled = it },
