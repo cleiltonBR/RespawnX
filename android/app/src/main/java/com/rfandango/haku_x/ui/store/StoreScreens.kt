@@ -71,7 +71,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -86,12 +85,7 @@ import coil.compose.AsyncImage
 import com.rfandango.haku_x.data.CustomCoverSource
 import com.rfandango.haku_x.data.XboxCoverCache
 import com.rfandango.haku_x.ui.common.HakuXGreen
-import com.rfandango.haku_x.ui.common.RedesignChip
-import com.rfandango.haku_x.ui.common.RedesignLogo
-import com.rfandango.haku_x.ui.common.RedesignNeon
-import com.rfandango.haku_x.ui.common.RedesignSphere
 import com.rfandango.haku_x.ui.common.XboxSphere
-import com.rfandango.haku_x.ui.common.redesignGlass
 import com.rfandango.haku_x.data.store.ArchiveDownload
 import com.rfandango.haku_x.data.store.ArchiveDownloadOption
 import com.rfandango.haku_x.data.store.ArchiveXboxDownloads
@@ -166,7 +160,7 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
         hasMore = page.hasMore && page.items.isNotEmpty()
         loadedQuery = term
         vm.archiveLoadedOnce = true
-        message = ""
+        message = "${page.total} registros encontrados · ${merged.size} carregados"
       } catch (error: Exception) {
         message = error.message ?: "Não foi possível carregar a biblioteca online."
         if (reset) {
@@ -188,7 +182,6 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
     if (alphabetical) filtered.sortedBy { it.title.lowercase(java.util.Locale.ROOT) } else filtered
   }
   LaunchedEffect(Unit) {
-    alphabetical = false // ordenar removido da loja (2026-12-23)
     // Só carrega na primeira entrada (ou após morte do processo, na
     // mesma busca); voltar da ficha/Downloads/aba mantém os jogos.
     if (!vm.archiveLoadedOnce && !loading) loadCatalog(reset = true, term = loadedQuery)
@@ -216,63 +209,17 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
   if (detailsGame == null) {
   Column(
     modifier = Modifier.fillMaxSize()
-      .background(Color.Transparent)
+      .background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.background)))
       .padding(horizontal = 12.dp, vertical = 8.dp),
     verticalArrangement = Arrangement.spacedBy(9.dp),
   ) {
     if (selectedStoreTab == "catalog") {
-      // Redesign do zero (prévia Loja): destaque grande com esfera X,
-      // busca e gêneros em chips neon, grade de capas em vidro.
-      val featured = visibleGames.firstOrNull()
-      // Responsivo (vídeo 2026-12-23): destaque compacto no retrato para
-      // a grade de jogos aparecer; botões nunca espremidos na vertical.
-      Row(
-        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = if (landscape) 10.dp else 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          if (!landscape) RedesignLogo(Modifier.fillMaxWidth(0.55f), height = 30.dp)
-          Text("DESTAQUE DA SEMANA", color = RedesignNeon, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
-          Text(
-            featured?.title ?: "Loja",
-            color = Color.White,
-            style = if (landscape) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
-          )
-          Text(
-            "Biblioteca integrada para organizar seus jogos · ${results.size} carregados",
-            color = Color(0xFFC9D6CC), style = MaterialTheme.typography.bodySmall,
-            maxLines = 2, overflow = TextOverflow.Ellipsis,
-          )
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (featured != null) {
-              Box(
-                Modifier.weight(1f).clip(RoundedCornerShape(50)).background(RedesignNeon)
-                  .clickable { detailsGame = featured }.padding(horizontal = 10.dp, vertical = 9.dp),
-                contentAlignment = Alignment.Center,
-              ) {
-                Text("▶ Ver jogo", color = Color.Black, fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
-                  maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge)
-              }
-            }
-            Box(
-              Modifier.weight(1f).clip(RoundedCornerShape(50))
-                .border(1.dp, RedesignNeon.copy(alpha = 0.7f), RoundedCornerShape(50))
-                .clickable { onOpenDownloads() }.padding(horizontal = 10.dp, vertical = 9.dp),
-              contentAlignment = Alignment.Center,
-            ) {
-              Text("+ Downloads", color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge)
-            }
-          }
-        }
-        if (featured != null) {
-          Box(Modifier.size(width = if (landscape) 132.dp else 82.dp, height = if (landscape) 168.dp else 110.dp).clip(RoundedCornerShape(14.dp))) {
-            ArchiveGameCover(game = featured, onClick = { detailsGame = featured }, modifier = Modifier.fillMaxSize())
-          }
-        } else {
-          RedesignSphere(if (landscape) 120.dp else 76.dp)
+      Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        // The same glowing green X sphere as the home header.
+        XboxSphere(size = 40.dp)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+          Text("Loja", style = MaterialTheme.typography.titleLarge, color = Color.White, maxLines = 1, softWrap = false)
+          Text("Xbox Clássico · ${results.size} jogos carregados", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1, softWrap = false)
         }
       }
       Row(
@@ -331,7 +278,7 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
       }
       OutlinedTextField(
         value = query, onValueChange = { query = it },
-        modifier = Modifier.fillMaxWidth().height(50.dp),
+        modifier = Modifier.fillMaxWidth().height(54.dp),
         singleLine = true, shape = RoundedCornerShape(30.dp),
         textStyle = MaterialTheme.typography.bodyMedium,
         label = { Text("⌕  Pesquisar jogos", style = MaterialTheme.typography.labelMedium) },
@@ -349,10 +296,20 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
           }
         },
       )
-      val hasActiveFilter = selectedGenre != "Todos" || favoritesOnly || query.isNotBlank() || loadedQuery.isNotEmpty()
+      val hasActiveFilter = selectedGenre != "Todos" || favoritesOnly || alphabetical || query.isNotBlank() || loadedQuery.isNotEmpty()
       Row(modifier = Modifier.fillMaxWidth().horizontalScroll(vm.archiveChipScrollState), horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
         genres.forEach { genre ->
-          RedesignChip(genre, selectedGenre == genre) { selectedGenre = genre }
+          val glyph = when (genre) { "Todos" -> "▦"; "FPS" -> "🎮"; "Luta" -> "★"; "Corrida" -> "🚘"; "Ação" -> "♟"; "Esportes" -> "⚽"; "RPG" -> "⚔"; "Plataforma" -> "◈"; else -> "•" }
+          FilterChip(
+            modifier = Modifier.height(38.dp), selected = selectedGenre == genre,
+            onClick = { selectedGenre = genre },
+            label = { Text("$glyph  $genre", style = MaterialTheme.typography.labelSmall) },
+            colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+              selectedContainerColor = HakuXGreen, selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+              containerColor = colors.surfaceContainerLow, labelColor = colors.onSurface,
+            ),
+            border = FilterChipDefaults.filterChipBorder(enabled = true, selected = selectedGenre == genre, borderColor = colors.outlineVariant, selectedBorderColor = HakuXGreen),
+          )
         }
         FilterChip(
           modifier = Modifier.height(38.dp), selected = favoritesOnly,
@@ -360,6 +317,16 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
           label = { Text("♥  Favoritos", style = MaterialTheme.typography.labelSmall) },
           colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primaryContainer, selectedLabelColor = Color(0xFFFF5252), containerColor = colors.surfaceContainerLow, labelColor = colors.onSurface),
           border = FilterChipDefaults.filterChipBorder(enabled = true, selected = favoritesOnly, borderColor = colors.outlineVariant, selectedBorderColor = HakuXGreen),
+        )
+        FilterChip(
+          modifier = Modifier.height(38.dp), selected = alphabetical,
+          onClick = { alphabetical = !alphabetical },
+          label = { Text("☷  ${if (alphabetical) "A–Z" else "Ordem"}", style = MaterialTheme.typography.labelSmall) },
+          colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+            selectedContainerColor = HakuXGreen, selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+            containerColor = colors.surfaceContainerLow, labelColor = colors.onSurface,
+          ),
+          border = FilterChipDefaults.filterChipBorder(enabled = true, selected = alphabetical, borderColor = colors.outlineVariant, selectedBorderColor = HakuXGreen),
         )
         if (hasActiveFilter) {
           FilterChip(
@@ -371,11 +338,14 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
           )
         }
       }
-    if (message.isNotBlank() && !loading) Text(
-      message, color = colors.onSurfaceVariant,
-      style = MaterialTheme.typography.labelSmall, maxLines = 2,
-      overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(),
-    )
+      Text(
+        message,
+        color = colors.onSurfaceVariant,
+        style = MaterialTheme.typography.labelSmall,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.fillMaxWidth(),
+      )
     val coolRomFavoriteCount = favorites.count { it.startsWith("coolrom:") }
     if (favoritesOnly && coolRomFavoriteCount > 0) {
       TextButton(
@@ -400,7 +370,8 @@ fun StoreScreen(onOpenDownloads: () -> Unit = {}, vm: StoreViewModel = viewModel
           Card(
             modifier = Modifier.fillMaxWidth().clickable { detailsGame = game },
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+            colors = CardDefaults.cardColors(containerColor = colors.surfaceContainerLow),
+            border = BorderStroke(1.dp, colors.outlineVariant),
           ) {
             Column {
               Box(modifier = Modifier.fillMaxWidth()) {

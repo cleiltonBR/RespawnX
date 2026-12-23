@@ -56,7 +56,7 @@ private val HakuXColors = lightColorScheme(
 
 /** The same at night: near-black surfaces, the green lightened to read on them. */
 private val HakuXDarkColors = darkColorScheme(
-  primary = Color(0xFF52FF3A),
+  primary = Color(0xFF39FF14),
   onPrimary = Color(0xFF001B05),
   primaryContainer = Color(0xFF075B19),
   onPrimaryContainer = Color(0xFFB7FFB0),
@@ -64,9 +64,9 @@ private val HakuXDarkColors = darkColorScheme(
   onSecondary = Color(0xFF003A0B),
   secondaryContainer = Color(0xFF23392A),
   onSecondaryContainer = Color(0xFFC8E6C9),
-  background = Color(0xFF020603),
+  background = Color(0xFF050806),
   onBackground = Color(0xFFE6E6E6),
-  surface = Color(0xFF07120A),
+  surface = Color(0xFF080D09),
   onSurface = Color(0xFFE6E6E6),
   surfaceVariant = Color(0xFF111B14),
   onSurfaceVariant = Color(0xFFB4B8BC),
@@ -75,7 +75,7 @@ private val HakuXDarkColors = darkColorScheme(
   surfaceContainer = Color(0xFF0D1710),
   surfaceContainerHigh = Color(0xFF142219),
   surfaceContainerHighest = Color(0xFF1A2B20),
-  outline = Color(0xFF2E8F3E),
+  outline = Color(0xFF397346),
   outlineVariant = Color(0xFF203D29),
   error = Color(0xFFEF9A9A),
 )
@@ -151,8 +151,8 @@ val RespawnPalettes = listOf(
 
 /** The classic dark-green look, as a palette for the view-based screens. */
 val DefaultPalette = RespawnPalette(
-  "dark", "Console Futurista", 0xFF52FF3A, 0xFFC6FFB8, 0xFF8DFF6E,
-  0xFF020603, 0xFF07120A, 0xFF0D2413, 0xFF2E8F3E, 0xFFF2FFF0, 0xFFA9C7AC,
+  "dark", "Escuro", 0xFF39FF14, 0xFFB7FFB0, 0xFF83F28C,
+  0xFF050806, 0xFF0D1710, 0xFF142219, 0xFF397346, 0xFFE6E6E6, 0xFFB4B8BC,
 )
 
 fun respawnPalette(id: String): RespawnPalette? = RespawnPalettes.firstOrNull { it.id == id }
@@ -230,7 +230,7 @@ fun HakuXTheme(dark: Boolean = true, content: @Composable () -> Unit) {
     fontFamily = family, fontWeight = weight, fontSize = size.sp,
     letterSpacing = ((pal?.letterSpacing ?: 0f) * size).sp,
   )
-  val typography = Typography(
+  val typography = if (pal == null) Typography() else Typography(
     displayLarge = st(40, FontWeight.Bold), displayMedium = st(32, FontWeight.Bold),
     headlineLarge = st(28, FontWeight.Bold), headlineMedium = st(24, FontWeight.Bold),
     headlineSmall = st(20, FontWeight.Bold), titleLarge = st(20, FontWeight.Bold),
@@ -239,7 +239,7 @@ fun HakuXTheme(dark: Boolean = true, content: @Composable () -> Unit) {
     labelLarge = st(14, FontWeight.Bold), labelMedium = st(12, FontWeight.Bold),
     labelSmall = st(11, FontWeight.Bold),
   )
-  val corner = (pal?.cornerDp ?: 16).dp
+  val corner = (pal?.cornerDp ?: 12).dp
   val shapes = Shapes(
     extraSmall = RoundedCornerShape(corner / 2), small = RoundedCornerShape(corner),
     medium = RoundedCornerShape(corner), large = RoundedCornerShape(corner + 6.dp),
