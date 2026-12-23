@@ -109,10 +109,6 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   private var gpuOn = true
   private var lsfgOverlayOn = true
   private var customTexOn = true
-  /* Transient "N texturas personalizadas carregadas" toast: the count the
-   * last poll saw, and the count already toasted for (0: none yet). */
-  private var customTexLastSeen = 0
-  private var customTexToastedFor = 0
   private var hitchesOn = false
   private val fpsHandler = Handler(Looper.getMainLooper())
   /** The overlays' redraws and the game's GPU work (the controls' and the lines below). */
@@ -218,15 +214,6 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
           v.text = getString(R.string.custom_tex_counter, count)
         }
         v.setTextColor(pal.primaryInt)
-        /* Transient message: once the count settles (same value on two
-         * consecutive polls), show it once for that count. The fixed
-         * counter above keeps showing; the toast does not repeat. */
-        if (count > 0 && count == customTexLastSeen && count != customTexToastedFor) {
-          customTexToastedFor = count
-          Toast.makeText(this@NativeCoreActivity, getString(R.string.custom_tex_loaded, count), Toast.LENGTH_LONG).show()
-        }
-        if (count == 0) customTexToastedFor = 0
-        customTexLastSeen = count
       }
       hitchView?.takeIf { hitchesOn }?.let { v ->
         v.setTextColor(pal.primaryInt)
@@ -1004,7 +991,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
 
     /* Custom-texture counter (T0): one line under the FSR/NIS/CAS/GPU
      * block, same style. Hidden by the quick menu's "Informações na
-     * tela" toggle; the transient toast does not depend on it. */
+     * tela" toggle. No transient popup on top of the game: this fixed
+     * counter is the only loaded-count readout. */
     val tex = TextView(this).apply {
       id = View.generateViewId()
       text = getString(R.string.custom_tex_counter, 0)
