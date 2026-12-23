@@ -7,23 +7,30 @@ import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.Settings
+import android.util.Log
 import java.io.File
 
 /**
  * Pasta de dados livre, fora de Android/data (pedido do Cleilton): a pessoa
  * escolhe onde saves, save states, mods, configurações, dump de texturas,
+ * texturas personalizadas (Custom Textures, fora da pasta do dump),
  * shaders, drivers, logs e jogos ficam, acessível no gerenciador de arquivos.
  * Sem pasta escolhida (ou sem a permissão), tudo continua no filesDir privado.
  */
 object DataFolder {
   private const val PREF = "data_folder_path"
-  val SUBDIRS = listOf("saves", "save-states", "mods", "configurações", "dump-texturas", "shaders", "drivers", "logs", "jogos")
+  val SUBDIRS = listOf("saves", "save-states", "mods", "configurações", "dump-texturas", "Custom Textures", "shaders", "drivers", "logs", "jogos")
+
+  /** Espelho das texturas personalizadas: pasta própria na raiz, nunca dentro do dump. */
+  private const val CUSTOM_TEXTURES_DIR = "Custom Textures"
+  private const val LEGACY_CUSTOM_TEXTURES_DIR = "dump-texturas/personalizadas"
+  @Volatile private var legacyCustomTexturesCheckedFor: String? = null
 
   /** Nome interno -> pasta visível na raiz escolhida. */
   private val MAP = mapOf(
     "native/hdd" to "saves", "native/states" to "save-states", "native" to "saves",
     "mods" to "mods", "downloaded_mods" to "mods/baixados", "user_mods" to "mods/importados",
-    "texture-dumps" to "dump-texturas", "custom-textures" to "dump-texturas/personalizadas",
+    "texture-dumps" to "dump-texturas", "custom-textures" to CUSTOM_TEXTURES_DIR,
     "reshade-shaders" to "shaders", "gpu_drivers" to "drivers/pacotes",
     "logs" to "logs", "lsfg" to "configurações/lsfg", "console" to "configurações/console",
   )
@@ -64,6 +71,9 @@ object DataFolder {
   /** Arquivo/pasta interna resolvida na pasta livre, ou no filesDir privado. */
   fun file(context: Context, internal: String): File {
     val r = root(context) ?: return File(context.filesDir, internal)
+    if (internal == "custom-textures" || internal.startsWith("custom-textures/")) {
+      migrateLegacyCustomTextures(r)
+    }
     val head = MAP.keys.filter { internal == it || internal.startsWith("$it/") }.maxByOrNull { it.length }
     return if (head == null) File(r, "configurações/$internal")
     else File(r, MAP[head] + internal.removePrefix(head))
@@ -71,7 +81,52 @@ object DataFolder {
 
   fun createStructure(root: File): Boolean {
     if (!root.exists() && !root.mkdirs()) return false
-    return SUBDIRS.all { File(root, it).mkdirs() || File(root, it).isDirectory }
+    val created = SUBDIRS.all { File(root, it).mkdirs() || File(root, it).isDirectory }
+    if (created) migrateLegacyCustomTextures(root)
+    return created
+  }
+
+  /**
+   * Versões anteriores guardavam o espelho do pacote personalizado em
+   * dump-texturas/personalizadas, o que parecia um novo dump do pacote já
+   * melhorado. Move esse espelho uma única vez para Custom Textures, na
+   * raiz, preservando o conteúdo: renomeia quando dá; se a pasta nova já
+   * tiver algo, mescla sem sobrescrever e só apaga da origem o que foi
+   * copiado e verificado.
+   */
+  @Synchronized
+  private fun migrateLegacyCustomTextures(root: File) {
+    val rootPath = runCatching { root.canonicalPath }.getOrElse { root.absolutePath }
+    if (legacyCustomTexturesCheckedFor == rootPath) return
+    legacyCustomTexturesCheckedFor = rootPath
+    val legacy = File(root, LEGACY_CUSTOM_TEXTURES_DIR)
+    if (!legacy.isDirectory) return
+    val target = File(root, CUSTOM_TEXTURES_DIR)
+    runCatching {
+      var moved = 0
+      if (!target.exists() && legacy.renameTo(target)) {
+        moved = target.walkTopDown().count { it.isFile }
+      } else {
+        target.mkdirs()
+        legacy.listFiles()?.forEach { child ->
+          val dst = File(target, child.name)
+          when {
+            !dst.exists() && child.renameTo(dst) -> moved++
+            !dst.exists() -> {
+              copyVerified(child, dst)
+              if (child.deleteRecursively()) moved++
+            }
+            // Já existe na pasta nova (espelho mais recente): a cópia antiga
+            // dentro do dump é descartada para o dump ficar só com originais.
+            child.deleteRecursively() -> moved++
+          }
+        }
+        if (legacy.listFiles().isNullOrEmpty()) legacy.delete()
+      }
+      Log.i("DataFolder", "CUSTOMTEX_MIRROR moved legacy=${legacy.absolutePath} to=${target.absolutePath} entries=$moved")
+    }.onFailure {
+      Log.e("DataFolder", "CUSTOMTEX_MIRROR legacy move failed from=${legacy.absolutePath} to=${target.absolutePath}", it)
+    }
   }
 
   /**
