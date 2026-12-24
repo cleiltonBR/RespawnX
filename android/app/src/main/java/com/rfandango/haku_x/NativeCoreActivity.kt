@@ -1998,27 +1998,68 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         onValueChange(selected)
       }
 
+      /* Regressao 2026-12-24: o painel direito rola (ScrollView) e o
+       * ACTION_DOWN antigo ja gravava o valor na posicao do dedo --
+       * tocar numa barra para rolar o menu mudava a escala de resolucao
+       * para perto de 7,5x sem arrasto nenhum, e o ACTION_CANCEL da
+       * rolagem nao restaurava. Agora o toque inicial nao muda nada:
+       * so arrasto horizontal alem do slop ajusta, rolagem vertical
+       * (CANCEL) restaura o valor inicial, e toque simples continua
+       * pulando para a posicao tocada (gesto deliberado). */
+      private var downX = 0f
+      private var downY = 0f
+      private var downValue = selected
+      private var adjusting = false
+
+      private fun restoreDownValue() {
+        if (selected != downValue) {
+          selected = downValue
+          value.text = valueLabel(selected)
+          invalidate()
+          onValueChange(selected)
+        }
+      }
+
       override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!isEnabled) return true
         when (event.actionMasked) {
           MotionEvent.ACTION_DOWN -> {
-            if (!dragging) { dragging = true; onDragStart() }
-            updateFromTouch(event)
+            downX = event.x
+            downY = event.y
+            downValue = selected
+            adjusting = false
             return true
           }
           MotionEvent.ACTION_MOVE -> {
-            updateFromTouch(event)
+            val dx = kotlin.math.abs(event.x - downX)
+            val dy = kotlin.math.abs(event.y - downY)
+            if (!adjusting && dx > dp(8) && dx > dy) {
+              adjusting = true
+              if (!dragging) { dragging = true; onDragStart() }
+              parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            if (adjusting) updateFromTouch(event)
             return true
           }
           MotionEvent.ACTION_UP -> {
-            updateFromTouch(event)
+            if (adjusting) {
+              updateFromTouch(event)
+            } else if (kotlin.math.abs(event.x - downX) <= dp(8) &&
+              kotlin.math.abs(event.y - downY) <= dp(8)) {
+              // Toque simples deliberado na barra: pula para a posicao.
+              updateFromTouch(event)
+            }
             performClick()
-            onCommit?.invoke(selected)
+            if (selected != downValue) onCommit?.invoke(selected)
             if (dragging) { dragging = false; onDragEnd() }
+            adjusting = false
             return true
           }
           MotionEvent.ACTION_CANCEL -> {
+            // O ScrollView assumiu a rolagem: nada muda.
+            restoreDownValue()
             if (dragging) { dragging = false; onDragEnd() }
+            adjusting = false
             return true
           }
         }
@@ -2590,7 +2631,10 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         startLabel = "0,5x",
         endLabel = "8,0x",
         onValueChange = { prefs.renderScaleHalfSteps = it + 1 },
-        onCommit = { nativeSetRenderScale2(it + 1) }, // ao vivo, no próximo quadro
+        onCommit = {
+          Log.i(TAG, "QUICKMENU render_scale_half=${it + 1} (${(it + 1) / 2f}x)")
+          nativeSetRenderScale2(it + 1)
+        }, // ao vivo, no próximo quadro
         onDragStart = { setMenuDimmed(true, scaleRow.view) },
         onDragEnd = { setMenuDimmed(false, null) },
       )
@@ -2908,6 +2952,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         "Texturas personalizadas",
         prefs.customTexturesEnabled,
       ) { on ->
+        Log.i(TAG, "QUICKMENU custom_textures=${if (on) "on" else "off"}")
         prefs.customTexturesEnabled = on
         nativeSetCustomTextures(on)
       }.view)
@@ -2915,6 +2960,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         "Dump de texturas",
         prefs.textureDumpEnabled,
       ) { on ->
+        Log.i(TAG, "QUICKMENU texture_dump=${if (on) "on" else "off"}")
         prefs.textureDumpEnabled = on
         nativeSetTextureDump(on)
       }.view)
