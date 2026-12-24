@@ -1750,7 +1750,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   /** A thin divider between quick-panel rows (the approved mockup's lines). */
   private fun quickDivider(): View = View(this).apply {
     tag = "divider"
-    setBackgroundColor(pal.containerInt)
+    // Faint green hairline over the game (no panel behind it).
+    setBackgroundColor((pal.primaryInt and 0x00FFFFFF) or (80 shl 24))
   }
 
   /** Adds a row and its divider to a submenu container. */
@@ -1778,10 +1779,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       isFocusable = true
     }
     val label = TextView(this).apply {
-      text = title
+      text = title.uppercase()
       setTextColor(Color.WHITE)
-      textSize = 14f
-      typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+      textSize = 15f
+      letterSpacing = 0.04f
+      typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+      setShadowLayer(4f, 0f, 1f, Color.argb(200, 0, 0, 0))
       maxLines = 1
       ellipsize = android.text.TextUtils.TruncateAt.END
       layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -1818,10 +1821,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       isFocusable = true
     }
     val label = TextView(this).apply {
-      text = title
+      text = title.uppercase()
       setTextColor(Color.WHITE)
-      textSize = 14f
-      typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+      textSize = 15f
+      letterSpacing = 0.04f
+      typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+      setShadowLayer(4f, 0f, 1f, Color.argb(200, 0, 0, 0))
       maxLines = 1
       ellipsize = android.text.TextUtils.TruncateAt.END
       layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -1829,8 +1834,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     val valueView = TextView(this).apply {
       text = value
       setTextColor(pal.secondaryInt)
-      textSize = 14f
-      typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+      textSize = 15f
+      typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
       gravity = Gravity.CENTER
       maxLines = 1
       background = GradientDrawable().apply {
@@ -1857,10 +1862,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       isFocusable = true
     }
     val label = TextView(this).apply {
-      text = title
+      text = title.uppercase()
       setTextColor(if (destructive) Color.rgb(255, 90, 90) else Color.WHITE)
-      textSize = 14f
-      typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+      textSize = 15f
+      letterSpacing = 0.04f
+      typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+      setShadowLayer(4f, 0f, 1f, Color.argb(200, 0, 0, 0))
       maxLines = 1
       ellipsize = android.text.TextUtils.TruncateAt.END
       layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -1912,10 +1919,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       gravity = Gravity.CENTER_VERTICAL
     }
     val titleView = TextView(this).apply {
-      text = title
-      setTextColor(pal.secondaryInt)
-      textSize = 14f
-      typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+      text = title.uppercase()
+      setTextColor(Color.WHITE)
+      textSize = 15f
+      letterSpacing = 0.04f
+      typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+      setShadowLayer(4f, 0f, 1f, Color.argb(200, 0, 0, 0))
       maxLines = 1
       ellipsize = android.text.TextUtils.TruncateAt.END
       layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -1923,8 +1932,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     val value = TextView(this).apply {
       text = valueLabel(initial.coerceIn(0, max))
       setTextColor(pal.secondaryInt)
-      textSize = 14f
-      typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+      textSize = 15f
+      typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
       gravity = Gravity.CENTER
       maxLines = 1
       background = GradientDrawable().apply {
@@ -2253,7 +2262,10 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     }
   }
 
-  /** One entry of the quick menu's left list: icon, title, description. */
+  /** One entry of the quick menu's left list (prévia Menu rápido):
+   *  a single condensed uppercase line straight over the game — no box
+   *  behind unselected entries; the selected one gets the angular green
+   *  highlight. [description] is kept for accessibility only. */
   private fun quickMenuItem(
     icon: MenuIconKind,
     title: String,
@@ -2266,39 +2278,29 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
       setPadding(dp(10), dp(9), dp(10), dp(9))
+      contentDescription = if (description.isEmpty()) title else "$title — $description"
       background = if (selected) GradientDrawable().apply {
-        setColor(pal.containerInt)
-        cornerRadius = dp(12).toFloat()
-        setStroke(dp(1), pal.primaryInt)
+        setColor(android.graphics.Color.argb(165, 16, 96, 38))
+        cornerRadii = floatArrayOf(dp(3).toFloat(), dp(3).toFloat(), dp(20).toFloat(), dp(20).toFloat(), dp(3).toFloat(), dp(3).toFloat(), dp(20).toFloat(), dp(20).toFloat())
+        setStroke(dp(2), pal.primaryInt)
       } else null
       isClickable = true
       isFocusable = true
     }
-    // The icon is drawn as a thin light-green stroke (or the LSFG text);
-    // exit is red. Single icon + two text lines, one row — no wrap.
     row.addView(MenuIconView(this, icon, if (destructive) Color.rgb(255, 90, 90) else pal.secondaryInt).apply {
-      layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { rightMargin = dp(8) }
+      layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply { rightMargin = dp(9) }
     })
-    val texts = LinearLayout(this).apply {
-      orientation = LinearLayout.VERTICAL
-      layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-    }
-    texts.addView(TextView(this).apply {
-      text = title
+    row.addView(TextView(this).apply {
+      text = title.uppercase()
       setTextColor(if (destructive) Color.rgb(255, 90, 90) else if (selected) pal.secondaryInt else Color.WHITE)
-      textSize = 14f
-      typeface = Typeface.create("sans-serif-medium", if (selected) Typeface.BOLD else Typeface.NORMAL)
+      textSize = 19f
+      letterSpacing = 0.05f
+      typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+      setShadowLayer(5f, 0f, 1f, Color.argb(210, 0, 0, 0))
       maxLines = 1
       ellipsize = android.text.TextUtils.TruncateAt.END
+      layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
     })
-    texts.addView(TextView(this).apply {
-      text = description
-      setTextColor(pal.onSurfaceVariantInt)
-      textSize = 11f
-      maxLines = 1
-      ellipsize = android.text.TextUtils.TruncateAt.END
-    })
-    row.addView(texts)
     row.setOnClickListener { onClick() }
     return row
   }
@@ -2370,31 +2372,31 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     // panelBgAlpha is now just the border drawable's alpha for the
     // slider-drag fade (see setMenuDimmed).
     val panelBgAlpha = 255
+    // Prévia Menu rápido: no panel, no border — options and sliders sit
+    // straight over the running game, which stays fully visible.
     fun panelBackground(): android.graphics.drawable.Drawable {
       return GradientDrawable().apply {
         setColor(android.graphics.Color.TRANSPARENT)
-        cornerRadius = dp(pal.cornerDp).toFloat()
-        setStroke(dp(if (pal.themed) 2 else 1), if (pal.themed) pal.primaryInt else pal.outlineInt)
       }
     }
     val leftPanel = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       background = panelBackground()
-      setPadding(dp(14), dp(12), dp(14), dp(12))
+      setPadding(dp(10), dp(8), dp(10), dp(8))
     }
     val rightPanelBg = panelBackground()
     val rightPanel = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       background = rightPanelBg
-      setPadding(dp(14), dp(12), dp(14), dp(12))
+      setPadding(dp(10), dp(8), dp(10), dp(8))
     }
     val root = LinearLayout(this).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
     }
-    root.addView(leftPanel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.42f))
+    root.addView(leftPanel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.36f))
     root.addView(View(this), LinearLayout.LayoutParams(dp(12), ViewGroup.LayoutParams.MATCH_PARENT))
-    root.addView(rightPanel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.58f))
+    root.addView(rightPanel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.64f))
 
     // Left panel header: the new metallic sphere (the home banner's
     // dashboard_sphere asset) + the RespawnX metallic wordmark (same art as
@@ -2404,28 +2406,29 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       gravity = Gravity.CENTER_VERTICAL
     }
     leftHeader.addView(ImageView(this).apply {
-      setImageResource(R.drawable.dashboard_sphere)
-      if (pal.themed) setColorFilter(pal.primaryInt, android.graphics.PorterDuff.Mode.MULTIPLY)
+      setImageResource(R.drawable.redesign_quick_sphere)
       contentDescription = "RespawnX"
       scaleType = ImageView.ScaleType.FIT_CENTER
-      layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { rightMargin = dp(10) }
+      layoutParams = LinearLayout.LayoutParams(dp(58), dp(58)).apply { rightMargin = dp(8) }
     })
     leftHeader.addView(LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
       addView(ImageView(this@NativeCoreActivity).apply {
-        setImageResource(R.drawable.respawnx_wordmark)
+        setImageResource(R.drawable.redesign_quick_logo)
         if (pal.themed) setColorFilter(pal.secondaryInt, android.graphics.PorterDuff.Mode.MULTIPLY)
         contentDescription = "RespawnX"
         scaleType = ImageView.ScaleType.FIT_START
         adjustViewBounds = true
-        layoutParams = LinearLayout.LayoutParams(dp(150), dp(29))
+        layoutParams = LinearLayout.LayoutParams(dp(150), dp(38))
       })
       addView(TextView(this@NativeCoreActivity).apply {
-        text = "Menu rápido"
+        text = "MENU RÁPIDO"
         setTextColor(pal.secondaryInt)
-        textSize = 15f
-        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        textSize = 16f
+        letterSpacing = 0.08f
+        typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+        setShadowLayer(5f, 0f, 1f, Color.argb(210, 0, 0, 0))
         maxLines = 1
         ellipsize = android.text.TextUtils.TruncateAt.END
       })
@@ -2433,7 +2436,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     leftPanel.addView(leftHeader)
     // Blue glow line under the header (the reference menu's blue edge).
     leftPanel.addView(View(this).apply {
-      setBackgroundColor(pal.tertiaryInt)
+      setBackgroundColor(pal.primaryInt)
       alpha = 0.8f
     }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)).apply {
       topMargin = dp(8)
@@ -2454,12 +2457,14 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     }
     // The submenu's icon (gear / LSFG text / info): swapped on selection.
     val rightIcon = MenuIconView(this, MenuIconKind.GEAR).apply {
-      layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { rightMargin = dp(8) }
+      layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { rightMargin = dp(7) }
     }
     val rightTitle = TextView(this).apply {
       setTextColor(Color.WHITE)
-      textSize = 16f
-      typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+      textSize = 18f
+      letterSpacing = 0.05f
+      typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+      setShadowLayer(5f, 0f, 1f, Color.argb(210, 0, 0, 0))
       maxLines = 1
       ellipsize = android.text.TextUtils.TruncateAt.END
       layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -2527,18 +2532,19 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply { rightMargin = dp(6) }
       })
       button.addView(TextView(this).apply {
-        text = label
+        text = label.uppercase()
         setTextColor(if (filled) Color.WHITE else pal.secondaryInt)
-        textSize = 14f
-        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        textSize = 15f
+        letterSpacing = 0.04f
+        typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
         maxLines = 1
       })
       return button
     }
     val resetButton = footerButton("Redefinir padrões", MenuIconKind.TRASH, false)
     val applyButton = footerButton("Aplicar", MenuIconKind.CHECK, true)
-    rightFooter.addView(resetButton, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(8) })
-    rightFooter.addView(applyButton, LinearLayout.LayoutParams(0, dp(48), 1f))
+    rightFooter.addView(resetButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(8) })
+    rightFooter.addView(applyButton, LinearLayout.LayoutParams(0, dp(42), 1f))
     rightPanel.addView(rightFooter, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
 
     // --- fading the menu out while a slider is dragged ---
@@ -2941,34 +2947,32 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       }
     }
 
-    // --- the left menu ---
+    // --- the left menu (prévia Menu rápido) ---
+    // Exactly the photo's list: Continuar / Ajustes / Vídeo / Controles /
+    // Capturas / Sair. No Áudio entry: the app has no real audio setting
+    // to show. Nothing that existed was dropped — every former entry
+    // lives inside one of these groups on the right panel:
+    //   Ajustes   -> Informações na tela, Pós-processamento, Texturas,
+    //                Tema e estilo, mods e cheats (quando existem)
+    //   Vídeo     -> resolução/FSR/NIS/CAS/anisotrópico + LSFG (barras)
+    //   Controles -> editar, mostrar/ocultar, jogadores, HUD por gênero
+    //   Capturas  -> salvar/carregar estado (não há captura de tela)
     data class MenuEntry(val id: String, val icon: MenuIconKind, val title: String, val description: String, val destructive: Boolean = false)
-    fun buildEntries(): List<MenuEntry> {
-      val shown = controlsShown ?: !hasGamepad()
-      return buildList {
-        add(MenuEntry("edit", MenuIconKind.CHIP, getString(R.string.overlay_menu_edit), "Posição e tamanho dos controles"))
-        add(MenuEntry("showControls", MenuIconKind.DIAMOND, "Mostrar controles", if (shown) "Ocultar os controles na tela" else "Mostrar os controles na tela"))
-        add(MenuEntry("players", MenuIconKind.GEAR_PLUS, getString(R.string.overlay_menu_controllers), "Configurar jogadores conectados"))
-        add(MenuEntry("overlay", MenuIconKind.INFO, "Informações na tela", "FPS, RAM, FSR, NIS, CAS, GPU e texturas"))
-        add(MenuEntry("graphics", MenuIconKind.MONITOR, "Imagem e gráficos", "FSR 1.0, CAS, NIS, resolução e filtros"))
-        add(MenuEntry("postfx", MenuIconKind.SPARKLE, "Pós-processamento", "ReShade: efeitos .fx com parâmetros"))
-        add(MenuEntry("texturas", MenuIconKind.CUBE, "Texturas", "Personalizadas e dump, sem sair do jogo"))
-        add(MenuEntry("tema", MenuIconKind.DIAMOND, "Tema e estilo dos botões", "Cristal, esmeralda, dourado e mais"))
-        add(MenuEntry("hud", MenuIconKind.CHIP, "HUD por gênero", "Tiro, luta, corrida, câmera por deslize"))
-        add(MenuEntry("lsfg", MenuIconKind.TEXT_LSFG, "LSFG • Geração de quadros", "Multiplicador, desempenho e Flow Scale"))
-        if (nativeStatesAvailable()) {
-          add(MenuEntry("save", MenuIconKind.DOWNLOAD, getString(R.string.overlay_menu_save_state), "Salvar o progresso em um slot"))
-          add(MenuEntry("load", MenuIconKind.UP_ARROW, getString(R.string.overlay_menu_load_state), "Carregar ou excluir um estado salvo"))
-        }
-        if (discUri != null && !gameKey().startsWith("path:")) {
-          add(MenuEntry("mods", MenuIconKind.CUBE, "Baixar mods e patches", "Conteúdo compatível deste jogo"))
-        }
-        if (runCheats.isNotEmpty()) {
-          add(MenuEntry("cheats", MenuIconKind.SPARKLE, getString(R.string.overlay_menu_cheats), "Ativar ou desativar trapaças do jogo"))
-        }
-        val exit = if (launchedExternally) R.string.overlay_menu_exit_frontend else R.string.overlay_menu_exit
-        add(MenuEntry("exit", MenuIconKind.POWER, getString(exit), "Fechar o jogo", destructive = true))
-      }
+    fun buildEntries(): List<MenuEntry> = listOf(
+      MenuEntry("continuar", MenuIconKind.CHECK, getString(R.string.overlay_menu_resume), "Voltar ao jogo"),
+      MenuEntry("ajustes", MenuIconKind.GEAR, "Ajustes", "Informações, efeitos, texturas e tema"),
+      MenuEntry("video", MenuIconKind.MONITOR, "Vídeo", "Resolução, FSR 1.0, CAS, NIS e LSFG"),
+      MenuEntry("controles", MenuIconKind.CHIP, "Controles", "Editar, jogadores e HUD por gênero"),
+      MenuEntry("capturas", MenuIconKind.DOWNLOAD, "Salvar", "Salvar e carregar estado"),
+      MenuEntry("exit", MenuIconKind.POWER, "Sair", "Fechar o jogo", destructive = true),
+    )
+
+    // Which left entry stays highlighted while a right-panel page shows.
+    fun groupOf(id: String): String = when (id) {
+      "graphics", "lsfg", "video" -> "video"
+      "overlay", "postfx", "texturas", "tema", "ajustes" -> "ajustes"
+      "hud", "controles" -> "controles"
+      else -> id
     }
 
     var selectedId = initial
@@ -2978,20 +2982,73 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     lateinit var showSubmenuRef: (String) -> Unit
     fun onMenuEntry(entry: MenuEntry) {
       when (entry.id) {
-        "graphics", "lsfg", "overlay", "postfx", "tema", "hud", "texturas" -> showSubmenuRef(entry.id)
-        "showControls" -> {
-          val on = !(controlsShown ?: !hasGamepad())
-          controlsShown = on
-          updateControllerVisibility()
-          showSubmenuRef(selectedId)
-        }
-        "edit" -> { editControls(); dismissPanel() }
-        "players" -> { showPlayers(); dismissPanel() }
-        "save" -> { saveStates.showSlots(save = true); dismissPanel() }
-        "load" -> { saveStates.showSlots(save = false); dismissPanel() }
-        "mods" -> { downloadModsForCurrentGame(); dismissPanel() }
-        "cheats" -> { showCheats(); dismissPanel() }
+        "continuar" -> dismissPanel()
+        "ajustes", "video", "controles", "capturas" -> showSubmenuRef(entry.id)
         "exit" -> { exitGame(); dismissPanel() }
+      }
+    }
+
+    // A section label inside the right panel (condensed, like the photo).
+    fun sectionLabel(container: LinearLayout, text: String) {
+      addQuickRow(container, TextView(this@NativeCoreActivity).apply {
+        this.text = text.uppercase()
+        setTextColor(pal.secondaryInt)
+        textSize = 16f
+        letterSpacing = 0.06f
+        typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+        setShadowLayer(5f, 0f, 1f, Color.argb(210, 0, 0, 0))
+        setPadding(dp(4), dp(10), dp(4), dp(2))
+      })
+    }
+
+    fun ajustesRows(container: LinearLayout) {
+      addQuickRow(container, quickAction("Informações na tela") { showSubmenuRef("overlay") })
+      addQuickRow(container, quickAction("Pós-processamento (ReShade)") { showSubmenuRef("postfx") })
+      addQuickRow(container, quickAction("Texturas") { showSubmenuRef("texturas") })
+      addQuickRow(container, quickAction("Tema e estilo dos botões") { showSubmenuRef("tema") })
+      if (discUri != null && !gameKey().startsWith("path:")) {
+        addQuickRow(container, quickAction("Baixar mods e patches") {
+          downloadModsForCurrentGame(); dismissPanel()
+        })
+      }
+      if (runCheats.isNotEmpty()) {
+        addQuickRow(container, quickAction(getString(R.string.overlay_menu_cheats)) {
+          showCheats(); dismissPanel()
+        })
+      }
+    }
+
+    fun controlesRows(container: LinearLayout) {
+      val shown = controlsShown ?: !hasGamepad()
+      addQuickRow(container, quickAction(getString(R.string.overlay_menu_edit)) {
+        editControls(); dismissPanel()
+      })
+      addQuickRow(container, quickAction(if (shown) "Ocultar controles na tela" else "Mostrar controles na tela") {
+        controlsShown = !shown
+        updateControllerVisibility()
+        showSubmenuRef("controles")
+      })
+      addQuickRow(container, quickAction("Jogadores e controles") {
+        showPlayers(); dismissPanel()
+      })
+      addQuickRow(container, quickAction("HUD por gênero") { showSubmenuRef("hud") })
+    }
+
+    fun capturasRows(container: LinearLayout) {
+      if (nativeStatesAvailable()) {
+        addQuickRow(container, quickAction(getString(R.string.overlay_menu_save_state)) {
+          saveStates.showSlots(save = true); dismissPanel()
+        })
+        addQuickRow(container, quickAction(getString(R.string.overlay_menu_load_state)) {
+          saveStates.showSlots(save = false); dismissPanel()
+        })
+      } else {
+        addQuickRow(container, TextView(this@NativeCoreActivity).apply {
+          text = "Estados salvos não estão disponíveis neste jogo."
+          setTextColor(pal.secondaryInt)
+          textSize = 14f
+          setPadding(dp(4), dp(10), dp(4), dp(6))
+        })
       }
     }
 
@@ -2999,53 +3056,71 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       selectedId = id
       leftItems.removeAllViews()
       for (entry in buildEntries()) {
-        leftItems.addView(quickMenuItem(entry.icon, entry.title, entry.description, entry.id == selectedId, entry.destructive) {
+        leftItems.addView(quickMenuItem(entry.icon, entry.title, entry.description, entry.id == groupOf(selectedId), entry.destructive) {
           onMenuEntry(entry)
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) })
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(2) })
       }
       rightContent.removeAllViews()
+      rightFooter.visibility = View.GONE
       when (id) {
-        "graphics" -> {
-          rightIcon.kind = MenuIconKind.GEAR
-          rightTitle.text = "Imagem e gráficos"
+        // Vídeo: every real slider on the right, like the photo —
+        // resolução, filtro/FSR, NIS, CAS, anisotrópico e LSFG.
+        "video", "graphics", "lsfg" -> {
+          rightIcon.kind = MenuIconKind.MONITOR
+          rightTitle.text = "VÍDEO"
           graphicsRows(rightContent)
+          sectionLabel(rightContent, "LSFG • Geração de quadros")
+          lsfgRows(rightContent)
           rightFooter.visibility = View.VISIBLE
         }
-        "lsfg" -> {
-          rightIcon.kind = MenuIconKind.TEXT_LSFG
-          rightTitle.text = "LSFG • Geração de quadros"
-          lsfgRows(rightContent)
-          rightFooter.visibility = View.GONE
+        "ajustes" -> {
+          rightIcon.kind = MenuIconKind.GEAR
+          rightTitle.text = "AJUSTES"
+          ajustesRows(rightContent)
+        }
+        "controles" -> {
+          rightIcon.kind = MenuIconKind.CHIP
+          rightTitle.text = "CONTROLES"
+          controlesRows(rightContent)
+        }
+        "capturas" -> {
+          rightIcon.kind = MenuIconKind.DOWNLOAD
+          rightTitle.text = "SALVAR JOGO"
+          capturasRows(rightContent)
         }
         "overlay" -> {
           rightIcon.kind = MenuIconKind.INFO
-          rightTitle.text = "Informações na tela"
+          rightTitle.text = "INFORMAÇÕES NA TELA"
           overlayRows(rightContent)
-          rightFooter.visibility = View.GONE
         }
         "postfx" -> {
           rightIcon.kind = MenuIconKind.SPARKLE
-          rightTitle.text = "Pós-processamento"
+          rightTitle.text = "PÓS-PROCESSAMENTO"
           postfxRowsRef(rightContent)
           rightFooter.visibility = View.VISIBLE
         }
         "tema" -> {
           rightIcon.kind = MenuIconKind.DIAMOND
-          rightTitle.text = "Tema e estilo dos botões"
+          rightTitle.text = "TEMA E ESTILO DOS BOTÕES"
           themeRows(rightContent)
-          rightFooter.visibility = View.GONE
         }
         "hud" -> {
           rightIcon.kind = MenuIconKind.CHIP
-          rightTitle.text = "HUD por gênero"
+          rightTitle.text = "HUD POR GÊNERO"
           hudRows(rightContent)
-          rightFooter.visibility = View.GONE
         }
         "texturas" -> {
           rightIcon.kind = MenuIconKind.CUBE
-          rightTitle.text = "Texturas"
+          rightTitle.text = "TEXTURAS"
           textureRows(rightContent)
-          rightFooter.visibility = View.GONE
+        }
+        else -> {
+          rightIcon.kind = MenuIconKind.MONITOR
+          rightTitle.text = "VÍDEO"
+          graphicsRows(rightContent)
+          sectionLabel(rightContent, "LSFG • Geração de quadros")
+          lsfgRows(rightContent)
+          rightFooter.visibility = View.VISIBLE
         }
       }
     }
@@ -3582,8 +3657,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       setGravity(Gravity.CENTER)
       clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
       val metrics = resources.displayMetrics
-      val width = (metrics.widthPixels * 0.88f).toInt().coerceIn(dp(620), dp(1100))
-      val height = (metrics.heightPixels * 0.92f).toInt()
+      val width = minOf((metrics.widthPixels * 0.94f).toInt(), dp(1100))
+      val height = (metrics.heightPixels * 0.94f).toInt()
       setLayout(width, height)
     }
   }
