@@ -820,7 +820,8 @@ static bool lsfg_history_ensure(uint32_t w, uint32_t h)
     VkFormatProperties fp;
     vkGetPhysicalDeviceFormatProperties(g_hvk.phys, VK_FORMAT_R8G8B8A8_UNORM, &fp);
     const VkFormatFeatureFlags required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
-                                           VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+                                           VK_FORMAT_FEATURE_TRANSFER_DST_BIT |
+                                           VK_FORMAT_FEATURE_BLIT_DST_BIT;
     if ((fp.optimalTilingFeatures & required) != required) {
         hle_log("hakuX-lsfg", "RGBA8 does not support sampled/transfer-destination history images");
         g_ps.lsfg_history_failed = true;
@@ -1177,13 +1178,34 @@ static bool lsfg_history_capture(VkCommandBuffer cb)
             old_layout == VK_IMAGE_LAYOUT_UNDEFINED ? VK_PIPELINE_STAGE_2_NONE : VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
             old_layout == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
             VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-    VkImageCopy copy = {
-        .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-        .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-        .extent = { g_ps.f.w, g_ps.f.h, 1 }
-    };
-    T.vkCmdCopyImage(cb, g_ps.f.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                     g_ps.lsfg_history[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    if (g_ps.lsfg_history_w == g_ps.f.w && g_ps.lsfg_history_h == g_ps.f.h) {
+        VkImageCopy copy = {
+            .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+            .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+            .extent = { g_ps.f.w, g_ps.f.h, 1 }
+        };
+        T.vkCmdCopyImage(cb, g_ps.f.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         g_ps.lsfg_history[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    } else {
+        /* Capped capture (render scale above 2x): the whole frame is
+         * scaled down into the history image; LSFG then lives at the
+         * capped size while the real frame keeps the full scale. */
+        VkImageBlit2 blit = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_BLIT_2,
+            .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+            .srcOffsets = { { 0, 0, 0 }, { (int32_t)g_ps.f.w, (int32_t)g_ps.f.h, 1 } },
+            .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+            .dstOffsets = { { 0, 0, 0 },
+                            { (int32_t)g_ps.lsfg_history_w, (int32_t)g_ps.lsfg_history_h, 1 } }
+        };
+        VkBlitImageInfo2 bi = {
+            .sType = VK_STRUCTURE_TYPE_BLIT_IMAGE_INFO_2,
+            .srcImage = g_ps.f.img, .srcImageLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            .dstImage = g_ps.lsfg_history[index],
+            .dstImageLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            .regionCount = 1, .pRegions = &blit, .filter = VK_FILTER_LINEAR };
+        T.vkCmdBlitImage2(cb, &bi);
+    }
     barrier(cb, g_ps.lsfg_history[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
@@ -1199,8 +1221,9 @@ static bool lsfg_history_capture(VkCommandBuffer cb)
     if (g_ps.lsfg_history_count < ARRAY_SIZE(g_ps.lsfg_history))
         g_ps.lsfg_history_count++;
     if (first_pair)
-        hle_log("hakuX-lsfg", "temporal capture active: two distinct RGBA8 frames available (%ux%u)",
-                g_ps.f.w, g_ps.f.h);
+        hle_log("hakuX-lsfg", "temporal capture active: two distinct RGBA8 frames available "
+                "(%ux%u -> %ux%u)", g_ps.f.w, g_ps.f.h,
+                g_ps.lsfg_history_w, g_ps.lsfg_history_h);
     return true;
 }
 
@@ -4240,14 +4263,37 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, b
     VkCommandBufferBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                     .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
     T.vkBeginCommandBuffer(cb, &bi);
+    /* LSFG input cap: above a 2x render scale the generated frames
+     * warped (geometry sheared, black polygons) because the motion
+     * between frames, in LSFG pixels, grows with the scale while the
+     * input rate falls under the cost of the full-size passes. The
+     * capture/history/flow/generated chain therefore lives at most at
+     * the 2x size (1280x960 for a 640x480 frame, where it is proven
+     * clean); the real frame keeps the full chosen scale and the
+     * generated frame is enlarged by the presentation quad. */
+    uint32_t lsfg_w = g_ps.f.w, lsfg_h = g_ps.f.h;
+    if (lsfg_w > 1280u || lsfg_h > 960u) {
+        const double k = MIN(1280.0 / (double)lsfg_w, 960.0 / (double)lsfg_h);
+        lsfg_w = MAX(2u, (uint32_t)(lsfg_w * k + 0.5));
+        lsfg_h = MAX(2u, (uint32_t)(lsfg_h * k + 0.5));
+        static uint32_t s_cap_fw, s_cap_fh, s_cap_w, s_cap_h;
+        if (s_cap_fw != g_ps.f.w || s_cap_fh != g_ps.f.h ||
+            s_cap_w != lsfg_w || s_cap_h != lsfg_h) {
+            s_cap_fw = g_ps.f.w; s_cap_fh = g_ps.f.h;
+            s_cap_w = lsfg_w; s_cap_h = lsfg_h;
+            hle_log("hakuX-lsfg", "capture capped %ux%u -> %ux%u "
+                    "(real frame keeps full render scale)",
+                    g_ps.f.w, g_ps.f.h, lsfg_w, lsfg_h);
+        }
+    }
     bool lsfg_capture_ready = g_ps.have && g_ps.lsfg_extra_budget > 0 &&
         hle_lsfg_shader_count() == ARRAY_SIZE(k_lsfg_passes) &&
         lsfg_modules_init() && lsfg_pipelines_init() &&
-        lsfg_history_ensure(g_ps.f.w, g_ps.f.h) &&
-        lsfg_flow_ensure(g_ps.f.w, g_ps.f.h, g_ps.lsfg_flow_scale) &&
+        lsfg_history_ensure(lsfg_w, lsfg_h) &&
+        lsfg_flow_ensure(lsfg_w, lsfg_h, g_ps.lsfg_flow_scale) &&
         lsfg_mipmap_descriptors_update() &&
         lsfg_alpha_ensure() && lsfg_beta_ensure() && lsfg_gamma_ensure() &&
-        lsfg_delta_ensure() && lsfg_generate_ensure(g_ps.f.w, g_ps.f.h);
+        lsfg_delta_ensure() && lsfg_generate_ensure(lsfg_w, lsfg_h);
     VkImageView src = g_ps.have ? g_ps.f.view : VK_NULL_HANDLE;
     uint32_t lsfg_acquired_indices[3] = { 0, 0, 0 };
     bool lsfg_generated_ready[3] = { false, false, false };
