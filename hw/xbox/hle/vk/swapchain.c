@@ -4578,7 +4578,34 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, b
         g_ps.fs_serial = ~(uint64_t)0;
         src = g_ps.fs_view;
         p = P_RCAS;
+        /* The scale pass above already applied the letterbox rect and
+         * the panel rotation: fs_img holds the finished picture in the
+         * panel's own orientation at the window's exact size (iw x ih).
+         * The RCAS pass must therefore cover the whole window with the
+         * identity rotation, like the post chain's passes do. Reusing
+         * pc here applied rect+rotation a second time while the shader
+         * fetched texels by unrotated v_uv, transposing the real frame
+         * (geometry sheared, HUD flipped to the opposite corner)
+         * whenever CAS ran as a second pass: averaged-down renders
+         * above ~2.5x and SGSR+CAS. Generated frames were clean, so
+         * the picture alternated warped/clean at the LSFG multiplier. */
+        pc[0] = -1.0f; pc[1] = -1.0f; pc[2] = 1.0f; pc[3] = 1.0f;
         pc[4] = exp2f(-cas_sharpness);
+        pc[5] = pc[6] = pc[7] = 0.0f;
+        pc[8] = 1.0f; pc[9] = 0.0f; pc[10] = 0.0f; pc[11] = 1.0f;
+        static uint32_t s_cas_iw, s_cas_ih, s_cas_fw, s_cas_fh;
+        static unsigned s_cas_pre = ~0u;
+        if (s_cas_iw != iw || s_cas_ih != ih || s_cas_fw != g_ps.f.w ||
+            s_cas_fh != g_ps.f.h || s_cas_pre != pre_rcas) {
+            s_cas_iw = iw; s_cas_ih = ih;
+            s_cas_fw = g_ps.f.w; s_cas_fh = g_ps.f.h;
+            s_cas_pre = pre_rcas;
+            hle_log("hakuX-hle-back",
+                    "CAS second pass: %s %ux%u into panel intermediate %ux%u, "
+                    "RCAS identity (no second rotation)",
+                    pre_rcas == P_AREA ? "averaged down" : "SGSR",
+                    g_ps.f.w, g_ps.f.h, iw, ih);
+        }
     }
     VkImage dst = g_ps.img[g_ps.idx];
     /* Post chain: the final pass lands in pp_img instead of the window,
@@ -4670,11 +4697,22 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, b
             g_ps.rot[0], g_ps.rot[1], g_ps.rot[2], g_ps.rot[3]
         };
         unsigned generated_pipeline = generated_rcas ? P_RCAS : P_BILINEAR;
-        if (generated_rcas) {
+        if (!lsfg_generated_ready[i] && rcas_second_pass) {
+            /* No generated image: this present repeats the real frame
+             * from fs_img, which already carries the letterbox and the
+             * panel rotation. Sample it whole with the identity
+             * rotation (see the CAS second pass above); the usual
+             * rect+rotation would transpose it the same way. */
+            generated_pc[0] = -1.0f; generated_pc[1] = -1.0f;
+            generated_pc[2] = 1.0f; generated_pc[3] = 1.0f;
+            generated_pc[8] = 1.0f; generated_pc[9] = 0.0f;
+            generated_pc[10] = 0.0f; generated_pc[11] = 1.0f;
+        } else if (generated_rcas) {
             /* Match the NIS sharpness control using RCAS's stop-based input. */
             generated_pc[4] = exp2f(-nis_sharpness);
         }
-        if ((!generated_rcas) && (rx > 1.01f || ry > 1.01f) &&
+        if ((!generated_rcas) && (lsfg_generated_ready[i] || !rcas_second_pass) &&
+            (rx > 1.01f || ry > 1.01f) &&
             average && g_ps.pipe[P_AREA]) {
             generated_pipeline = P_AREA;
             generated_pc[4] = rx;
