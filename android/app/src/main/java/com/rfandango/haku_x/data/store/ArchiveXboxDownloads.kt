@@ -946,6 +946,13 @@ object ArchiveXboxDownloads {
         // "Baixar" de novo (baixando o jogo inteiro outra vez). Quem
         // quiser tirar da lista usa "Remover da lista" na tela Downloads.
       } else {
+        // Imagem direta também se valida antes do "concluído": extensão
+        // .iso não prova volume Xbox, e entregar quebrado só aparece ao
+        // iniciar ("não é um jogo de Xbox", log 2026-12-24).
+        check(isValidXboxImage(app, downloaded, extension)) {
+          "O download terminou, mas o arquivo não é um jogo de Xbox válido " +
+            "(volume XDVDFS não encontrado). Apague o jogo e baixe novamente."
+        }
         update(entry.copy(done = completedBytes, total = completedBytes, status = ArchiveDownload.Status.COMPLETED, outputName = finalName))
         mutableLibraryRefresh.tryEmit(Unit)
       }
@@ -981,6 +988,40 @@ object ArchiveXboxDownloads {
       stagingDirectory.deleteRecursively()
     }
   }
+
+  /**
+   * O arquivo baixado é um disco Xbox de verdade? Mesmo critério do
+   * núcleo (xdvdfs.c) e do extrator: magic do descritor XDVDFS nas
+   * partições conhecidas; CSO/CCI pelo cabeçalho.
+   */
+  private fun isValidXboxImage(app: Context, file: DocumentFile, extension: String): Boolean = runCatching {
+    app.contentResolver.openFileDescriptor(file.uri, "r")?.use { pfd ->
+      java.io.FileInputStream(pfd.fileDescriptor).use { input ->
+        val channel = input.channel
+        fun ascii(offset: Long, length: Int): String? {
+          val buffer = java.nio.ByteBuffer.allocate(length)
+          var at = offset
+          while (buffer.hasRemaining()) {
+            val got = channel.read(buffer, at)
+            if (got <= 0) return null
+            at += got
+          }
+          return String(buffer.array(), Charsets.US_ASCII)
+        }
+        val magic = "MICROSOFT*XBOX*MEDIA"
+        when (extension) {
+          "cso" -> ascii(0L, 4) == "CISO"
+          "cci" -> ascii(0L, 4) == "CCIM"
+          "iso", "xiso" -> longArrayOf(0L, 0x18300000L, 0xFD90000L, 0x2080000L).any { partition ->
+            val descriptor = partition + 32L * 2048L
+            ascii(descriptor, magic.length) == magic &&
+              ascii(descriptor + 2048L - magic.length, magic.length) == magic
+          }
+          else -> false
+        }
+      }
+    } ?: false
+  }.getOrDefault(false)
 
   private suspend fun copyExtractedTree(app: Context, source: File, target: DocumentFile, stagingRoot: File = source) {
     val safeRoot = stagingRoot.canonicalFile.path + File.separator

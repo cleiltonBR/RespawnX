@@ -6,6 +6,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.util.Locale
 import java.util.zip.ZipFile
 
@@ -38,8 +39,19 @@ internal object GameArchiveExtractor {
       "7z" -> extractSevenZip(archive, destination, shouldContinue, onProgress)
       else -> error("Formato de arquivo compactado não suportado.")
     }
-    check(containsGameImage(destination)) {
+    val images = destination.walkTopDown().filter { file ->
+      file.isFile && file.extension.lowercase(Locale.ROOT) in gameExtensions
+    }.toList()
+    check(images.isNotEmpty()) {
       "O arquivo foi extraído, mas não contém uma imagem de jogo compatível (.ISO, .XISO, .CSO ou .CCI)."
+    }
+    // Extensão não prova nada: um ISO zerado/corrompido entrava na
+    // biblioteca como "concluído" e só falhava ao iniciar ("não é um
+    // jogo de Xbox", log 2026-12-24). Validar o volume aqui, igual ao
+    // núcleo, e recusar com mensagem clara em vez de entregar quebrado.
+    check(images.any { isValidXboxImage(it) }) {
+      "O arquivo foi extraído, mas a imagem não é um jogo de Xbox válido " +
+        "(volume XDVDFS não encontrado). Apague o jogo e baixe novamente."
     }
   }
 
@@ -61,7 +73,13 @@ internal object GameArchiveExtractor {
     while (declaredSize < 0L || written < declaredSize) {
       checkContinue(shouldContinue)
       val wanted = if (declaredSize >= 0L) minOf(buffer.size.toLong(), declaredSize - written).toInt() else buffer.size
-      val count = read(buffer.copyOf(wanted))
+      // Ler e gravar o MESMO array. Antes lia para buffer.copyOf(wanted)
+      // (cópia descartada) e gravava o buffer original, nunca preenchido:
+      // no 7z o ISO extraído saía zerado com o tamanho exato e o núcleo
+      // recusava com "no XDVDFS volume found" (log 2026-12-24). No ZIP
+      // funcionava porque input.read(buffer) gravava no array certo.
+      val chunk = if (wanted == buffer.size) buffer else ByteArray(wanted)
+      val count = read(chunk)
       if (count < 0) break
       if (count == 0) {
         // Leitura que não avança: algumas bibliotecas devolvem 0 em
@@ -70,7 +88,7 @@ internal object GameArchiveExtractor {
         continue
       }
       zeroReads = 0
-      output.write(buffer, 0, count)
+      output.write(chunk, 0, count)
       written += count
       onBytes(count.toLong())
     }
@@ -192,8 +210,36 @@ internal object GameArchiveExtractor {
     return target
   }
 
-  private fun containsGameImage(directory: File): Boolean =
-    directory.walkTopDown().any { file ->
-      file.isFile && file.extension.lowercase(Locale.ROOT) in gameExtensions
+  /**
+   * A imagem é um disco Xbox de verdade? Mesmo critério do núcleo
+   * (xdvdfs.c): magic do descritor de volume XDVDFS no início e no fim
+   * do setor 32 de alguma partição conhecida; CSO/CCI pelo cabeçalho.
+   */
+  internal fun isValidXboxImage(file: File): Boolean = runCatching {
+    RandomAccessFile(file, "r").use { raf ->
+      when (file.extension.lowercase(Locale.ROOT)) {
+        "cso" -> raf.length() >= 24 && readAscii(raf, 0L, 4) == "CISO"
+        "cci" -> raf.length() >= 32 && readAscii(raf, 0L, 4) == "CCIM"
+        "iso", "xiso" -> PARTITION_OFFSETS.any { partition ->
+          val descriptor = partition + VOLUME_DESCRIPTOR
+          raf.length() >= descriptor + SECTOR &&
+            readAscii(raf, descriptor, MAGIC.length) == MAGIC &&
+            readAscii(raf, descriptor + SECTOR - MAGIC.length, MAGIC.length) == MAGIC
+        }
+        else -> false
+      }
     }
+  }.getOrDefault(false)
+
+  private fun readAscii(raf: RandomAccessFile, offset: Long, length: Int): String {
+    val bytes = ByteArray(length)
+    raf.seek(offset)
+    raf.readFully(bytes)
+    return String(bytes, Charsets.US_ASCII)
+  }
+
+  private const val MAGIC = "MICROSOFT*XBOX*MEDIA"
+  private const val SECTOR = 2048L
+  private const val VOLUME_DESCRIPTOR = 32L * SECTOR
+  private val PARTITION_OFFSETS = longArrayOf(0L, 0x18300000L, 0xFD90000L, 0x2080000L)
 }
