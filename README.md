@@ -1,43 +1,51 @@
-# hakuX
+# RespawnX
 
-hakuX runs original Xbox games on Android (arm64), tuned for Adreno GPUs.
+RespawnX é um emulador de Xbox clássico para Android (arm64), criado por
+cleiltonBR. Reviva os clássicos. Com qualidade ainda maior.
 
-Its core runs the game's x86 code on a JIT (a FEX fork) under a
-reimplementation of the Xbox kernel, and draws by decoding the push buffer
-the game's own Direct3D sends the NV2A into Vulkan. Audio is the MCPX APU,
-ported from xemu.
+Seu núcleo executa o código x86 do jogo em um JIT (fork do FEX) sob uma
+reimplementação do kernel do Xbox e desenha decodificando o push buffer que o
+Direct3D do próprio jogo envia ao NV2A, traduzindo-o para Vulkan. O áudio é a
+APU MCPX, portada do xemu.
 
-## hakuX is free
+## RespawnX é gratuito
 
-hakuX is free, and always will be. The only official download is
-[hakuX's GitHub releases](https://github.com/rfandango/hakuX/releases).
+O RespawnX é gratuito e sempre será. O download oficial da versão definitiva
+fica nas [releases do RespawnX no GitHub](https://github.com/cleiltonBR/RespawnX/releases)
+e no site [cleiltonbr.github.io/RespawnX](https://cleiltonbr.github.io/RespawnX/).
 
-If you paid for hakuX in any way, shape or form, you were scammed. That
-includes a store purchase, a subscription, an in-app unlock, a "premium"
-build, or an app that repackages it. Ask for a refund wherever you paid, and
-get hakuX here for free.
+Se você pagou pelo RespawnX de qualquer forma, foi enganado. Isso inclui compra
+em loja, assinatura, desbloqueio dentro do aplicativo, uma versão "premium" ou
+um aplicativo que o reempacote. Peça reembolso onde pagou e baixe o RespawnX
+gratuitamente pelos links oficiais acima.
 
-## Requirements
+## Requisitos
 
-- An arm64 Android device with Vulkan. Custom Turnip drivers can be loaded
-  for Adreno GPUs.
-- Your own game images (ISO or XISO), dumped from discs you own.
+- Aparelho Android arm64 com Vulkan 1.1 ou superior. Drivers Turnip
+  personalizados podem ser carregados em GPUs Adreno compatíveis.
+- Suas próprias imagens de jogos (ISO ou XISO), extraídas de discos que você
+  possui, ou pastas de jogo com `default.xbe`.
 
-No BIOS, MCPX ROM or hard disk image is needed. hakuX doesn't include any
-copyrighted Xbox software.
+Nenhuma BIOS, ROM MCPX ou imagem de disco rígido é necessária. O RespawnX não
+inclui nenhum software protegido por direitos autorais do Xbox.
 
-## Building
+## Compilação
 
-See [android/README.md](android/README.md).
+Veja [android/README.md](android/README.md).
 
-## License
+## Licença
 
-hakuX is free software under the GNU General Public License, version 3 or
-later ([COPYING](COPYING)): anyone who distributes it, or a work based on it,
-must make the complete source available under the same license. The code
-ported from xemu (the MCPX APU) and the third-party components keep their
-own licenses, listed in [LICENSE](LICENSE) and [licenses/](licenses/).
+O RespawnX é software livre sob a GNU General Public License, versão 3 ou
+posterior ([COPYING](COPYING)): quem o distribuir, ou distribuir um trabalho
+baseado nele, deve disponibilizar o código-fonte completo sob a mesma licença.
+O código portado do xemu (a APU MCPX) e os componentes de terceiros mantêm suas
+próprias licenças, listadas em [LICENSE](LICENSE) e [licenses/](licenses/).
 
-## Notes
+## Observações
 
-- hakuX is not affiliated with Microsoft.
+- O RespawnX não é afiliado à Microsoft.
+
+---
+
+O RespawnX é um fork do HakuX, que serviu de base para este projeto. Créditos
+ao projeto original: [rfandango/hakuX](https://github.com/rfandango/hakuX).
