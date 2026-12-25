@@ -2,11 +2,7 @@ package com.rfandango.haku_x.ui.common
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.res.imageResource
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -129,27 +125,40 @@ fun earthGlowBrush(): Brush = Brush.radialGradient(
 )
 
 /**
- * Real image art panel (Parte 1): the theme atlas's panel texture drawn
- * behind the content with a translucent veil for legibility. Classic/no
- * theme keeps the plain fallback colour (zero regression).
+ * Panel background (owner 2026-12-25): subtle circuit traces instead of the
+ * old starry atlas panel texture. Traces/nodes use the current theme's
+ * primary/tertiary colours, so all eleven themes (and the classic look)
+ * recolour the veins automatically. Deterministic layout: same drawing
+ * every frame, no sparkles.
  */
 @androidx.compose.runtime.Composable
 fun Modifier.themePanel(fallback: Color): Modifier {
-  val mode by com.rfandango.haku_x.ui.theme.AppTheme.mode.collectAsState()
-  val res = com.rfandango.haku_x.ui.theme.ThemeArt.atlasRes(mode)
-  if (res == 0) return this.background(fallback)
-  val atlas = ImageBitmap.imageResource(res)
-  val veil = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-  return this.drawBehind {
-    val cw = atlas.width / com.rfandango.haku_x.ui.theme.ThemeArt.COLS
-    val ch = atlas.height / 4
-    val cell = com.rfandango.haku_x.ui.theme.ThemeArt.PANEL
-    drawImage(
-      atlas,
-      srcOffset = androidx.compose.ui.unit.IntOffset((cell % 6) * cw, (cell / 6) * ch),
-      srcSize = androidx.compose.ui.unit.IntSize(cw, ch),
-      dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1)),
-    )
+  val primary = MaterialTheme.colorScheme.primary
+  val tertiary = MaterialTheme.colorScheme.tertiary
+  val veil = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
+  return this.background(fallback).drawBehind {
+    val step = 56.dp.toPx()
+    val trace = 1.5.dp.toPx()
+    val node = 2.2.dp.toPx()
+    var row = 0
+    var y = step * 0.5f
+    while (y < size.height + step) {
+      var col = 0
+      var x = step * 0.5f
+      while (x < size.width + step) {
+        // Deterministic pseudo-variation from grid position only.
+        val seed = (row * 31 + col * 17) % 5
+        val color = if (seed == 0) tertiary.copy(alpha = 0.10f) else primary.copy(alpha = 0.16f)
+        val bend = step * (0.35f + seed * 0.08f)
+        // Orthogonal trace: right, then down (circuit-board vein).
+        drawLine(color, Offset(x, y), Offset(x + bend, y), trace)
+        drawLine(color, Offset(x + bend, y), Offset(x + bend, y + step * 0.6f), trace)
+        drawCircle(primary.copy(alpha = 0.35f), node, Offset(x, y))
+        drawCircle(primary.copy(alpha = 0.28f), node * 0.8f, Offset(x + bend, y + step * 0.6f))
+        x += step; col++
+      }
+      y += step; row++
+    }
     drawRect(veil)
   }
 }
