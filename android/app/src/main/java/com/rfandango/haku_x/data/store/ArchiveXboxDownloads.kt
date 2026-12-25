@@ -1,6 +1,7 @@
 package com.rfandango.haku_x.data.store
 
 import android.content.Context
+import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import com.rfandango.haku_x.data.AppPrefs
 import com.rfandango.haku_x.data.Storage
@@ -23,6 +24,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -581,40 +583,35 @@ object ArchiveXboxDownloads {
         ?: error("Não foi possível guardar o arquivo original do torrent.")
       try {
         app.contentResolver.openOutputStream(savedArchive.uri, "w")?.use { output ->
-          source.inputStream().use { input -> input.copyTo(output, 128 * 1024) }
+          source.inputStream().use { input -> BufferedOutputStream(output, GameArchiveExtractor.BUFFER_SIZE).use { buffered -> input.copyTo(buffered, GameArchiveExtractor.BUFFER_SIZE) } }
         } ?: error("Não foi possível gravar o arquivo original do torrent.")
       } catch (error: Exception) {
         savedArchive.delete()
         throw error
       }
 
-      val stagingDirectory = File(app.cacheDir, "hakux-torrent-extract-" + UUID.randomUUID())
-      var extractedFolder: DocumentFile? = null
+      // Extração direta para pasta provisória na Biblioteca (Fase 1):
+      // sem extrair no cache e copiar a árvore inteira depois.
+      val folderName = uniqueName(root, safeFolderName(title))
+      val provisional = root.createDirectory(".respawnx-extraindo-" + UUID.randomUUID().toString().take(8))
+        ?: error("Não foi possível criar a pasta do jogo na Biblioteca.")
       try {
-        GameArchiveExtractor.extract(source, stagingDirectory)
-        check(stagingDirectory.walkTopDown().any { it.isFile }) {
-          "O arquivo torrent não continha arquivos de jogo extraíveis."
-        }
-        val folderName = uniqueName(root, safeFolderName(title))
-        extractedFolder = root.createDirectory(folderName)
-          ?: error("Não foi possível criar a pasta do jogo na Biblioteca.")
-        try {
-          copyExtractedTree(app, stagingDirectory, extractedFolder!!)
-        } catch (error: Exception) {
-          deleteTree(extractedFolder!!)
-          extractedFolder = null
-          throw error
-        }
-      } finally {
-        extractedFolder = null
-        stagingDirectory.deleteRecursively()
+        val startedAt = System.currentTimeMillis()
+        val entries = GameArchiveExtractor.extractToSink(source, safSink(app, provisional))
+        check(entries.isNotEmpty()) { "O arquivo torrent não continha arquivos de jogo extraíveis." }
+        validateExtractedSaf(app, provisional)
+        logExtractionStage("torrent-direta", entries.sumOf { it.bytes }, startedAt)
+        finishProvisionalFolder(app, root, provisional, folderName)
+      } catch (error: Exception) {
+        deleteTree(provisional)
+        throw error
       }
     } else {
       val fileName = uniqueName(root, source.name)
       val outputFile = root.createFile("application/octet-stream", fileName)
         ?: error("Não foi possível criar o arquivo do jogo na Biblioteca.")
       app.contentResolver.openOutputStream(outputFile.uri, "w")?.use { output ->
-        source.inputStream().use { input -> input.copyTo(output, 128 * 1024) }
+        source.inputStream().use { input -> BufferedOutputStream(output, GameArchiveExtractor.BUFFER_SIZE).use { buffered -> input.copyTo(buffered, GameArchiveExtractor.BUFFER_SIZE) } }
       } ?: error("Não foi possível gravar o jogo na pasta da Biblioteca.")
     }
     mutableLibraryRefresh.tryEmit(Unit)
@@ -877,64 +874,115 @@ object ArchiveXboxDownloads {
             ))
           }
         }
-        app.contentResolver.openInputStream(downloaded.uri)?.use { input ->
-          FileOutputStream(stagingArchive).use { output ->
-            val buffer = ByteArray(128 * 1024)
-            var copied = 0L
-            while (true) {
+        val folderName = uniqueName(root, safeFolderName(entry.title))
+        val shouldContinue = { synchronized(this@ArchiveXboxDownloads) { key !in cancelRequestedKeys && key !in pausingKeys } }
+        // Fase 1 (2026-12-25): 7z/ZIP abrem NO LUGAR na pasta SAF e
+        // extraem direto para pasta provisória na mesma pasta — somem
+        // a cópia do compactado para o cache e a cópia do ISO extraído
+        // de volta. RAR (junrar pede File) e provedor SAF sem seek
+        // caem para o caminho antigo abaixo, intacto.
+        var extractedDirectly = false
+        if (extension == "7z" || extension == "zip") {
+          val provisional = root.createDirectory(".respawnx-extraindo-" + UUID.randomUUID().toString().take(8))
+          if (provisional == null) {
+            Log.i(TAG, "extracao direta indisponivel (pasta provisoria), usando caminho antigo")
+          } else {
+            extractedFolder = provisional
+            try {
+              val startedAt = System.currentTimeMillis()
+              var extractedBytes = 0L
+              runExtractionWithWatchdog(key, lastProgressAt) {
+                val pfd = app.contentResolver.openFileDescriptor(downloaded.uri, "r")
+                  ?: throw DirectExtractionUnavailable("sem descritor do arquivo baixado")
+                pfd.use {
+                  val channel = java.io.FileInputStream(pfd.fileDescriptor).channel
+                  // Sonda de seek: provedor sem seek (cartão/nuvem)
+                  // cai para o caminho antigo antes de gravar nada.
+                  runCatching {
+                    val size = channel.size()
+                    check(size > 0L)
+                    channel.position(size - 1)
+                    check(channel.read(java.nio.ByteBuffer.allocate(1)) == 1)
+                    channel.position(0L)
+                  }.getOrElse { throw DirectExtractionUnavailable("provedor SAF sem seek: ${it.message}") }
+                  val entries = GameArchiveExtractor.extractChannelToSink(
+                    channel, extension, safSink(app, provisional),
+                    shouldContinue = shouldContinue,
+                    onProgress = { extracted, total -> reportExtraction(extracted, total) },
+                  )
+                  extractedBytes = entries.sumOf { it.bytes }
+                }
+              }
               currentCoroutineContext().ensureActive()
-              val count = input.read(buffer)
-              if (count < 0) break
-              if (count == 0) continue
-              output.write(buffer, 0, count)
-              copied += count
-              reportExtraction(copied, completedBytes)
+              validateExtractedSaf(app, provisional)
+              logExtractionStage("direta-$extension", extractedBytes, startedAt)
+              finishProvisionalFolder(app, root, provisional, folderName)
+              extractedFolder = null
+              extractedDirectly = true
+            } catch (unavailable: DirectExtractionUnavailable) {
+              Log.i(TAG, "extracao direta indisponivel (${unavailable.message}), usando caminho antigo")
+              deleteTree(provisional)
+              extractedFolder = null
+            } catch (error: Exception) {
+              // Cancelamento/pausa e falha real: a pasta provisória é
+              // apagada pelo catch externo via extractedFolder; o
+              // compactado baixado fica preservado para retomar.
+              if (error !is CancellationException) {
+                deleteTree(provisional)
+                extractedFolder = null
+              }
+              throw error
             }
           }
-        } ?: error("Não foi possível abrir o arquivo compactado para extração.")
+        }
+        if (!extractedDirectly) {
+          // Caminho antigo (RAR ou SAF sem seek): copia o compactado
+          // para o cache, extrai lá e copia a árvore para a pasta
+          // final — agora com buffer de 1 MiB e tempo por etapa no log.
+          val copyInStartedAt = System.currentTimeMillis()
+          app.contentResolver.openInputStream(downloaded.uri)?.use { input ->
+            BufferedOutputStream(FileOutputStream(stagingArchive), GameArchiveExtractor.BUFFER_SIZE).use { output ->
+              val buffer = ByteArray(GameArchiveExtractor.BUFFER_SIZE)
+              var copied = 0L
+              while (true) {
+                currentCoroutineContext().ensureActive()
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (count == 0) continue
+                output.write(buffer, 0, count)
+                copied += count
+                reportExtraction(copied, completedBytes)
+              }
+              logExtractionStage("antiga-copia-entrada", copied, copyInStartedAt)
+            }
+          } ?: error("Não foi possível abrir o arquivo compactado para extração.")
 
-        coroutineScope {
-          val extraction = async(Dispatchers.IO) {
+          val extractStartedAt = System.currentTimeMillis()
+          runExtractionWithWatchdog(key, lastProgressAt) {
             GameArchiveExtractor.extract(
               stagingArchive,
               stagingDirectory,
-              shouldContinue = { synchronized(this@ArchiveXboxDownloads) { key !in cancelRequestedKeys && key !in pausingKeys } },
+              shouldContinue = shouldContinue,
               onProgress = { extracted, total -> reportExtraction(extracted, total) },
             )
           }
-          try {
-            while (!extraction.isCompleted) {
-              currentCoroutineContext().ensureActive()
-              if (System.currentTimeMillis() - lastProgressAt.get() > 180_000L) {
-                synchronized(this@ArchiveXboxDownloads) { cancelRequestedKeys.add(key) }
-                extraction.cancel()
-                throw java.io.IOException(
-                  "A extração parou de avançar e foi interrompida. " +
-                    "O arquivo baixado foi preservado; toque em Continuar download para tentar extrair de novo."
-                )
-              }
-              delay(500)
-            }
-            extraction.await()
-          } catch (cancelled: CancellationException) {
-            synchronized(this@ArchiveXboxDownloads) { cancelRequestedKeys.add(key) }
-            extraction.cancel()
-            throw cancelled
-          } catch (error: Exception) {
-            // ExtractionCancelledException vira cancelamento/pausa conforme
-            // o que o usuário pediu; o restante é falha de extração.
-            val userStopped = synchronized(this@ArchiveXboxDownloads) {
-              key in cancelRequestedKeys || key in pausingKeys
-            }
-            if (error is ExtractionCancelledException && userStopped) throw CancellationException()
-            throw error
-          }
+          logExtractionStage(
+            "antiga-extracao-cache",
+            stagingDirectory.walkTopDown().filter { it.isFile }.sumOf { it.length() },
+            extractStartedAt,
+          )
+          currentCoroutineContext().ensureActive()
+          extractedFolder = root.createDirectory(folderName)
+            ?: error("Não foi possível criar a pasta do jogo extraído.")
+          val copyOutStartedAt = System.currentTimeMillis()
+          copyExtractedTree(app, stagingDirectory, extractedFolder!!)
+          logExtractionStage(
+            "antiga-copia-saida",
+            stagingDirectory.walkTopDown().filter { it.isFile }.sumOf { it.length() },
+            copyOutStartedAt,
+          )
+          extractedFolder = null
         }
-        currentCoroutineContext().ensureActive()
-        val folderName = uniqueName(root, safeFolderName(entry.title))
-        extractedFolder = root.createDirectory(folderName)
-          ?: error("Não foi possível criar a pasta do jogo extraído.")
-        copyExtractedTree(app, stagingDirectory, extractedFolder!!)
         currentCoroutineContext().ensureActive()
         downloaded.delete()
         update(entry.copy(done = completedBytes, total = completedBytes, status = ArchiveDownload.Status.COMPLETED, outputName = folderName))
@@ -1023,6 +1071,153 @@ object ArchiveXboxDownloads {
     } ?: false
   }.getOrDefault(false)
 
+  /** Caminho direto indisponível neste provedor: usar o caminho antigo. */
+  private class DirectExtractionUnavailable(message: String) : Exception(message)
+
+  /** Log de etapa da extração com MB/s, para provar o ganho no aparelho. */
+  private fun logExtractionStage(stage: String, bytes: Long, startedAtMs: Long) {
+    val elapsedMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(1L)
+    val mbps = bytes.toDouble() / (1024.0 * 1024.0) / (elapsedMs / 1000.0)
+    Log.i(TAG, "extracao etapa=$stage bytes=$bytes tempoMs=$elapsedMs velocidadeMBs=${"%.1f".format(Locale.US, mbps)}")
+  }
+
+  /**
+   * Sink de extração direto numa pasta SAF: cria subpastas/arquivos na
+   * pasta final, buffer de 1 MiB, sem passar pelo cache privado.
+   */
+  private fun safSink(app: Context, folder: DocumentFile): GameArchiveExtractor.EntrySink {
+    val directories = mutableMapOf("" to folder)
+    fun directoryFor(relativeDir: String): DocumentFile {
+      if (relativeDir.isEmpty()) return folder
+      directories[relativeDir]?.let { return it }
+      val parent = directoryFor(relativeDir.substringBeforeLast('/', ""))
+      val name = relativeDir.substringAfterLast('/')
+      val existing = parent.findFile(name)?.takeIf { it.isDirectory }
+      val created = existing ?: parent.createDirectory(name)
+        ?: error("Não foi possível criar a subpasta $name na pasta de destino.")
+      directories[relativeDir] = created
+      return created
+    }
+    return object : GameArchiveExtractor.EntrySink {
+      override fun makeDirectory(relativePath: String) {
+        directoryFor(relativePath)
+      }
+      override fun openFile(relativePath: String): java.io.OutputStream {
+        val parent = directoryFor(relativePath.substringBeforeLast('/', ""))
+        val name = relativePath.substringAfterLast('/')
+        // Entrada repetida no compactado: sobrescreve, como no caminho
+        // antigo em File, em vez de criar "nome (1).iso".
+        parent.findFile(name)?.takeIf { !it.isDirectory }?.delete()
+        val file = parent.createFile("application/octet-stream", name)
+          ?: error("Não foi possível criar o arquivo extraído $name.")
+        val raw = app.contentResolver.openOutputStream(file.uri, "w")
+          ?: error("Não foi possível gravar o arquivo extraído $name.")
+        return BufferedOutputStream(raw, GameArchiveExtractor.BUFFER_SIZE)
+      }
+    }
+  }
+
+  /** Valida a imagem extraída já na pasta SAF, antes de concluir. */
+  private fun validateExtractedSaf(app: Context, folder: DocumentFile) {
+    val images = mutableListOf<DocumentFile>()
+    fun walk(dir: DocumentFile) {
+      dir.listFiles().forEach { child ->
+        if (child.isDirectory) walk(child)
+        else if (child.name?.substringAfterLast('.', "")?.lowercase(Locale.ROOT) in setOf("iso", "xiso", "cso", "cci")) {
+          images += child
+        }
+      }
+    }
+    walk(folder)
+    check(images.isNotEmpty()) {
+      "O arquivo foi extraído, mas não contém uma imagem de jogo compatível (.ISO, .XISO, .CSO ou .CCI)."
+    }
+    check(images.any { image ->
+      isValidXboxImage(app, image, image.name!!.substringAfterLast('.', "").lowercase(Locale.ROOT))
+    }) {
+      "O arquivo foi extraído, mas a imagem não é um jogo de Xbox válido " +
+        "(volume XDVDFS não encontrado). Apague o jogo e baixe novamente."
+    }
+  }
+
+  /**
+   * Pasta provisória validada vira a pasta final por renomeação na
+   * mesma pasta SAF (sem copiar bytes). Provedor que recusa renomear
+   * cai para cópia SAF->SAF, só nesse caso raro.
+   */
+  private suspend fun finishProvisionalFolder(app: Context, root: DocumentFile, provisional: DocumentFile, folderName: String) {
+    if (provisional.renameTo(folderName)) return
+    Log.i(TAG, "extracao: provedor recusou renomear pasta provisoria, copiando para a final")
+    val target = root.createDirectory(folderName)
+      ?: error("Não foi possível criar a pasta do jogo extraído.")
+    try {
+      copySafTree(app, provisional, target)
+    } catch (error: Exception) {
+      deleteTree(target)
+      throw error
+    }
+    deleteTree(provisional)
+  }
+
+  private suspend fun copySafTree(app: Context, source: DocumentFile, target: DocumentFile) {
+    source.listFiles().forEach { child ->
+      currentCoroutineContext().ensureActive()
+      val name = child.name ?: return@forEach
+      if (child.isDirectory) {
+        val directory = target.createDirectory(name)
+          ?: error("Não foi possível criar a subpasta $name.")
+        copySafTree(app, child, directory)
+      } else {
+        val outputFile = target.createFile("application/octet-stream", name)
+          ?: error("Não foi possível criar o arquivo extraído $name.")
+        app.contentResolver.openInputStream(child.uri)?.use { input ->
+          app.contentResolver.openOutputStream(outputFile.uri, "w")?.use { rawOutput ->
+            BufferedOutputStream(rawOutput, GameArchiveExtractor.BUFFER_SIZE).use { buffered -> input.copyTo(buffered, GameArchiveExtractor.BUFFER_SIZE) }
+          } ?: error("Não foi possível gravar o arquivo extraído $name.")
+        } ?: error("Não foi possível ler o arquivo extraído $name.")
+      }
+    }
+  }
+
+  /**
+   * Roda a extração com watchdog de 3 minutos sem progresso e
+   * cancelamento cooperativo, igual ao comportamento anterior.
+   */
+  private suspend fun runExtractionWithWatchdog(
+    key: String,
+    lastProgressAt: AtomicLong,
+    block: () -> Unit,
+  ) {
+    coroutineScope {
+      val extraction = async(Dispatchers.IO) { block() }
+      try {
+        while (!extraction.isCompleted) {
+          currentCoroutineContext().ensureActive()
+          if (System.currentTimeMillis() - lastProgressAt.get() > 180_000L) {
+            synchronized(this@ArchiveXboxDownloads) { cancelRequestedKeys.add(key) }
+            extraction.cancel()
+            throw java.io.IOException(
+              "A extração parou de avançar e foi interrompida. " +
+                "O arquivo baixado foi preservado; toque em Continuar download para tentar extrair de novo."
+            )
+          }
+          delay(500)
+        }
+        extraction.await()
+      } catch (cancelled: CancellationException) {
+        synchronized(this@ArchiveXboxDownloads) { cancelRequestedKeys.add(key) }
+        extraction.cancel()
+        throw cancelled
+      } catch (error: Exception) {
+        val userStopped = synchronized(this@ArchiveXboxDownloads) {
+          key in cancelRequestedKeys || key in pausingKeys
+        }
+        if (error is ExtractionCancelledException && userStopped) throw CancellationException()
+        throw error
+      }
+    }
+  }
+
   private suspend fun copyExtractedTree(app: Context, source: File, target: DocumentFile, stagingRoot: File = source) {
     val safeRoot = stagingRoot.canonicalFile.path + File.separator
     source.listFiles()?.forEach { child ->
@@ -1035,9 +1230,10 @@ object ArchiveXboxDownloads {
       } else if (child.isFile) {
         val outputFile = target.createFile("application/octet-stream", child.name)
           ?: error("Não foi possível criar o arquivo extraído ${child.name}.")
-        app.contentResolver.openOutputStream(outputFile.uri, "w")?.use { output ->
+        app.contentResolver.openOutputStream(outputFile.uri, "w")?.use { rawOutput ->
+          BufferedOutputStream(rawOutput, GameArchiveExtractor.BUFFER_SIZE).use { output ->
           child.inputStream().use { input ->
-            val buffer = ByteArray(128 * 1024)
+            val buffer = ByteArray(GameArchiveExtractor.BUFFER_SIZE)
             while (true) {
               currentCoroutineContext().ensureActive()
               val count = input.read(buffer)
@@ -1045,6 +1241,7 @@ object ArchiveXboxDownloads {
               output.write(buffer, 0, count)
             }
             output.flush()
+          }
           }
         } ?: error("Não foi possível gravar o arquivo extraído ${child.name}.")
       }
@@ -1168,6 +1365,7 @@ object ArchiveXboxDownloads {
   private fun encodePathSegment(value: String): String =
     URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
 
+  private const val TAG = "RespawnXExtracao"
   private const val SEGMENT_MIN_TOTAL = 32L * 1024 * 1024
   private const val SEGMENT_LARGE_TOTAL = 512L * 1024 * 1024
   private val ARCHIVE_EXTENSIONS = setOf("zip", "rar", "7z")
