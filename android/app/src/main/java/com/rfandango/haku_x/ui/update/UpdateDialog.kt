@@ -97,7 +97,7 @@ fun UpdateDialog(release: Updates.Release, startupPrompt: Boolean = false, onDis
     text = {
       Column {
         Text(
-          stringResource(R.string.update_installed, Updates.installedVersion(context)),
+          stringResource(R.string.update_installed, Updates.displayVersion(context)),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.padding(bottom = 8.dp),

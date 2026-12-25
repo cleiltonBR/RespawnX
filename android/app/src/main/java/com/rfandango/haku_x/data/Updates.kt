@@ -91,6 +91,11 @@ object Updates {
   fun isUpgrade(downloadedVersionCode: Long, installedVersionCode: Long): Boolean =
     downloadedVersionCode > installedVersionCode
 
+  /** Version as shown to the user: the debug build says so ("1.4.3 · RespawnX debug"). */
+  fun displayVersion(context: Context): String =
+    if (updaterApplies(context)) installedVersion(context)
+    else "${installedVersion(context)} · RespawnX debug"
+
   fun installedVersion(context: Context): String {
     if (BuildConfig.DEBUG) {
       runCatching { File(context.filesDir, "debug_update_version").readText().trim() }.getOrNull()

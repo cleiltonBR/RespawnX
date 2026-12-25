@@ -901,7 +901,7 @@ fun SettingsScreen(
             .background(MaterialTheme.colorScheme.outlineVariant),
         )
         Text(
-          "Versão atual: ${Updates.installedVersion(context)}",
+          "Versão atual: ${Updates.displayVersion(context)}",
           style = MaterialTheme.typography.bodyMedium,
           fontWeight = FontWeight.Bold,
           color = MaterialTheme.colorScheme.secondary,
@@ -919,7 +919,7 @@ fun SettingsScreen(
               if (release != null) {
                 updateRelease = release
               } else if (!Updates.updaterApplies(context)) {
-                snackbar.notify(scope, context.getString(R.string.update_debug_none))
+                snackbar.notify(scope, context.getString(R.string.update_debug_none, Updates.installedVersion(context)))
               } else {
                 snackbar.notify(scope, context.getString(R.string.update_none, Updates.installedVersion(context)))
               }
@@ -946,7 +946,7 @@ fun SettingsScreen(
       ListItem(
         headlineContent = { Text("Sobre o RespawnX") },
         supportingContent = {
-          Text("RespawnX · versão ${Updates.installedVersion(context)}\nReviva os clássicos. Com qualidade ainda maior.")
+          Text("RespawnX · versão ${Updates.displayVersion(context)}\nReviva os clássicos. Com qualidade ainda maior.")
         },
       )
 

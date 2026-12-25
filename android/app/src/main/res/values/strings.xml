@@ -300,7 +300,7 @@
   <string name="update_download_failed">Não foi possível baixar a atualização: %1$s</string>
   <string name="update_installing">Instalando… aguardando a confirmação do Android</string>
   <string name="update_install_permission">Autorize o RespawnX a instalar aplicativos na tela do Android que abriu e toque em Instalar agora de novo.</string>
-  <string name="update_debug_none">Esta é a versão debug: ela não recebe a atualização da definitiva (são aplicativos diferentes). Instale a debug nova por cima desta.</string>
+  <string name="update_debug_none">Esta é a RespawnX debug %1$s: ela não recebe a atualização da definitiva (são aplicativos diferentes). Instale a RespawnX debug nova por cima desta.</string>
   <string name="update_install_failed">Não foi possível instalar a atualização: %1$s</string>
   <string name="update_toast">RespawnX %1$s está disponível</string>
   <string name="update_available_icon">Atualização disponível</string>

@@ -104,7 +104,7 @@ android {
         signingConfig = signingConfigs.getByName("ci")
       }
       applicationIdSuffix = ".debug"
-      resValue("string", "app_name", "RespawnX Debug")
+      resValue("string", "app_name", "RespawnX debug")
       ndk {
         debugSymbolLevel = "NONE"
       }
