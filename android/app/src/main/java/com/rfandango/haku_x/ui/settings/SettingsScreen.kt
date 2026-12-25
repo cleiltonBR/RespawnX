@@ -918,6 +918,8 @@ fun SettingsScreen(
             found.onSuccess { release ->
               if (release != null) {
                 updateRelease = release
+              } else if (!Updates.updaterApplies(context)) {
+                snackbar.notify(scope, context.getString(R.string.update_debug_none))
               } else {
                 snackbar.notify(scope, context.getString(R.string.update_none, Updates.installedVersion(context)))
               }

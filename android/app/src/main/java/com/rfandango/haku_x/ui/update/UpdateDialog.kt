@@ -1,5 +1,8 @@
 package com.rfandango.haku_x.ui.update
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.scrollBy
@@ -21,6 +24,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -62,13 +67,27 @@ fun UpdateDialog(release: Updates.Release, startupPrompt: Boolean = false, onDis
   var job by remember { mutableStateOf<Job?>(null) }
   var progress by remember { mutableFloatStateOf(-1f) }   /* 0..1; -1: the size isn't known */
   var error by remember { mutableStateOf<String?>(null) }
+  var installing by remember { mutableStateOf(false) }
+  val installState by Updates.installState.collectAsState()
+  // The system installer's answer arrives through Updates.installState: a failure is shown
+  // here (not only as a Toast), and the dialog stays open while installing instead of
+  // vanishing with no progress.
+  LaunchedEffect(installState) {
+    if (installing && installState is Updates.InstallState.Failed) {
+      error = context.getString(
+        R.string.update_install_failed, (installState as Updates.InstallState.Failed).why,
+      )
+      installing = false
+    }
+  }
   val downloading = job != null
+  val busy = downloading || installing
   // the notes take what the dialog has left on a landscape handheld (the progress under them too)
-  val notesHeight = (LocalConfiguration.current.screenHeightDp * if (downloading) 0.3f else 0.4f).dp
+  val notesHeight = (LocalConfiguration.current.screenHeightDp * if (busy) 0.3f else 0.4f).dp
 
   AlertDialog(
-    onDismissRequest = { if (!downloading) onDismiss() },
-    properties = DialogProperties(dismissOnClickOutside = !downloading),
+    onDismissRequest = { if (!busy) onDismiss() },
+    properties = DialogProperties(dismissOnClickOutside = !busy),
     title = {
       Text(
         if (startupPrompt) stringResource(R.string.update_startup_title)
@@ -95,26 +114,50 @@ fun UpdateDialog(release: Updates.Release, startupPrompt: Boolean = false, onDis
             Modifier.padding(top = 12.dp),
           )
         }
+        if (installing) {
+          ProgressBlock(
+            null,
+            stringResource(R.string.update_installing),
+            Modifier.padding(top = 12.dp),
+          )
+        }
         error?.let {
           Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 12.dp))
         }
       }
     },
     confirmButton = {
-      if (!downloading) {
+      if (!busy) {
         TextButton(onClick = {
           error = null
           progress = -1f
+          if (!context.packageManager.canRequestPackageInstalls()) {
+            // Without this permission the installer never appears: say so and open the
+            // Android screen that grants it, instead of downloading and vanishing.
+            error = context.getString(R.string.update_install_permission)
+            runCatching {
+              context.startActivity(
+                Intent(
+                  Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                  Uri.parse("package:${context.packageName}"),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+              )
+            }
+            return@TextButton
+          }
           job = scope.launch {
             try {
               val apk = Updates.download(context, release) { done, total ->
                 progress = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else -1f
               }
+              installing = true
               Updates.install(context, apk)
-              onDismiss()
+              // Stay open showing "Instalando…" until the system installer answers
+              // (success replaces the app; failure/cancel lands in installState above).
             } catch (e: CancellationException) {
               throw e
             } catch (e: Exception) {
+              installing = false
               error = context.getString(R.string.update_download_failed, e.message ?: e.javaClass.simpleName)
             } finally {
               job = null
@@ -128,10 +171,13 @@ fun UpdateDialog(release: Updates.Release, startupPrompt: Boolean = false, onDis
         if (downloading) {
           job?.cancel()
           job = null
+        } else if (installing) {
+          installing = false
+          onDismiss()
         } else {
           onDismiss()
         }
-      }) { Text(stringResource(if (downloading) android.R.string.cancel else R.string.update_later)) }
+      }) { Text(stringResource(if (busy) android.R.string.cancel else R.string.update_later)) }
     },
   )
 }

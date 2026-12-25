@@ -50,6 +50,18 @@ object Updates {
     val apkSize: Long,
   )
 
+  /** Where an install stands, for the dialog to show instead of vanishing after commit. */
+  sealed interface InstallState {
+    data object Idle : InstallState
+    data object Installing : InstallState
+    data class Failed(val why: String) : InstallState
+  }
+
+  private val _installState = MutableStateFlow<InstallState>(InstallState.Idle)
+  val installState: StateFlow<InstallState> = _installState
+
+  internal fun setInstallState(state: InstallState) { _installState.value = state }
+
   private val _available = MutableStateFlow<Release?>(null)
 
   /** The newer release a check found (the library's update button), or null. */
@@ -63,6 +75,22 @@ object Updates {
    * The version this app is: its versionName. Debug builds take the one in files/debug_update_version
    * instead, when there is one (to try the update path against an older version).
    */
+  /**
+   * The online updater replaces this app with the definitive release APK, so it only applies
+   * to the definitive package. A debug build is a different app (".debug" suffix): offering it
+   * the release installed that other app alongside (or failed silently when it was already
+   * there) and the debug stayed old, so the update notice kept coming back.
+   */
+  fun updaterApplies(packageName: String, debug: Boolean): Boolean =
+    !debug && packageName == RELEASE_PACKAGE
+
+  fun updaterApplies(context: Context): Boolean =
+    updaterApplies(context.packageName, BuildConfig.DEBUG)
+
+  /** The downloaded APK must be a real upgrade: a higher versionCode than the installed app. */
+  fun isUpgrade(downloadedVersionCode: Long, installedVersionCode: Long): Boolean =
+    downloadedVersionCode > installedVersionCode
+
   fun installedVersion(context: Context): String {
     if (BuildConfig.DEBUG) {
       runCatching { File(context.filesDir, "debug_update_version").readText().trim() }.getOrNull()
@@ -76,6 +104,11 @@ object Updates {
    * Network and format failures throw.
    */
   suspend fun check(context: Context): Release? = withContext(Dispatchers.IO) {
+    if (!updaterApplies(context)) {
+      Log.i(TAG, "debug build (${context.packageName}): release updater off, " +
+        "the definitive APK is a different app and would not replace this one")
+      return@withContext null
+    }
     val conn = open("https://api.github.com/repos/$REPO/releases/latest")
     conn.setRequestProperty("Accept", "application/vnd.github+json")
     try {
@@ -175,18 +208,25 @@ object Updates {
       apk
     }
 
-  /** The APK is RespawnX (its release application id), and (a release build) signed with this app's key. */
+  /** The APK is this very app (same package), a higher versionCode, signed with this app's key. */
   private fun verify(context: Context, apk: File) {
     val pm = context.packageManager
     val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else 0
     val info = pm.getPackageArchiveInfo(apk.path, flags) ?: throw IOException("o download não é um aplicativo")
-    if (info.packageName != RELEASE_PACKAGE) throw IOException("o download é ${info.packageName}, não RespawnX")
-    if (context.packageName == RELEASE_PACKAGE) {
-      val ours = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-        .signingInfo?.apkContentsSigners.orEmpty().map { it.toCharsString() }.toSet()
-      val theirs = info.signingInfo?.apkContentsSigners.orEmpty().map { it.toCharsString() }.toSet()
-      if (ours.isEmpty() || ours != theirs) throw IOException("o download não está assinado como este aplicativo")
+    if (info.packageName != context.packageName) {
+      throw IOException("o download é ${info.packageName}, não este aplicativo (${context.packageName})")
     }
+    val installed = pm.getPackageInfo(context.packageName, 0)
+    val downloadedCode = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+    val installedCode = if (Build.VERSION.SDK_INT >= 28) installed.longVersionCode else @Suppress("DEPRECATION") installed.versionCode.toLong()
+    if (!isUpgrade(downloadedCode, installedCode)) {
+      throw IOException("a versão baixada ($downloadedCode) não é mais nova que a instalada ($installedCode)")
+    }
+    val ours = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+      .signingInfo?.apkContentsSigners.orEmpty().map { it.toCharsString() }.toSet()
+    val theirs = info.signingInfo?.apkContentsSigners.orEmpty().map { it.toCharsString() }.toSet()
+    if (ours.isEmpty() || ours != theirs) throw IOException("o download não está assinado como este aplicativo")
+    Log.i(TAG, "verified ${info.packageName} versionCode $downloadedCode over $installedCode, same signature")
   }
 
   /**
@@ -194,9 +234,15 @@ object Updates {
    * this app (UpdateInstallReceiver takes its answers).
    */
   suspend fun install(context: Context, apk: File) = withContext(Dispatchers.IO) {
+    if (!context.packageManager.canRequestPackageInstalls()) {
+      setInstallState(InstallState.Failed("sem permissão para instalar aplicativos"))
+      throw IOException("o Android ainda não autorizou o RespawnX a instalar aplicativos")
+    }
+    setInstallState(InstallState.Installing)
+    Log.i(TAG, "install session for ${context.packageName}, ${apk.length()} bytes")
     val installer = context.packageManager.packageInstaller
     val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-    params.setAppPackageName(RELEASE_PACKAGE)
+    params.setAppPackageName(context.packageName)
     params.setSize(apk.length())
     val id = installer.createSession(params)
     installer.openSession(id).use { session ->
@@ -210,6 +256,7 @@ object Updates {
         context, id, Intent(context, UpdateInstallReceiver::class.java).setPackage(context.packageName), flags,
       )
       session.commit(status.intentSender)
+      Log.i(TAG, "install committed, waiting for the system installer")
     }
   }
 
@@ -231,15 +278,24 @@ class UpdateInstallReceiver : BroadcastReceiver() {
     val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
     when (status) {
       PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+        Log.i("RespawnX-update", "waiting for the user's confirmation")
+        Updates.setInstallState(Updates.InstallState.Installing)
         IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)?.let {
           context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
       }
-      PackageInstaller.STATUS_SUCCESS -> Log.i("RespawnX-update", "installed")
-      PackageInstaller.STATUS_FAILURE_ABORTED -> Log.i("RespawnX-update", "install cancelled")
+      PackageInstaller.STATUS_SUCCESS -> {
+        Log.i("RespawnX-update", "installed")
+        Updates.setInstallState(Updates.InstallState.Idle)
+      }
+      PackageInstaller.STATUS_FAILURE_ABORTED -> {
+        Log.i("RespawnX-update", "install cancelled")
+        Updates.setInstallState(Updates.InstallState.Failed("instalação cancelada"))
+      }
       else -> {
         val why = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "status $status"
         Log.w("RespawnX-update", "install failed: $why")
+        Updates.setInstallState(Updates.InstallState.Failed(why))
         Toast.makeText(context, context.getString(R.string.update_install_failed, why), Toast.LENGTH_LONG).show()
       }
     }
