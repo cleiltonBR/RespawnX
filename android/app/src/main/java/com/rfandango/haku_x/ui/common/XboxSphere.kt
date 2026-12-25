@@ -15,6 +15,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.res.painterResource
+import com.rfandango.haku_x.R
+import kotlin.math.max
 
 /**
  * The bluish tone of the reference sidebar / bottom navigation: dark blue
@@ -125,39 +130,29 @@ fun earthGlowBrush(): Brush = Brush.radialGradient(
 )
 
 /**
- * Panel background (owner 2026-12-25): subtle circuit traces instead of the
- * old starry atlas panel texture. Traces/nodes use the current theme's
- * primary/tertiary colours, so all eleven themes (and the classic look)
- * recolour the veins automatically. Deterministic layout: same drawing
- * every frame, no sparkles.
+ * Panel background (owner 2026-12-25, corrected): the dense circuit-board
+ * art from the approved preview itself (real crop, alpha mask), tinted with
+ * the current theme's primary colour — green theme green veins, blue blue,
+ * red red, all eleven themes. Not a simplified redraw.
  */
 @androidx.compose.runtime.Composable
 fun Modifier.themePanel(fallback: Color): Modifier {
   val primary = MaterialTheme.colorScheme.primary
-  val tertiary = MaterialTheme.colorScheme.tertiary
-  val veil = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
+  val veil = MaterialTheme.colorScheme.surface.copy(alpha = 0.35f)
+  val painter = painterResource(R.drawable.circuito_mascara)
   return this.background(fallback).drawBehind {
-    val step = 56.dp.toPx()
-    val trace = 1.5.dp.toPx()
-    val node = 2.2.dp.toPx()
-    var row = 0
-    var y = step * 0.5f
-    while (y < size.height + step) {
-      var col = 0
-      var x = step * 0.5f
-      while (x < size.width + step) {
-        // Deterministic pseudo-variation from grid position only.
-        val seed = (row * 31 + col * 17) % 5
-        val color = if (seed == 0) tertiary.copy(alpha = 0.10f) else primary.copy(alpha = 0.16f)
-        val bend = step * (0.35f + seed * 0.08f)
-        // Orthogonal trace: right, then down (circuit-board vein).
-        drawLine(color, Offset(x, y), Offset(x + bend, y), trace)
-        drawLine(color, Offset(x + bend, y), Offset(x + bend, y + step * 0.6f), trace)
-        drawCircle(primary.copy(alpha = 0.35f), node, Offset(x, y))
-        drawCircle(primary.copy(alpha = 0.28f), node * 0.8f, Offset(x + bend, y + step * 0.6f))
-        x += step; col++
+    // Fill panel with the approved art, centre-cropped, theme-tinted.
+    val scale = max(size.width / painter.intrinsicSize.width, size.height / painter.intrinsicSize.height)
+    val w = painter.intrinsicSize.width * scale
+    val h = painter.intrinsicSize.height * scale
+    translate(left = (size.width - w) / 2f, top = (size.height - h) / 2f) {
+      with(painter) {
+        draw(
+          size = androidx.compose.ui.geometry.Size(w, h),
+          alpha = 0.9f,
+          colorFilter = ColorFilter.tint(primary),
+        )
       }
-      y += step; row++
     }
     drawRect(veil)
   }
