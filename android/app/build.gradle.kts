@@ -38,7 +38,7 @@ val hasCiKeystore = ciKeystoreFile.exists() &&
  * versionName and this code, so each new version installs over the
  * previous one preserving data. The workflow still passes
  * -PciVersionCode; it is intentionally ignored. */
-val fixedVersionCode = 1000002
+val fixedVersionCode = 1000003
 
 android {
   namespace = "com.rfandango.haku_x"
@@ -52,7 +52,7 @@ android {
     targetSdk = 36
 
     versionCode = fixedVersionCode
-    versionName = "1.4.1"
+    versionName = "1.4.2"
 
     ndk {
       abiFilters += listOf("arm64-v8a")
