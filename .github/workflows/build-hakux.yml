@@ -4,9 +4,9 @@ name: Build RespawnX (APK)
 
 on:
   push:
-    branches: [RespawnX-FSR1-LosslessScaling]
+    branches: [RespawnX-FSR1-LosslessScaling, RespawnX-1.4.2-hotfix-loja]
   pull_request:
-    branches: [RespawnX-FSR1-LosslessScaling]
+    branches: [RespawnX-FSR1-LosslessScaling, RespawnX-1.4.2-hotfix-loja]
   workflow_dispatch:
     inputs:
       publish:
@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/RespawnX-FSR1-LosslessScaling'
+    if: github.ref == 'refs/heads/RespawnX-FSR1-LosslessScaling' || github.ref == 'refs/heads/RespawnX-1.4.2-hotfix-loja'
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
